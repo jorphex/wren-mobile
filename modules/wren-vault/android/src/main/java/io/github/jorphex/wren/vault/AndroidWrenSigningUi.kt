@@ -3,7 +3,9 @@ package io.github.jorphex.wren.vault
 import android.app.Dialog
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.text.LineBreaker
 import android.graphics.drawable.GradientDrawable
@@ -12,6 +14,7 @@ import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.provider.Settings
 import android.text.Layout
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -29,6 +32,8 @@ import android.widget.TextView
 import androidx.core.content.res.ResourcesCompat
 import androidx.core.view.ViewCompat
 import androidx.core.widget.CompoundButtonCompat
+import androidx.core.widget.TextViewCompat
+import kotlin.math.roundToInt
 
 internal enum class AndroidWrenSigningTextRole {
   TITLE,
@@ -61,21 +66,28 @@ internal object AndroidWrenSigningPresentationPolicy {
 /** Presentation-only visual grammar shared by native signing and transaction-review surfaces. */
 internal object AndroidWrenSigningUi {
   val DIALOG_THEME: Int = android.R.style.Theme_Material_NoActionBar
+  private const val ACTION_RADIUS_DP = 9
+  private const val ACTION_ELEVATION_DP = 1
 
   val canvas: Int = Color.rgb(7, 9, 7)
   val inset: Int = Color.rgb(7, 10, 8)
   val elevated: Int = Color.rgb(20, 26, 22)
+  private val active: Int = Color.rgb(32, 42, 35)
   val panel: Int = Color.rgb(23, 29, 25)
   val border: Int = Color.rgb(43, 53, 45)
   val bevelLight: Int = Color.rgb(57, 69, 60)
+  private val bevelDark: Int = Color.rgb(23, 30, 25)
   val bevelDeep: Int = Color.rgb(5, 8, 6)
   val textPrimary: Int = Color.rgb(242, 244, 239)
   val textSecondary: Int = Color.rgb(208, 214, 206)
   val textMuted: Int = Color.rgb(137, 149, 139)
   val textDisabled: Int = Color.rgb(110, 121, 111)
+  private val textInverse: Int = Color.rgb(17, 20, 14)
   val gold: Int = Color.rgb(166, 138, 97)
   val goldEdge: Int = Color.rgb(183, 154, 112)
   val goldActive: Int = Color.rgb(148, 121, 83)
+  private val primaryBevelDark: Int = Color.rgb(129, 106, 71)
+  private val primaryBevelDeep: Int = Color.rgb(81, 62, 40)
   val clay: Int = Color.rgb(223, 131, 119)
   val clayActive: Int = Color.rgb(195, 105, 96)
 
@@ -189,7 +201,7 @@ internal object AndroidWrenSigningUi {
         } else {
           LinearLayout.LayoutParams(
             0,
-            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.MATCH_PARENT,
             1f,
           ).apply { marginStart = if (index == 0) 0 else context.dp(10) }
         }
@@ -261,9 +273,14 @@ internal object AndroidWrenSigningUi {
   fun collection(
     context: Context,
     title: String,
+    emphasized: Boolean = false,
     content: LinearLayout.() -> Unit,
   ): LinearLayout = vertical(context).apply {
-    background = panelBackground(context, insetPanel = true)
+    background = if (emphasized) {
+      shape(context, inset, gold, radiusDp = 10)
+    } else {
+      panelBackground(context, insetPanel = true)
+    }
     setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(10))
     layoutParams = LinearLayout.LayoutParams(
       LinearLayout.LayoutParams.MATCH_PARENT,
@@ -457,24 +474,29 @@ internal object AndroidWrenSigningUi {
     secondary: Boolean = false,
     destructive: Boolean = false,
     action: () -> Unit,
-  ): Button = Button(context).apply {
+  ): Button = ActionButton(context).apply {
     text = content
     isAllCaps = false
     minHeight = context.dp(48)
     minimumHeight = context.dp(48)
     minimumWidth = 0
-    typeface = uiMediumTypeface(context)
-    textSize = 15f
+    typeface = requireNotNull(ResourcesCompat.getFont(context, R.font.wren_semibold))
+    textSize = 14f
+    includeFontPadding = false
+    letterSpacing = 0f
     gravity = Gravity.CENTER
+    textAlignment = View.TEXT_ALIGNMENT_CENTER
+    val lineHeightPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 19f, resources.displayMetrics)
+    TextViewCompat.setLineHeight(this, lineHeightPx.roundToInt())
     setPadding(context.dp(16), context.dp(12), context.dp(16), context.dp(12))
     backgroundTintList = null
     background = buttonBackground(context, secondary, destructive)
     stateListAnimator = null
-    elevation = context.dp(2).toFloat()
+    elevation = context.dp(ACTION_ELEVATION_DP).toFloat()
     setTextColor(
       ColorStateList(
         arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
-        intArrayOf(textDisabled, if (secondary) textPrimary else canvas),
+        intArrayOf(textDisabled, if (secondary) textPrimary else textInverse),
       ),
     )
     setOnTouchListener { view, event ->
@@ -492,7 +514,7 @@ internal object AndroidWrenSigningUi {
         }
         MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
           view.animate().cancel()
-          view.elevation = context.dp(2).toFloat()
+          view.elevation = context.dp(ACTION_ELEVATION_DP).toFloat()
           if (motionEnabled(context)) {
             view.animate()
               .translationY(0f)
@@ -521,6 +543,39 @@ internal object AndroidWrenSigningUi {
       LinearLayout.LayoutParams.MATCH_PARENT,
       LinearLayout.LayoutParams.WRAP_CONTENT,
     ).apply { bottomMargin = context.dp(8) }
+  }
+
+  private class ActionButton(context: Context) : Button(context) {
+    private val lineBounds = Rect()
+
+    override fun onDraw(canvas: Canvas) {
+      val saved = canvas.save()
+      canvas.translate(0f, labelCenterOffset())
+      super.onDraw(canvas)
+      canvas.restoreToCount(saved)
+    }
+
+    /** Center the visible lettering within the button, including wrapped labels. */
+    private fun labelCenterOffset(): Float {
+      val textLayout = layout ?: return 0f
+      val label = textLayout.text.toString()
+      var top = Int.MAX_VALUE
+      var bottom = Int.MIN_VALUE
+      for (line in 0 until textLayout.lineCount) {
+        textLayout.paint.getTextBounds(
+          label,
+          textLayout.getLineStart(line),
+          textLayout.getLineVisibleEnd(line),
+          lineBounds,
+        )
+        if (lineBounds.isEmpty) continue
+        val lineBaseline = textLayout.getLineBaseline(line)
+        top = minOf(top, lineBaseline + lineBounds.top)
+        bottom = maxOf(bottom, lineBaseline + lineBounds.bottom)
+      }
+      if (top == Int.MAX_VALUE) return 0f
+      return (height - top - bottom) / 2f - totalPaddingTop
+    }
   }
 
   /** Flat in-review disclosure; it navigates within evidence and is not a commit action. */
@@ -559,7 +614,7 @@ internal object AndroidWrenSigningUi {
     action ?: return
     action.isEnabled = enabled
     action.alpha = if (enabled) 1f else 0.42f
-    action.elevation = if (enabled) action.context.dp(2).toFloat() else 0f
+    action.elevation = if (enabled) action.context.dp(ACTION_ELEVATION_DP).toFloat() else 0f
     if (!enabled) action.translationY = 0f
   }
 
@@ -655,18 +710,18 @@ internal object AndroidWrenSigningUi {
     destructive: Boolean,
   ): StateListDrawable = StateListDrawable().apply {
     val normal = when {
-      secondary -> tactileShape(context, elevated, bevelLight)
-      destructive -> tactileShape(context, clay, clay)
-      else -> tactileShape(context, gold, goldEdge)
+      secondary -> tactileShape(context, elevated, bevelLight, bevelDark, bevelDeep)
+      destructive -> tactileShape(context, clay, clay, clayActive, bevelDeep)
+      else -> tactileShape(context, gold, goldEdge, primaryBevelDark, primaryBevelDeep)
     }
     val pressed = when {
-      secondary -> pressedTactileShape(context, elevated, bevelLight)
-      destructive -> pressedTactileShape(context, clayActive, clay)
-      else -> pressedTactileShape(context, goldActive, goldEdge)
+      secondary -> tactileShape(context, active, bevelDeep, bevelLight, bevelLight)
+      destructive -> tactileShape(context, clayActive, bevelDeep, clay, clay)
+      else -> tactileShape(context, goldActive, primaryBevelDeep, goldEdge, goldEdge)
     }
     addState(
       intArrayOf(-android.R.attr.state_enabled),
-      tactileShape(context, elevated, border),
+      shape(context, elevated, border, radiusDp = ACTION_RADIUS_DP),
     )
     addState(intArrayOf(android.R.attr.state_pressed), pressed)
     addState(intArrayOf(), normal)
@@ -674,28 +729,24 @@ internal object AndroidWrenSigningUi {
 
   private fun tactileShape(
     context: Context,
-    color: Int,
-    lightEdge: Int,
-  ): LayerDrawable = LayerDrawable(
-    arrayOf(
-      shape(context, bevelDeep, radiusDp = 10),
-      shape(context, color, lightEdge, radiusDp = 10),
-    ),
-  ).apply {
-    setLayerInset(1, 0, 0, context.dp(1), context.dp(2))
-  }
-
-  private fun pressedTactileShape(
-    context: Context,
-    color: Int,
-    lightEdge: Int,
-  ): LayerDrawable = LayerDrawable(
-    arrayOf(
-      shape(context, bevelDeep, radiusDp = 10),
-      shape(context, color, lightEdge, radiusDp = 10),
-    ),
-  ).apply {
-    setLayerInset(1, context.dp(2), context.dp(2), 0, 0)
+    face: Int,
+    topLeftEdge: Int,
+    rightEdge: Int,
+    bottomEdge: Int,
+  ): LayerDrawable {
+    val edge = context.dp(1)
+    return LayerDrawable(
+      arrayOf(
+        shape(context, bottomEdge, radiusDp = ACTION_RADIUS_DP),
+        shape(context, rightEdge, radiusDp = ACTION_RADIUS_DP),
+        shape(context, topLeftEdge, radiusDp = ACTION_RADIUS_DP),
+        shape(context, face, radiusDp = ACTION_RADIUS_DP - 1),
+      ),
+    ).apply {
+      setLayerInset(1, 0, 0, 0, edge)
+      setLayerInset(2, 0, 0, edge, edge)
+      setLayerInset(3, edge, edge, edge, edge)
+    }
   }
 
   private fun shape(

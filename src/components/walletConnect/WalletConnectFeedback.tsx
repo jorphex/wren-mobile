@@ -1,6 +1,19 @@
 import { useGlobalSearchParams, usePathname, useSegments } from "expo-router";
-import { type ReactElement, useEffect, useState } from "react";
-import { Animated, StyleSheet, View, useWindowDimensions } from "react-native";
+import {
+  type ReactElement,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import {
+  Animated,
+  AppState,
+  type AppStateStatus,
+  StyleSheet,
+  View,
+  useWindowDimensions,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { WalletConnectTransactionFeedback } from "../../adapters/walletConnect/client";
@@ -38,6 +51,14 @@ export function WalletConnectFeedback({
   const walletRoute = usePathname() === "/";
   const { operationId } = useGlobalSearchParams<{ operationId?: string }>();
   const navigateOnce = useSingleNavigation();
+  const openOperation = useCallback(
+    (id: string) =>
+      navigateOnce({
+        pathname: "/activity/[operationId]",
+        params: { operationId: id },
+      }),
+    [navigateOnce],
+  );
   const insets = useSafeAreaInsets();
   const { fontScale } = useWindowDimensions();
   const reduceMotion = useWrenReducedMotion();
@@ -49,13 +70,46 @@ export function WalletConnectFeedback({
     transactionFeedback?.accountId === accountId
       ? transactionFeedback
       : undefined;
+  const feedbackOperationId = feedback?.operationId;
+  const attemptedOperationId = useRef<string | undefined>(undefined);
+  const [presentedOperationId, setPresentedOperationId] = useState<string>();
   const viewingTransaction =
-    activityOperationId !== undefined &&
-    feedback?.operationId === activityOperationId;
+    feedbackOperationId !== undefined &&
+    feedbackOperationId === activityOperationId;
+  if (viewingTransaction && presentedOperationId !== feedbackOperationId) {
+    setPresentedOperationId(feedbackOperationId);
+  }
+  const showTransactionToast =
+    !viewingTransaction &&
+    (!feedbackOperationId || presentedOperationId !== feedbackOperationId);
   const { dismissTransactionFeedback } = controller;
   useEffect(() => {
-    if (viewingTransaction && feedback) dismissTransactionFeedback(feedback);
-  }, [dismissTransactionFeedback, feedback, viewingTransaction]);
+    if (
+      !feedbackOperationId ||
+      attemptedOperationId.current === feedbackOperationId
+    )
+      return;
+    if (viewingTransaction || covered) {
+      attemptedOperationId.current = feedbackOperationId;
+      return;
+    }
+    const openWhenActive = (state: AppStateStatus | null) => {
+      if (
+        state !== "active" ||
+        attemptedOperationId.current === feedbackOperationId
+      )
+        return;
+      attemptedOperationId.current = feedbackOperationId;
+      openOperation(feedbackOperationId);
+    };
+    if (AppState.currentState === "active") {
+      openWhenActive("active");
+      return;
+    }
+    const subscription = AppState.addEventListener("change", openWhenActive);
+    openWhenActive(AppState.currentState);
+    return () => subscription.remove();
+  }, [covered, feedbackOperationId, openOperation, viewingTransaction]);
   if (covered || !accountId) return null;
 
   const confirmed =
@@ -96,7 +150,7 @@ export function WalletConnectFeedback({
           />
         ) : null}
       </WalletConnectToast>
-      {viewingTransaction ? null : (
+      {showTransactionToast ? (
         <WalletConnectToast
           interactive={
             feedback?.phase !== "preparing" && feedback?.phase !== "submitting"
@@ -109,19 +163,11 @@ export function WalletConnectFeedback({
               feedback={feedback}
               network={networkName(feedback.chainId)}
               onDismiss={() => dismissTransactionFeedback(feedback)}
-              onOpenOperation={(id) => {
-                if (
-                  navigateOnce({
-                    pathname: "/activity/[operationId]",
-                    params: { operationId: id },
-                  })
-                )
-                  dismissTransactionFeedback(feedback);
-              }}
+              onOpenOperation={openOperation}
             />
           ) : null}
         </WalletConnectToast>
-      )}
+      ) : null}
     </View>
   );
 }

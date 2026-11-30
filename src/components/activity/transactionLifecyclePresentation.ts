@@ -15,6 +15,9 @@ const UNCERTAIN_STEPS = [
 ] as const;
 const FAILED_STEPS = ["Signed", "Submitted", "Confirming", "Failed"] as const;
 
+export type TransactionLifecycleStatus =
+  ActivityDetail["status"] | "submitting";
+
 export interface TransactionLifecyclePresentation {
   readonly detail: string;
   readonly position: number;
@@ -24,11 +27,19 @@ export interface TransactionLifecyclePresentation {
 }
 
 export function transactionLifecyclePresentation(
-  status: ActivityDetail["status"],
+  status: TransactionLifecycleStatus,
   chainName: string,
   confirmations: bigint | null,
 ): TransactionLifecyclePresentation {
   switch (status) {
+    case "submitting":
+      return Object.freeze({
+        detail: "Waiting for the network to accept the signed transaction.",
+        position: 0,
+        steps: STANDARD_STEPS,
+        title: "Submitting",
+        tone: "pending",
+      });
     case "signed":
       return Object.freeze({
         detail: "Signed on this device. Not sent yet.",

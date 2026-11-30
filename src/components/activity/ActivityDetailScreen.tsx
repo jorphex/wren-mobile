@@ -32,6 +32,7 @@ import { MASKED_BALANCE_VALUE } from "../assets/useBalancePrivacyPresentation";
 import { WrenScreen } from "../WrenScreen";
 import { WrenStateView } from "../WrenStateView";
 import { TransactionLifecycle } from "./TransactionLifecycle";
+import type { TransactionLifecycleStatus } from "./transactionLifecyclePresentation";
 
 export function ActivityDetailScreen({
   actionFailure,
@@ -60,6 +61,7 @@ export function ActivityDetailScreen({
   replacementView,
   retryReady = false,
   snapshot,
+  submitting = false,
   tokenPresentation,
   titleRef,
   valuesHidden = true,
@@ -93,6 +95,7 @@ export function ActivityDetailScreen({
   replacementView?: TransactionReplacementProductView | undefined;
   retryReady?: boolean;
   snapshot: ActivityDetailSnapshot;
+  submitting?: boolean;
   tokenPresentation?: Readonly<{
     decimals: number;
     symbol: string;
@@ -105,10 +108,13 @@ export function ActivityDetailScreen({
     snapshot.phase === "ready" || snapshot.phase === "stale"
       ? snapshot.detail
       : null;
+  const submissionPending =
+    submitting &&
+    (readyDetail?.status === "signed" || readyDetail?.status === "uncertain");
   return (
     <WrenScreen
       actionShelf={
-        readyDetail ? (
+        readyDetail && !submissionPending ? (
           replacementView &&
           (replacementView.eligible || replacementView.activeAttempt) ? (
             <TransactionReplacementShelf
@@ -159,6 +165,7 @@ export function ActivityDetailScreen({
             replacementNotice={replacementNotice}
             replacementView={replacementView}
             refreshedAtMs={snapshot.refreshedAtMs}
+            status={submissionPending ? "submitting" : snapshot.detail.status}
             {...(tokenPresentation === undefined ? {} : { tokenPresentation })}
             valuesHidden={valuesHidden}
           />
@@ -374,6 +381,7 @@ function DetailContent({
   replacementNotice,
   replacementView,
   refreshedAtMs,
+  status,
   tokenPresentation,
   valuesHidden,
 }: Readonly<{
@@ -392,6 +400,7 @@ function DetailContent({
   replacementNotice?: string | undefined;
   replacementView?: TransactionReplacementProductView | undefined;
   refreshedAtMs: number | null;
+  status: TransactionLifecycleStatus;
   tokenPresentation?: Readonly<{
     decimals: number;
     symbol: string;
@@ -428,7 +437,7 @@ function DetailContent({
         chainName={detail.chain.name}
         confirmations={detail.receipt?.confirmations ?? null}
         replacement={replacementView?.attempts.at(-1)}
-        status={detail.status}
+        status={status}
       />
 
       {recoveryNotice ? (

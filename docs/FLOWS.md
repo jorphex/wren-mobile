@@ -538,9 +538,9 @@ qualification build has distinct metadata, package, and redirect. It requires a 
 Reown project ID at build time. Keep that ID out of artifact reports.
 
 After pairing succeeds, return to Wallet with a connection confirmation. A WalletConnect network
-switch shows the signing network without changing the portfolio filter. After submission,
-show a brief notice that links to Activity. Opening the transaction dismisses the notice.
-Activity detail tracks receipts and shows confirmation.
+switch shows the signing network without changing the portfolio filter. Once Wren saves a signed
+single WalletConnect transaction, open its Activity detail to show submission progress and track its
+receipt. The submission notice links to Activity if Wren cannot open the screen automatically.
 
 Require wallet confirmation for `wallet_switchEthereumChain`. It can select only an already
 enabled configured network. If a transaction or bundle targets another approved network, ask

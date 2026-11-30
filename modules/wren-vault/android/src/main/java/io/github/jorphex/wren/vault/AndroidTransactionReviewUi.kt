@@ -55,7 +55,11 @@ internal object AndroidTransactionReviewUi {
     val root = AndroidWrenSigningUi.rootWithPinnedActions(context, 2) {
       addView(AndroidWrenSigningUi.label(context, review.title, 28, heading = true))
       addView(AndroidWrenSigningUi.contextLine(context, "${review.network} · Simulation passed"))
-      addView(AndroidWrenSigningUi.collection(context, "Estimated changes") {
+      addView(AndroidWrenSigningUi.collection(
+        context,
+        "Estimated changes",
+        emphasized = review.changes.isNotEmpty(),
+      ) {
         review.changeNote?.let { addView(AndroidWrenSigningUi.contextLine(context, it)) }
         review.changes.forEach { addFact(context, it, strong = true) }
       })
