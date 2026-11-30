@@ -7,6 +7,8 @@
 <p align="center">A standalone, self-custodial EVM wallet for iOS and Android.</p>
 
 <p align="center">
+  <a href="https://getwren.xyz">Website</a> ·
+  <a href="https://github.com/jorphex/wren">Wren Desktop</a> ·
   <a href="docs/FLOWS.md">Product flows</a> ·
   <a href="docs/DEVELOPMENT.md">Build and test</a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a>
