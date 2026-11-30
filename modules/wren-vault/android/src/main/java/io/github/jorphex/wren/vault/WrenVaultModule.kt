@@ -671,7 +671,7 @@ class WrenVaultModule : Module() {
           else -> {
             val nowMs = System.currentTimeMillis()
             val parsed = AndroidNativeTransferRequestParser.parse(
-              request,
+              request - "addressSafety",
               nowMs,
             )
             val snapshot = vaultSnapshots.current()
@@ -741,6 +741,7 @@ class WrenVaultModule : Module() {
                         ) == snapshot.selectedChainAuthority
                     },
                     promise,
+                    AndroidAddressSafety.parse(request["addressSafety"]),
                   ) { signingFlow = null }.also {
                     signingFlow = it
                     it.present()
@@ -1069,7 +1070,7 @@ class WrenVaultModule : Module() {
           )
           else -> {
             val nowMs = System.currentTimeMillis()
-            val parsed = AndroidContractCallRequestParser.parse(request, nowMs, allowWalletConnectTransaction = true)
+            val parsed = AndroidContractCallRequestParser.parse(request - "addressSafety", nowMs, allowWalletConnectTransaction = true)
             val snapshot = vaultSnapshots.current()
             if (parsed == null || !AndroidContractCallAdditionalFee.hasCurrentQuote(parsed.additionalFee) ||
               parsed.admittedSigner() != snapshot.selectedSigner ||
@@ -1121,6 +1122,7 @@ class WrenVaultModule : Module() {
                         parsed.selectedChainAuthority() == snapshot.selectedChainAuthority
                     },
                     promise,
+                    AndroidAddressSafety.parse(request["addressSafety"]),
                   ) { signingFlow = null }.also {
                     signingFlow = it
                     it.present()
@@ -1239,7 +1241,13 @@ class WrenVaultModule : Module() {
         if (activity == null || parsed == null) {
           promise.reject("E_WALLET_CALL_UNAVAILABLE", "Wallet-call review is unavailable.", null)
         } else {
-          AndroidWalletCallBundleReviewController(activity, parsed, walletCallSessions, promise) {
+          AndroidWalletCallBundleReviewController(
+            activity,
+            parsed,
+            walletCallSessions,
+            promise,
+            AndroidAddressSafety.parse(request["addressSafety"]),
+          ) {
             walletCallReview = null
           }.also { walletCallReview = it; it.present() }
         }
@@ -1350,7 +1358,7 @@ class WrenVaultModule : Module() {
             "E_ERC20_TRANSFER_BUSY", "A secure wallet operation is already in progress.", null,
           )
           else -> {
-            val parsed = AndroidErc20TransferRequestParser.parse(request, System.currentTimeMillis())
+            val parsed = AndroidErc20TransferRequestParser.parse(request - "addressSafety", System.currentTimeMillis())
             val snapshot = vaultSnapshots.current()
             if (parsed == null) {
               promise.reject(
@@ -1403,6 +1411,7 @@ class WrenVaultModule : Module() {
                   parsed.signer.vaultId in snapshot.pendingBackupVaultIds,
                   admissionIsCurrent,
                   promise,
+                  AndroidAddressSafety.parse(request["addressSafety"]),
                 ) { signingFlow = null }.also {
                   signingFlow = it
                   it.present()

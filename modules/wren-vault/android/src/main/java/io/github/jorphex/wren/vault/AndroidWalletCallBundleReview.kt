@@ -66,6 +66,7 @@ internal class AndroidWalletCallBundleReviewController(
   private val request: AndroidWalletCallBundleReviewRequest,
   private val sessions: AndroidWalletCallSessionRegistry,
   private val promise: Promise,
+  private val addressSafety: AndroidAddressSafetyHints,
   private val onSettled: () -> Unit,
 ) {
   private val mainHandler = Handler(Looper.getMainLooper())
@@ -117,11 +118,23 @@ internal class AndroidWalletCallBundleReviewController(
           monospace = true,
           strong = true,
         ))
-        addView(AndroidWrenSigningUi.fact(activity, "To", call.to, monospace = true))
-        AndroidTokenAuthorization.parse(call.data)?.takeIf { it.riskFlag != 0 }?.let { authorization ->
+        addView(AndroidWrenSigningUi.fact(activity, "To", call.to, monospace = true, addressSafety = addressSafety))
+        if (wei.signum() == 0) {
+          AndroidErc20TransferRequestParser.transferRecipient(call.data)?.let { recipient ->
+            addView(AndroidWrenSigningUi.fact(
+              activity, "Transfer recipient", recipient, monospace = true, addressSafety = addressSafety,
+            ))
+          }
+        }
+        AndroidTokenAuthorization.parse(call.data)?.let { authorization ->
           addView(AndroidWrenSigningUi.fact(activity, "Action", authorization.title(request.chainId, call.to)))
-          addView(AndroidWrenSigningUi.fact(activity, if (authorization.operator) "Operator" else "Spender", authorization.spender, monospace = true))
-          addView(acknowledge("Call ${index + 1}: ${authorization.acknowledgement}"))
+          addView(AndroidWrenSigningUi.fact(
+            activity, if (authorization.operator) "Operator" else "Spender", authorization.spender,
+            monospace = true, addressSafety = addressSafety,
+          ))
+          if (authorization.riskFlag != 0) {
+            addView(acknowledge("Call ${index + 1}: ${authorization.acknowledgement}"))
+          }
         }
         addView(AndroidWrenSigningUi.fact(
           activity,

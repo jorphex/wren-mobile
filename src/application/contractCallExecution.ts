@@ -1,4 +1,6 @@
 import type { SQLiteDatabase } from "expo-sqlite";
+import { assessOutboundAddresses } from "./addressSafety";
+import { outboundAddressTargets } from "../domain/addressSafety";
 
 import {
   beginTransactionReview,
@@ -701,10 +703,23 @@ async function executeClaimedContractCall(
   try {
     if (signal) assertExecutionActive(signal);
     const balanceChanges = await loadBalanceChanges?.();
+    const { to, data, value } = request.transaction;
+    const addressSafety = signingFlow.showsAddressSafety
+      ? await assessOutboundAddresses(
+          database,
+          request.signer.id,
+          outboundAddressTargets(to, data, BigInt(value)),
+          createdAt,
+        )
+      : undefined;
     if (signal) assertExecutionActive(signal);
     await beforeNativeSigning?.(request.transaction.nonce);
     if (signal) assertExecutionActive(signal);
-    const nativeWork = signingFlow.contractCall(request, balanceChanges);
+    const nativeWork = signingFlow.contractCall(
+      request,
+      balanceChanges,
+      addressSafety,
+    );
     untrustedResult = signal
       ? await awaitNativeResult(nativeWork, signal)
       : await nativeWork;

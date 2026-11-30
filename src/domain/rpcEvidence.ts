@@ -1,5 +1,9 @@
 import type { RpcReferenceBlock } from "../ports/rpc";
 import { MAX_CONTRACT_RUNTIME_CODE_BYTES } from "./contractCallLimits";
+import type {
+  TransactionActivity,
+  TransactionReceiptEvidence,
+} from "./transactionActivity";
 
 const QUANTITY = /^0x(?:0|[1-9a-f][0-9a-f]{0,63})$/;
 const HASH = /^0x[0-9a-f]{64}$/;
@@ -9,22 +13,37 @@ const MAX_SIMULATION_LOGS = 256;
 const MAX_PREVIEW_TOKENS = 8;
 const TRANSFER_TOPIC =
   "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+const DEPOSIT_TOPIC =
+  "0xe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c2402c5c5cc9109c";
+const WITHDRAWAL_TOPIC =
+  "0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3bf7268a95bf5081b65";
 const TOPIC_ADDRESS = /^0x0{24}[0-9a-f]{40}$/;
 const TOKEN_ADDRESS = /^0x[0-9a-f]{40}$/;
 const NATIVE_TRACE_ADDRESS = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
 const NATIVE_PROTOCOL_ADDRESS = "0xfffffffffffffffffffffffffffffffffffffffe";
 const MAX_UINT256 = (1n << 256n) - 1n;
+const WETH9_CONTRACTS = new Map([
+  ["eip155:1", "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"],
+  ["eip155:8453", "0x4200000000000000000000000000000000000006"],
+]);
+const WETH_WITHDRAW_CALL = /^0x2e1a7d4d[0-9a-f]{64}$/u;
 
 export interface SimulatedTokenChange {
   readonly token: string;
   readonly delta: string;
 }
 
-export interface SimulatedBalanceChanges {
+export interface RpcBalanceChanges {
   readonly tokens: readonly SimulatedTokenChange[];
   readonly omittedTokenChanges?: number;
-  /** Net native transfers observed in the trace, excluding the network fee. */
+  /** Net native transfers, excluding the network fee. */
   readonly nativeDelta?: string;
+}
+
+export type SimulatedBalanceChanges = RpcBalanceChanges;
+
+export interface ReceiptBalanceChanges extends RpcBalanceChanges {
+  readonly zeroTokenChanges?: readonly string[];
 }
 
 export function parseRpcReferenceBlock(
@@ -162,46 +181,45 @@ function captureRpcArray(
   }
 }
 
-/** Net transfers involving the signer. Event and trace data are advisory. */
-function simulatedBalanceChanges(
-  logs: readonly unknown[],
-  account: string,
-): SimulatedBalanceChanges {
-  const accountTopic = "0x" + account.slice(2).toLowerCase().padStart(64, "0");
-  const balances = new Map<string, bigint>();
-  for (const log of logs) {
-    try {
-      const { address, topics, data, removed } = captureRpcRecord(log);
-      if (
-        removed === true ||
-        typeof address !== "string" ||
-        !TOKEN_ADDRESS.test(address) ||
-        typeof data !== "string" ||
-        data.length !== 66 ||
-        !HASH.test(data)
-      )
-        continue;
-      const [signature, from, to] = captureRpcArray(topics, 3, 3);
-      if (
-        signature !== TRANSFER_TOPIC ||
-        typeof from !== "string" ||
-        !TOPIC_ADDRESS.test(from) ||
-        typeof to !== "string" ||
-        !TOPIC_ADDRESS.test(to) ||
-        (from === accountTopic) === (to === accountTopic)
-      )
-        continue;
-      const delta = BigInt(data) * (from === accountTopic ? -1n : 1n);
-      balances.set(address, (balances.get(address) ?? 0n) + delta);
-    } catch {
-      // An unrelated or malformed event does not invalidate the signing proof.
-    }
-  }
-  // Some clients return both EIP-7708 logs and their legacy synthetic traces.
-  const nativeDelta =
-    balances.get(NATIVE_PROTOCOL_ADDRESS) ?? balances.get(NATIVE_TRACE_ADDRESS);
-  balances.delete(NATIVE_PROTOCOL_ADDRESS);
-  balances.delete(NATIVE_TRACE_ADDRESS);
+function accountLogTopic(account: string): string {
+  return "0x" + account.slice(2).toLowerCase().padStart(64, "0");
+}
+
+function addTransferEvent(
+  balances: Map<string, bigint>,
+  log: Record<string, unknown>,
+  accountTopic: string,
+  keepSelfTransfers = false,
+) {
+  const { address, topics, data } = log;
+  if (
+    typeof address !== "string" ||
+    !TOKEN_ADDRESS.test(address) ||
+    typeof data !== "string" ||
+    data.length !== 66 ||
+    !HASH.test(data)
+  )
+    return;
+  const [signature, from, to] = captureRpcArray(topics, 3, 3);
+  if (
+    signature !== TRANSFER_TOPIC ||
+    typeof from !== "string" ||
+    !TOPIC_ADDRESS.test(from) ||
+    typeof to !== "string" ||
+    !TOPIC_ADDRESS.test(to) ||
+    (from !== accountTopic && to !== accountTopic) ||
+    (from === to && !keepSelfTransfers)
+  )
+    return;
+  const delta =
+    from === to ? 0n : BigInt(data) * (from === accountTopic ? -1n : 1n);
+  balances.set(address, (balances.get(address) ?? 0n) + delta);
+}
+
+function summarizeBalanceChanges(
+  balances: ReadonlyMap<string, bigint>,
+  nativeDelta: bigint | undefined,
+): RpcBalanceChanges {
   const tokens = [...balances].filter(
     ([, delta]) =>
       delta !== 0n && delta >= -MAX_UINT256 && delta <= MAX_UINT256,
@@ -223,6 +241,147 @@ function simulatedBalanceChanges(
         nativeDelta: nativeDelta.toString(),
       }),
   });
+}
+
+/** Net transfers involving the signer. Event and trace data are advisory. */
+function simulatedBalanceChanges(
+  logs: readonly unknown[],
+  account: string,
+): SimulatedBalanceChanges {
+  const accountTopic = accountLogTopic(account);
+  const balances = new Map<string, bigint>();
+  for (const candidate of logs) {
+    try {
+      const log = captureRpcRecord(candidate);
+      if (log.removed !== true) addTransferEvent(balances, log, accountTopic);
+    } catch {
+      // Unrelated or malformed events do not invalidate the signing proof.
+    }
+  }
+  // Some clients return both EIP-7708 logs and their legacy synthetic traces.
+  const nativeDelta =
+    balances.get(NATIVE_PROTOCOL_ADDRESS) ?? balances.get(NATIVE_TRACE_ADDRESS);
+  balances.delete(NATIVE_PROTOCOL_ADDRESS);
+  balances.delete(NATIVE_TRACE_ADDRESS);
+  return summarizeBalanceChanges(balances, nativeDelta);
+}
+
+function wrappedEtherDelta(
+  calldata: string,
+  value: bigint,
+): bigint | undefined {
+  if (value > 0n && (calldata === "0x" || calldata === "0xd0e30db0"))
+    return value;
+  if (value === 0n && WETH_WITHDRAW_CALL.test(calldata)) {
+    return -BigInt(`0x${calldata.slice(10)}`);
+  }
+  return undefined;
+}
+
+export function readReceiptBalanceChanges(
+  candidate: unknown,
+  receipt: TransactionReceiptEvidence,
+  activity: Pick<
+    TransactionActivity,
+    "chainId" | "kind" | "from" | "to" | "valueBaseUnits"
+  > &
+    Readonly<{ calldata: string; nitro: boolean }>,
+): ReceiptBalanceChanges | undefined {
+  if (receipt.status !== 1) return;
+  try {
+    const { logs, gasUsed, gasUsedForL1 } = captureRpcRecord(candidate);
+    const events = captureRpcArray(logs, undefined, MAX_SIMULATION_LOGS);
+    const account = accountLogTopic(activity.from);
+    const wrapper = WETH9_CONTRACTS.get(activity.chainId);
+    const expectedWrappedDelta =
+      activity.to.toLowerCase() === wrapper
+        ? wrappedEtherDelta(activity.calldata, activity.valueBaseUnits)
+        : undefined;
+    const balances = new Map<string, bigint>();
+    const seen = new Set<bigint>();
+    let wrappedDelta: bigint | undefined;
+    for (const event of events) {
+      try {
+        const log = captureRpcRecord(event);
+        if (
+          log.removed === true ||
+          log.transactionHash !== receipt.transactionHash ||
+          log.blockHash !== receipt.blockHash ||
+          log.blockNumber !== receipt.blockNumber ||
+          log.address === NATIVE_TRACE_ADDRESS
+        )
+          continue;
+        const index = parseRpcQuantity(log.logIndex);
+        if (seen.has(index)) return;
+        seen.add(index);
+        if (
+          expectedWrappedDelta !== undefined &&
+          log.address === wrapper &&
+          Array.isArray(log.topics) &&
+          log.topics.length === 2 &&
+          typeof log.data === "string" &&
+          log.data.length === 66 &&
+          HASH.test(log.data)
+        ) {
+          const [signature, owner] = captureRpcArray(log.topics, 2, 2);
+          const amount = BigInt(log.data);
+          const delta =
+            signature === DEPOSIT_TOPIC
+              ? amount
+              : signature === WITHDRAWAL_TOPIC
+                ? -amount
+                : undefined;
+          if (
+            owner !== account ||
+            amount === 0n ||
+            delta !== expectedWrappedDelta
+          )
+            continue;
+          if (wrappedDelta !== undefined) return;
+          wrappedDelta = delta;
+          continue;
+        }
+        addTransferEvent(balances, log, account, true);
+      } catch {
+        // The receipt remains valid even if a movement cannot be decoded.
+      }
+    }
+    let nativeDelta = balances.get(NATIVE_PROTOCOL_ADDRESS);
+    balances.delete(NATIVE_PROTOCOL_ADDRESS);
+    if (wrapper && wrappedDelta !== undefined) {
+      // WETH9 emits Deposit or Withdrawal instead of a mint or burn Transfer.
+      const transferDelta = balances.get(wrapper);
+      if (
+        (transferDelta !== undefined && transferDelta !== wrappedDelta) ||
+        (nativeDelta !== undefined && nativeDelta !== -wrappedDelta)
+      )
+        return;
+      balances.set(wrapper, wrappedDelta);
+      nativeDelta ??= -wrappedDelta;
+    }
+    const usedIntrinsicGas = activity.nitro
+      ? isQuantity(gasUsed) &&
+        isQuantity(gasUsedForL1) &&
+        BigInt(gasUsed) - BigInt(gasUsedForL1) === 21_000n
+      : gasUsed === "0x5208";
+    if (usedIntrinsicGas && activity.kind === "native-transfer") {
+      // Empty calldata and intrinsic gas only leave no gas for internal transfers.
+      nativeDelta ??=
+        activity.from === activity.to ? 0n : -activity.valueBaseUnits;
+    }
+    const changes = summarizeBalanceChanges(balances, nativeDelta);
+    const zeroTokenChanges = [...balances]
+      .flatMap(([token, delta]) => (delta === 0n ? [token] : []))
+      .sort();
+    return zeroTokenChanges.length
+      ? Object.freeze({
+          ...changes,
+          zeroTokenChanges: Object.freeze(zeroTokenChanges),
+        })
+      : changes;
+  } catch {
+    return;
+  }
 }
 
 /** Keep execution evidence separate from any preview derived from the same call. */

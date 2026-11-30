@@ -1,4 +1,5 @@
 import type { SQLiteDatabase } from "expo-sqlite";
+import { assessOutboundAddresses } from "./addressSafety";
 
 import {
   beginTransactionReview,
@@ -624,6 +625,15 @@ async function executeClaimedNativeTransfer(
   signal?.addEventListener("abort", cancelNative, { once: true });
   try {
     if (signal) assertExecutionActive(signal);
+    const addressSafety = signingFlow.showsAddressSafety
+      ? await assessOutboundAddresses(
+          database,
+          signingRequest.signer.id,
+          [signingRequest.recipient.address],
+          createdAt,
+        )
+      : undefined;
+    if (signal) assertExecutionActive(signal);
     await beforeNativeSigning?.(signingRequest.transaction.nonce);
     if (signal) assertExecutionActive(signal);
     enterReview?.(signingRequest.evidenceExpiresAtMs);
@@ -633,6 +643,7 @@ async function executeClaimedNativeTransfer(
       recipientCode.classification === "contract"
         ? recipientCode.hash
         : undefined,
+      addressSafety,
     );
     untrustedResult = signal
       ? await awaitNativeResult(nativeWork, signal)

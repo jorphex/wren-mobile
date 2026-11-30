@@ -115,6 +115,7 @@ internal class AndroidContractCallSigningFlowController(
   pendingBackup: Boolean,
   private val isSignerAdmitted: () -> Boolean,
   private val promise: Promise,
+  private val addressSafety: AndroidAddressSafetyHints,
   private val onSettled: () -> Unit,
 ) : AndroidSigningFlowLifecycle {
   val sessionId: String = UUID.randomUUID().toString()
@@ -237,6 +238,7 @@ internal class AndroidContractCallSigningFlowController(
           else -> "From simulated transfers. The estimate can miss changes."
         },
         destination = destinationFacts,
+        addressSafety = addressSafety,
         fee = AndroidTransactionReviewFee(
           amount = review.maximumFee,
           quoted = request.additionalFee is AndroidContractCallAdditionalFee.OpStack,

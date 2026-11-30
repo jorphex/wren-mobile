@@ -59,16 +59,58 @@ async function rowCount(database: SQLiteDatabase): Promise<number> {
   return row?.count as number;
 }
 
-/** Records only confirmed submission settlement; addresses never reach SQLite. */
+export async function readOutboundTargetMemory(
+  transaction: SQLiteDatabase,
+  accountId: string,
+  cutoff: number,
+  now: number,
+) {
+  await rowCount(transaction);
+  const rows = await transaction.getAllAsync<{
+    readonly chain_id: string;
+    readonly profile: TransactionOperationProfile;
+    readonly target_hash: string;
+  }>(
+    `SELECT chain_id, profile, target_hash FROM outbound_target_memory
+     WHERE account_id = $accountId AND last_submitted_at BETWEEN $cutoff AND $now
+     LIMIT ${MAX_OUTBOUND_TARGET_MEMORY_ROWS + 1}`,
+    { $accountId: accountId, $cutoff: cutoff, $now: now },
+  );
+  if (
+    rows.length > MAX_OUTBOUND_TARGET_MEMORY_ROWS ||
+    rows.some(
+      (row) =>
+        !/^eip155:[1-9][0-9]*$/.test(row.chain_id) ||
+        !PROFILES.has(row.profile) ||
+        !HASH.test(row.target_hash),
+    )
+  ) {
+    throw new Error("Invalid outbound target history");
+  }
+  return rows;
+}
+
+type SubmittedOutboundTarget = {
+  readonly accountId: string;
+  readonly chainId: string;
+  readonly profile: TransactionOperationProfile;
+  readonly targetAddress: string;
+  readonly submittedAtMs: number;
+};
+
 export async function rememberSubmittedOutboundTarget(
   database: SQLiteDatabase,
-  value: {
-    readonly accountId: string;
-    readonly chainId: string;
-    readonly profile: TransactionOperationProfile;
-    readonly targetAddress: string;
-    readonly submittedAtMs: number;
-  },
+  value: SubmittedOutboundTarget,
+): Promise<void> {
+  await database.withExclusiveTransactionAsync((transaction) =>
+    rememberSubmittedOutboundTargetInTransaction(transaction, value),
+  );
+}
+
+/** Records a hash inside the acknowledged submission's exclusive transaction. */
+export async function rememberSubmittedOutboundTargetInTransaction(
+  transaction: SQLiteDatabase,
+  value: SubmittedOutboundTarget,
 ): Promise<void> {
   const canonical = input(
     value.accountId,
@@ -79,42 +121,40 @@ export async function rememberSubmittedOutboundTarget(
   if (!Number.isSafeInteger(value.submittedAtMs) || value.submittedAtMs <= 0) {
     throw new Error("Invalid outbound target memory time");
   }
-  await database.withExclusiveTransactionAsync(async (transaction) => {
-    const existing = await rowCount(transaction);
-    const prior = await transaction.getFirstAsync<{
-      readonly target_hash: string;
-    }>(
-      `SELECT target_hash FROM outbound_target_memory WHERE account_id = $accountId
+  const existing = await rowCount(transaction);
+  const prior = await transaction.getFirstAsync<{
+    readonly target_hash: string;
+  }>(
+    `SELECT target_hash FROM outbound_target_memory WHERE account_id = $accountId
        AND chain_id = $chainId AND profile = $profile AND target_hash = $targetHash`,
-      queryParameters(canonical),
-    );
-    if (!prior && existing === MAX_OUTBOUND_TARGET_MEMORY_ROWS) {
-      await transaction.runAsync(
-        `DELETE FROM outbound_target_memory WHERE rowid IN (
+    queryParameters(canonical),
+  );
+  if (!prior && existing === MAX_OUTBOUND_TARGET_MEMORY_ROWS) {
+    await transaction.runAsync(
+      `DELETE FROM outbound_target_memory WHERE rowid IN (
            SELECT rowid FROM outbound_target_memory
            ORDER BY last_submitted_at ASC, first_submitted_at ASC, target_hash ASC
            LIMIT 1
          )`,
-      );
-    }
-    const result = await transaction.runAsync(
-      `INSERT INTO outbound_target_memory (
+    );
+  }
+  const result = await transaction.runAsync(
+    `INSERT INTO outbound_target_memory (
          account_id, chain_id, profile, target_hash, first_submitted_at, last_submitted_at
        ) VALUES ($accountId, $chainId, $profile, $targetHash, $submittedAt, $submittedAt)
        ON CONFLICT(account_id, chain_id, profile, target_hash) DO UPDATE SET
          last_submitted_at = excluded.last_submitted_at
        WHERE outbound_target_memory.last_submitted_at <= excluded.last_submitted_at`,
-      {
-        $accountId: canonical.accountId,
-        $chainId: canonical.chainId,
-        $profile: canonical.profile,
-        $targetHash: canonical.targetHash,
-        $submittedAt: value.submittedAtMs,
-      },
-    );
-    if (result.changes !== 1)
-      throw new Error("Outbound target memory changed concurrently");
-  });
+    {
+      $accountId: canonical.accountId,
+      $chainId: canonical.chainId,
+      $profile: canonical.profile,
+      $targetHash: canonical.targetHash,
+      $submittedAt: value.submittedAtMs,
+    },
+  );
+  if (result.changes !== 1)
+    throw new Error("Outbound target memory changed concurrently");
 }
 
 /** This is risk-only history: false means unknown/new, never a trust grant. */

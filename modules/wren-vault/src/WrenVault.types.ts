@@ -1,4 +1,5 @@
 import type { SimulatedBalanceChanges } from "../../../src/domain/rpcEvidence";
+import type { AddressSafetyHint } from "../../../src/domain/addressSafety";
 import type {
   Erc20TransferSigningAuthorization as DomainErc20TransferSigningAuthorization,
   Erc20TransferSigningRequest as DomainErc20TransferSigningRequest,
@@ -470,6 +471,7 @@ export interface WrenVaultNativeTransferSigningRequest {
   readonly operationId: string;
   /** Android review metadata from the anchored recipient code. */
   readonly recipientCodeHash?: string;
+  readonly addressSafety?: readonly AddressSafetyHint[];
   readonly signer: WrenVaultBridgeSigner;
   readonly chain: Readonly<{
     readonly id: string;
@@ -545,6 +547,7 @@ export type WrenVaultContractCallSigningRequest = Omit<
 > & {
   readonly signer: WrenVaultBridgeSigner;
   readonly simulatedBalanceChanges?: SimulatedBalanceChanges;
+  readonly addressSafety?: readonly AddressSafetyHint[];
   /** Empty strings carry creation through Expo's nested Any converter. */
   readonly intent: DomainContractCallSigningRequest["intent"] & {
     readonly call: { readonly to: string };
@@ -580,7 +583,10 @@ export type WrenVaultWalletCallBundleCalls = DomainWalletCallNativeCalls;
 export type WrenVaultWalletCallBundleReviewRequest = Omit<
   DomainWalletCallBundleReviewRequest,
   "signer"
-> & { readonly signer: WrenVaultBridgeSigner };
+> & {
+  readonly signer: WrenVaultBridgeSigner;
+  readonly addressSafety?: readonly AddressSafetyHint[];
+};
 export type WrenVaultWalletCallBundleReviewResult =
   DomainWalletCallBundleReviewResult;
 export type WrenVaultSignNextWalletCallRequest = Omit<
@@ -603,6 +609,7 @@ export type WrenVaultErc20TransferSigningRequest = Omit<
   "reviewEvidence" | "signer"
 > & {
   readonly signer: WrenVaultBridgeSigner;
+  readonly addressSafety?: readonly AddressSafetyHint[];
   readonly reviewEvidence: Omit<
     DomainErc20TransferSigningRequest["reviewEvidence"],
     "additionalFee" | "feeEdit"

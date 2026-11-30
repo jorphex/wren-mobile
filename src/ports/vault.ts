@@ -1,4 +1,5 @@
 import type { SimulatedBalanceChanges } from "../domain/rpcEvidence";
+import type { AddressSafetyHint } from "../domain/addressSafety";
 import type { SecretAccount } from "../domain/account";
 import type { Eip712Review } from "../domain/eip712";
 import type { Eip712V3CompatibilityReview } from "../domain/eip712V3Compatibility";
@@ -202,9 +203,11 @@ export interface NativeSigningFlowPort {
 
 /** Dormant local-transfer signer. A signed result still has no broadcast authority. */
 export interface NativeTransferSigningFlowPort {
+  readonly showsAddressSafety?: boolean;
   nativeTransfer(
     request: NativeTransferSigningRequest,
     recipientCodeHash?: string,
+    addressSafety?: readonly AddressSafetyHint[],
   ): Promise<NativeTransferSigningAuthorization>;
   /** Idempotently interrupts only this transaction review. */
   cancelNativeTransfer?(operationId: string): Promise<void>;
@@ -213,17 +216,21 @@ export interface NativeTransferSigningFlowPort {
 /** Dormant single-contract-call signer. Signed evidence grants no submission authority. */
 export interface ContractCallSigningFlowPort {
   readonly showsBalancePreview?: boolean;
+  readonly showsAddressSafety?: boolean;
   contractCall(
     request: ContractCallSigningRequest,
     balanceChanges?: SimulatedBalanceChanges,
+    addressSafety?: readonly AddressSafetyHint[],
   ): Promise<ContractCallSigningAuthorization>;
   cancelContractCall?(operationId: string): Promise<void>;
 }
 
 /** Exact ERC-20 transfer signer. Signed evidence still grants no submission authority. */
 export interface Erc20TransferSigningFlowPort {
+  readonly showsAddressSafety?: boolean;
   erc20Transfer(
     request: Erc20TransferSigningRequest,
+    addressSafety?: readonly AddressSafetyHint[],
   ): Promise<Erc20TransferSigningAuthorization>;
   cancelErc20Transfer?(operationId: string): Promise<void>;
 }

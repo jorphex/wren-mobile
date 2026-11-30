@@ -32,6 +32,7 @@ internal data class AndroidTransactionReview(
   val changeNote: String? = null,
   val simulationContext: String? = null,
   val signLabel: String = "Sign and send",
+  val addressSafety: AndroidAddressSafetyHints = emptyMap(),
 )
 
 internal data class AndroidTransactionReviewView(
@@ -65,7 +66,7 @@ internal object AndroidTransactionReviewUi {
       })
       addView(AndroidWrenSigningUi.collection(context, "Transaction") {
         addFact(context, AndroidTransactionReviewFact("From", review.signerAddress, monospace = true))
-        review.destination.forEach { addFact(context, it) }
+        review.destination.forEach { addFact(context, it, addressSafety = review.addressSafety) }
       })
       addView(AndroidWrenSigningUi.collection(context, "Fee") {
         val fee = review.fee
@@ -110,8 +111,13 @@ internal object AndroidTransactionReviewUi {
     return AndroidTransactionReviewView(root, approve, details)
   }
 
-  private fun LinearLayout.addFact(context: Context, fact: AndroidTransactionReviewFact, strong: Boolean = false) {
-    addView(AndroidWrenSigningUi.fact(context, fact.label, fact.value, fact.monospace, strong))
+  private fun LinearLayout.addFact(
+    context: Context,
+    fact: AndroidTransactionReviewFact,
+    strong: Boolean = false,
+    addressSafety: AndroidAddressSafetyHints = emptyMap(),
+  ) {
+    addView(AndroidWrenSigningUi.fact(context, fact.label, fact.value, fact.monospace, strong, addressSafety))
     fact.note?.let { addView(AndroidWrenSigningUi.contextLine(context, it)) }
   }
 }

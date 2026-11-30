@@ -6,6 +6,9 @@ import type { SQLiteDatabase } from "expo-sqlite";
 import { keccak256, Transaction, Wallet } from "ethers";
 
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
+import { clearCompletedActivityHistory } from "../adapters/sqlite/activityArchive";
+import { rememberSubmittedOutboundTarget } from "../adapters/sqlite/outboundTargetMemory";
+import { assessOutboundAddresses } from "./addressSafety";
 import {
   readEvmChainRegistry,
   setEvmChainEnabled,
@@ -45,7 +48,10 @@ import {
   type NativeTransferSubmissionPorts,
 } from "./nativeTransferSubmission";
 
-function sqliteAdapter(database: DatabaseSync): SQLiteDatabase {
+function sqliteAdapter(
+  database: DatabaseSync,
+  commit = () => database.exec("COMMIT"),
+): SQLiteDatabase {
   const adapter = {
     async execAsync(sql: string) {
       database.exec(sql);
@@ -74,9 +80,9 @@ function sqliteAdapter(database: DatabaseSync): SQLiteDatabase {
       database.exec("BEGIN EXCLUSIVE");
       try {
         await operation(adapter as unknown as SQLiteDatabase);
-        database.exec("COMMIT");
+        commit();
       } catch (error) {
-        database.exec("ROLLBACK");
+        if (database.isTransaction) database.exec("ROLLBACK");
         throw error;
       }
     },
@@ -368,6 +374,180 @@ describe("native transfer submission and reconciliation", () => {
       "signed",
     );
     value.sqlite.close();
+  });
+
+  test("settles a single accepted submission even when address history rolls back its transaction", async () => {
+    const value = await fixture();
+    try {
+      value.sqlite.exec(`CREATE TEMP TRIGGER fail_address_history
+        BEFORE INSERT ON outbound_target_memory
+        BEGIN SELECT RAISE(ROLLBACK, 'address history write failed'); END`);
+      const submission = new FakeSubmissionPort(value.chain, () => ({
+        transactionHash,
+      }));
+      const completed = await submitSignedTransaction(
+        value.database,
+        operationId,
+        ports(new FakeReadPort(value.chain, () => null), submission),
+        { nowMs: () => 200 },
+      );
+      assert.equal(completed.state, "submitted");
+      assert.equal(submission.calls.length, 1);
+      assert.equal(
+        (await readTransactionOperation(value.database, operationId))?.state,
+        "submitted",
+      );
+    } finally {
+      value.sqlite.close();
+    }
+  });
+
+  for (const commitApplied of [false, true]) {
+    test(`settles one accepted broadcast when the address-history commit ${commitApplied ? "loses its acknowledgment" : "fails before it applies"}`, async () => {
+      const value = await fixture();
+      try {
+        const vaultId = "ab".repeat(16);
+        value.sqlite
+          .prepare("INSERT INTO vaults VALUES (?, 'private-key', 1, NULL)")
+          .run(vaultId);
+        value.sqlite
+          .prepare(
+            "INSERT INTO accounts VALUES (?, 'private-key', ?, ?, NULL, 1)",
+          )
+          .run(signerId, signer.address, vaultId);
+        const countHistory = value.sqlite.prepare(
+          "SELECT count(*) AS count FROM outbound_target_memory",
+        );
+        let injected = false;
+        const database = sqliteAdapter(value.sqlite, () => {
+          if (!injected && countHistory.get()?.count === 1) {
+            injected = true;
+            if (commitApplied) value.sqlite.exec("COMMIT");
+            throw new Error("address history commit failed");
+          }
+          value.sqlite.exec("COMMIT");
+        });
+        const submission = new FakeSubmissionPort(value.chain, () => ({
+          transactionHash,
+        }));
+        const completed = await submitSignedTransaction(
+          database,
+          operationId,
+          ports(new FakeReadPort(value.chain, () => null), submission),
+          { nowMs: () => 200 },
+        );
+        assert.equal(injected, true);
+        assert.equal(completed.state, "submitted");
+        assert.equal(submission.calls.length, 1);
+        assert.deepEqual(
+          await readTransactionOperation(database, operationId),
+          completed,
+        );
+        assert.equal(countHistory.get()?.count, commitApplied ? 1 : 0);
+      } finally {
+        value.sqlite.close();
+      }
+    });
+  }
+
+  test("uses accepted outbound recipients for address warnings and honors Activity clear", async () => {
+    const value = await fixture("erc20-transfer-type2-v1");
+    try {
+      const vaultId = "ab".repeat(16);
+      value.sqlite
+        .prepare("INSERT INTO vaults VALUES (?, 'private-key', 1, NULL)")
+        .run(vaultId);
+      value.sqlite
+        .prepare(
+          "INSERT INTO accounts VALUES (?, 'private-key', ?, ?, NULL, 1)",
+        )
+        .run(signerId, signer.address, vaultId);
+      const recipient = "0xd8da6bf26964af9d7eed9e03e53415d37aa96045";
+      const similar = `0xd8da${"b".repeat(32)}6045`;
+      const addresses = [recipient, similar];
+      assert.deepEqual(
+        await assessOutboundAddresses(value.database, signerId, addresses, 100),
+        [],
+      );
+      await submitSignedTransaction(
+        value.database,
+        operationId,
+        ports(
+          new FakeReadPort(value.chain, () => null),
+          new FakeSubmissionPort(value.chain, () => ({
+            transactionHash: erc20TransactionHash,
+          })),
+        ),
+        { nowMs: () => 200 },
+      );
+      assert.deepEqual(
+        await assessOutboundAddresses(value.database, signerId, addresses, 300),
+        [
+          { address: recipient, matchingPositions: [] },
+          { address: similar, matchingPositions: [0, 1, 2, 3, 36, 37, 38, 39] },
+        ],
+      );
+      const repeatedTarget = `0x${"22".repeat(20)}`;
+      const insertRepeated = value.sqlite
+        .prepare(`INSERT INTO transaction_operations (
+        operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,
+        signer_id, signer_address, unsigned_transaction, state, raw_transaction, hash,
+        created_at, updated_at
+      ) VALUES (?, 'native-transfer-type2-v1', ?, ?, ?, ?, ?, ?, 'submitted', ?, ?, ?, ?)`);
+      for (let index = 0; index < 128; index++) {
+        const transaction = Transaction.from(unsignedTransaction);
+        transaction.to = repeatedTarget;
+        transaction.nonce = 8 + index;
+        const request = transaction.unsignedSerialized;
+        transaction.signature = signer.signingKey.sign(
+          transaction.unsignedHash,
+        );
+        insertRepeated.run(
+          `txop:${(1_000 + index).toString(16).padStart(32, "0")}`,
+          value.chain.id,
+          value.operation.configFingerprint,
+          value.operation.preflightFingerprint,
+          signerId,
+          signer.address,
+          request,
+          transaction.serialized,
+          transaction.hash,
+          300 + index,
+          301 + index,
+        );
+      }
+      await rememberSubmittedOutboundTarget(value.database, {
+        accountId: signerId,
+        chainId: value.chain.id,
+        profile: "native-transfer-type2-v1",
+        targetAddress: repeatedTarget,
+        submittedAtMs: 428,
+      });
+      assert.deepEqual(
+        await assessOutboundAddresses(value.database, signerId, [similar], 500),
+        [{ address: similar, matchingPositions: [0, 1, 2, 3, 36, 37, 38, 39] }],
+      );
+      assert.deepEqual(
+        await assessOutboundAddresses(
+          value.database,
+          `local:${"22".repeat(16)}:${signer.address.toLowerCase()}`,
+          addresses,
+          300,
+        ),
+        [],
+      );
+      await clearCompletedActivityHistory(value.database, []);
+      assert.equal(
+        (await readTransactionOperation(value.database, operationId))?.state,
+        "submitted",
+      );
+      assert.deepEqual(
+        await assessOutboundAddresses(value.database, signerId, addresses, 500),
+        [],
+      );
+    } finally {
+      value.sqlite.close();
+    }
   });
 
   test("persists uncertainty for thrown, malformed, mismatched, and cancelled sends", async () => {

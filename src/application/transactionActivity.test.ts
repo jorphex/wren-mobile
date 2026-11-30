@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, test } from "node:test";
 
 import type { SQLiteDatabase } from "expo-sqlite";
-import { keccak256, Transaction, Wallet } from "ethers";
+import { keccak256, toBeHex, Transaction, Wallet } from "ethers";
 
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
 import {
@@ -23,12 +23,14 @@ import {
   type TransactionOperation,
 } from "../adapters/sqlite/transactionOperations";
 import type { EvmChainConfig } from "../domain/chain";
+import { activityAssetChangePresentation } from "../components/activity/activityAssetPresentation";
 import type {
   RpcEndpointHealth,
   RpcPort,
   RpcReadSession,
   RpcReadSessionOptions,
 } from "../ports/rpc";
+import { readActivityDetail } from "./activityDetail";
 import {
   listPublicTransactionActivity,
   refreshPublicTransactionActivity,
@@ -115,7 +117,12 @@ interface Fixture {
   readonly operation: TransactionOperation;
 }
 
-async function fixture(): Promise<Fixture> {
+async function fixture(
+  transaction = signedTransaction,
+  profile: TransactionOperation["profile"] = "native-transfer-type2-v1",
+): Promise<Fixture> {
+  const { hash } = transaction;
+  assert.ok(hash);
   const sqlite = new DatabaseSync(":memory:");
   const database = sqliteAdapter(sqlite);
   await migratePublicDatabase(database);
@@ -126,21 +133,21 @@ async function fixture(): Promise<Fixture> {
   assert.ok(chain);
   const reviewing = await beginTransactionReview(database, {
     operationId,
-    profile: "native-transfer-type2-v1",
+    profile,
     chainId: chain.id,
     configFingerprint: chainFingerprint(chain),
     preflightFingerprint: `0x${"34".repeat(32)}`,
     signerId,
     signerAddress: signer.address,
-    unsignedTransaction,
+    unsignedTransaction: transaction.unsignedSerialized,
     createdAt: 100,
     updatedAt: 100,
   });
   const operation = await recordSignedTransaction(database, {
     operationId,
     expectedUpdatedAt: reviewing.updatedAt,
-    rawTransaction,
-    hash: transactionHash,
+    rawTransaction: transaction.serialized,
+    hash,
     updatedAt: 101,
   });
   return { sqlite, database, chain, operation };
@@ -241,6 +248,27 @@ function receipt(status: "0x0" | "0x1" = "0x1") {
   };
 }
 
+const receivedToken = `0x${"ab".repeat(20)}`;
+
+function tokenReceipt(amount: bigint) {
+  return {
+    ...receipt(),
+    logs: [
+      {
+        ...receipt(),
+        address: receivedToken,
+        logIndex: "0x0",
+        topics: [
+          "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+          `0x${"00".repeat(32)}`,
+          `0x${signer.address.slice(2).toLowerCase().padStart(64, "0")}`,
+        ],
+        data: toBeHex(amount, 32),
+      },
+    ],
+  };
+}
+
 function confirmedReply(method: string, _params: unknown, call: number) {
   if (method === "eth_getTransactionReceipt") return receipt();
   if (method === "eth_getBlockByNumber" && call === 1) {
@@ -261,6 +289,150 @@ function assertObserverError(code: TransactionActivityObserverError["code"]) {
 }
 
 describe("public transaction activity observer", () => {
+  test("detail reads signer-relative changes from the same canonical receipt", async () => {
+    const value = await fixture();
+    try {
+      await makeUncertain(value);
+      const read = new FakeReadPort(value.chain, (method, params, call) =>
+        method === "eth_getTransactionReceipt"
+          ? tokenReceipt(9n)
+          : confirmedReply(method, params, call),
+      );
+      const snapshot = await readActivityDetail(value.database, operationId, {
+        dependencies: { createReadPort: () => read, nowMs: () => 1_000 },
+      });
+      assert.equal(snapshot.detail?.status, "confirmed");
+      assert.deepEqual(snapshot.detail?.balanceChanges, {
+        tokens: [{ token: receivedToken, delta: "9" }],
+      });
+      assert.equal(read.requests.length, 4);
+      assert.ok(snapshot.detail);
+      const changes = activityAssetChangePresentation(snapshot.detail);
+      assert.deepEqual(
+        changes.rows.map(({ label }) => label),
+        ["You send", "You receive"],
+      );
+      assert.equal(changes.note, undefined);
+
+      const previous = await refreshPublicTransactionActivity(
+        value.database,
+        operationId,
+        ports(read),
+        {
+          includeBalanceChanges: true,
+          nowMs: () => 1_000,
+        },
+      );
+      const stale = await refreshPublicTransactionActivity(
+        value.database,
+        operationId,
+        ports(
+          new FakeReadPort(value.chain, () => {
+            throw new Error("RPC unavailable");
+          }),
+        ),
+        { previous, includeBalanceChanges: true },
+      );
+      assert.equal(stale.freshness, "stale");
+      assert.deepEqual(stale.balanceChanges, previous.balanceChanges);
+
+      const reorged = await refreshPublicTransactionActivity(
+        value.database,
+        operationId,
+        ports(new FakeReadPort(value.chain, () => null)),
+        { previous: stale, includeBalanceChanges: true },
+      );
+      assert.equal(reorged.activity.status, "reorged");
+      assert.equal(reorged.balanceChanges, undefined);
+    } finally {
+      value.sqlite.close();
+    }
+  });
+
+  test("keeps confirmation and withholds inconsistent receipt asset movements", async () => {
+    const value = await fixture();
+    try {
+      await makeUncertain(value);
+      const read = new FakeReadPort(value.chain, (method, params, call) =>
+        method === "eth_getTransactionReceipt"
+          ? tokenReceipt(call === 0 ? 9n : 13n)
+          : confirmedReply(method, params, call),
+      );
+      const snapshot = await readActivityDetail(value.database, operationId, {
+        dependencies: { createReadPort: () => read, nowMs: () => 1_000 },
+      });
+      assert.equal(snapshot.detail?.status, "confirmed");
+      assert.equal(snapshot.detail?.balanceChanges, undefined);
+      assert.equal(read.requests.length, 4);
+    } finally {
+      value.sqlite.close();
+    }
+  });
+
+  test("keeps zero token movement only when both receipt reads agree on the token", async () => {
+    const accountWord = signer.address.slice(2).toLowerCase().padStart(64, "0");
+    const transaction = Transaction.from(unsignedTransaction);
+    transaction.to = receivedToken;
+    transaction.data = `0xa9059cbb${accountWord}${toBeHex(9n, 32).slice(2)}`;
+    transaction.gasLimit = 60_000n;
+    transaction.value = 0n;
+    transaction.signature = signer.signingKey.sign(transaction.unsignedHash);
+    const identity = { ...receipt(), transactionHash: transaction.hash };
+    const value = await fixture(transaction, "erc20-transfer-type2-v1");
+    try {
+      await makeUncertain(value);
+      for (const conflicting of [false, true]) {
+        const read = new FakeReadPort(value.chain, (method, params, call) =>
+          method === "eth_getTransactionReceipt"
+            ? {
+                ...identity,
+                logs: [
+                  {
+                    ...identity,
+                    address:
+                      conflicting && call !== 0
+                        ? `0x${"ac".repeat(20)}`
+                        : receivedToken,
+                    logIndex: "0x0",
+                    topics: [
+                      "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+                      `0x${accountWord}`,
+                      `0x${accountWord}`,
+                    ],
+                    data: toBeHex(9n, 32),
+                  },
+                ],
+              }
+            : confirmedReply(method, params, call),
+        );
+        const { detail } = await readActivityDetail(
+          value.database,
+          operationId,
+          {
+            dependencies: { createReadPort: () => read, nowMs: () => 1_000 },
+          },
+        );
+        assert.equal(detail?.status, "confirmed");
+        assert.deepEqual(
+          detail.balanceChanges,
+          conflicting
+            ? undefined
+            : { tokens: [], zeroTokenChanges: [receivedToken] },
+        );
+        const presentation = activityAssetChangePresentation(detail);
+        assert.deepEqual(presentation.rows, []);
+        assert.equal(
+          presentation.note,
+          conflicting
+            ? "No balance changes could be determined from this receipt."
+            : "No token balance changes observed. Native balance change is unavailable from this receipt.",
+        );
+      }
+    } finally {
+      value.sqlite.close();
+    }
+  });
+
   test("lists only validated signed transaction rows newest first", async () => {
     const value = await fixture();
     await beginTransactionReview(value.database, {

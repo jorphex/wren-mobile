@@ -14,6 +14,10 @@ import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.provider.Settings
 import android.text.Layout
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -382,7 +386,9 @@ internal object AndroidWrenSigningUi {
     content: String,
     monospace: Boolean = false,
     strong: Boolean = false,
+    addressSafety: AndroidAddressSafetyHints = emptyMap(),
   ): View {
+    val matches = if (addressSafety.isNotEmpty() && content.length == 42) addressSafety[content.lowercase()] else null
     val stacked = context.resources.configuration.fontScale >= 1.35f || content.length > 22
     val headingView = label(context, heading, 13, heading = true).apply {
       ViewCompat.setAccessibilityHeading(this, false)
@@ -400,6 +406,15 @@ internal object AndroidWrenSigningUi {
       }
     }
     val contentView = value(context, content, monospace, strong).apply {
+      if (!matches.isNullOrEmpty()) {
+        text = SpannableString(content).apply {
+          for (position in matches) {
+            val offset = position + 2
+            setSpan(ForegroundColorSpan(goldEdge), offset, offset + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(StyleSpan(Typeface.BOLD), offset, offset + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+          }
+        }
+      }
       textAlignment = if (stacked) View.TEXT_ALIGNMENT_VIEW_START else View.TEXT_ALIGNMENT_VIEW_END
       layoutParams = if (stacked) {
         LinearLayout.LayoutParams(
@@ -414,13 +429,24 @@ internal object AndroidWrenSigningUi {
         ).apply { marginStart = context.dp(12) }
       }
     }
-    return LinearLayout(context).apply {
+    val row = LinearLayout(context).apply {
       orientation = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
       gravity = Gravity.TOP
       minimumHeight = context.dp(56)
       setPadding(0, context.dp(8), 0, context.dp(8))
       addView(headingView)
       addView(contentView)
+    }
+    if (matches == null) return row
+    return vertical(context).apply {
+      addView(row)
+      if (matches.isEmpty()) {
+        addView(contextLine(context, "Previously submitted to this address."))
+      } else {
+        addView(riskNotice(context, listOf(
+          "Possible address poisoning. Highlighted characters match a destination you used before. Verify the full address.",
+        )))
+      }
     }
   }
 

@@ -7,6 +7,7 @@ import {
   type TransactionOperation,
 } from "../adapters/sqlite/transactionOperations";
 import type { EvmChainConfig, EvmNativeCurrency } from "../domain/chain";
+import type { ReceiptBalanceChanges } from "../domain/rpcEvidence";
 import {
   inspectTransactionOperation,
   type TransactionInspectorLocalFacts,
@@ -73,6 +74,7 @@ export interface ActivityDetail {
     | "monitoring-stopped";
   readonly freshness: "local" | "durable-only" | "fresh" | "stale";
   readonly receipt: ActivityDetailReceipt | null;
+  readonly balanceChanges?: ReceiptBalanceChanges;
 }
 
 export type ActivityDetailSnapshot =
@@ -230,6 +232,7 @@ function detail(
   status: ActivityDetail["status"],
   freshness: ActivityDetail["freshness"],
   activity: TransactionActivity | null,
+  balanceChanges?: ReceiptBalanceChanges,
 ): ActivityDetail {
   return Object.freeze({
     local,
@@ -243,6 +246,7 @@ function detail(
     status,
     freshness,
     receipt: activity ? receiptFor(activity) : null,
+    ...(status === "confirmed" && balanceChanges && { balanceChanges }),
   });
 }
 
@@ -468,6 +472,7 @@ async function readCycle(
         ...(previous ? { previous } : {}),
         ...(options.signal ? { signal: options.signal } : {}),
         nowMs: deps.nowMs,
+        includeBalanceChanges: true,
       },
     );
     assertActive(options.signal);
@@ -518,6 +523,7 @@ async function readCycle(
           activity.status,
           freshness,
           activity,
+          refreshed.balanceChanges,
         ),
         readAt,
       ),

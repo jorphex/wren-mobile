@@ -21,6 +21,9 @@ import {
 } from "../../domain/contractCallLimits";
 import { parseRpcReferenceBlock } from "../../domain/rpcEvidence";
 import type { RpcReferenceBlock } from "../../ports/rpc";
+import { outboundAddressTargets } from "../../domain/addressSafety";
+import { hashOutboundTarget } from "../../domain/outboundTargetMemory";
+import { rememberSubmittedOutboundTargetInTransaction } from "./outboundTargetMemory";
 
 export const MAX_TRANSACTION_OPERATIONS = 1_000;
 export const MAX_RAW_TRANSACTION_BYTES = LEGACY_TRANSACTION_MAX_BYTES;
@@ -659,6 +662,61 @@ export async function listTransactionOperations(
   return operations;
 }
 
+const MAX_RECENT_OUTBOUND_DESTINATIONS = 128;
+
+/** Search the bounded outbox for distinct destinations still present in history. */
+export async function readRecentSubmittedAddresses(
+  transaction: SQLiteDatabase,
+  signerId: string,
+  cutoff: number,
+  now: number,
+  historyKeys: ReadonlySet<string>,
+): Promise<ReadonlySet<string>> {
+  await requireOutboxSizeWithinBudget(transaction);
+  const rows = await transaction.getAllAsync<TransactionOperationRow>(
+    `SELECT operation_id, profile, chain_id, config_fingerprint, preflight_fingerprint,
+            signer_id, signer_address, unsigned_transaction, state,
+            raw_transaction, hash, created_at, updated_at, rpc_reference
+     FROM transaction_operations
+     WHERE signer_id = $signerId AND state = 'submitted'
+       AND updated_at BETWEEN $cutoff AND $now
+       AND profile IN ('native-transfer-type2-v1', 'erc20-transfer-type2-v1',
+                       'single-contract-call-type2-v1')
+     ORDER BY updated_at DESC, operation_id ASC
+     LIMIT ${MAX_TRANSACTION_OPERATIONS + 1}`,
+    { $signerId: signerId, $cutoff: cutoff, $now: now },
+  );
+  if (rows.length > MAX_TRANSACTION_OPERATIONS) {
+    throw new Error("Transaction operation capacity exceeded");
+  }
+  const addresses = new Set<string>();
+  for (const row of rows) {
+    const profile = canonicalizeProfile(row.profile);
+    const chainId = canonicalizeEip155ChainId(row.chain_id);
+    const unsigned = row.unsigned_transaction;
+    if (
+      typeof unsigned !== "string" ||
+      unsigned.length > maximumStoredTransactionBytes(profile) * 2 + 2
+    )
+      invalid("unsigned transaction");
+    const { to, data, value } = Transaction.from(unsigned);
+    const newTargets = outboundAddressTargets(to, data, value).filter(
+      (address) =>
+        !addresses.has(address) &&
+        historyKeys.has(`${chainId}:${profile}:${hashOutboundTarget(address)}`),
+    );
+    if (newTargets.length === 0) continue;
+
+    // Recover the signer only for a row that can contribute a new candidate.
+    revalidateTransactionOperation(row);
+    for (const address of newTargets) {
+      addresses.add(address);
+      if (addresses.size === MAX_RECENT_OUTBOUND_DESTINATIONS) return addresses;
+    }
+  }
+  return addresses;
+}
+
 export async function readTransactionOperation(
   database: SQLiteDatabase,
   candidateId: string,
@@ -1095,19 +1153,78 @@ async function transition(
   expectedCandidate: number,
   updatedCandidate: number,
 ): Promise<TransactionOperation> {
-  let persisted: TransactionOperation | undefined;
-  await database.withExclusiveTransactionAsync(async (transaction) => {
-    persisted = await transitionInTransaction(
-      transaction,
-      candidateId,
-      expectedState,
-      nextState,
-      expectedCandidate,
-      updatedCandidate,
-    );
-  });
-  if (!persisted) throw new Error("Transaction operation was not persisted");
-  return persisted;
+  let historyAttempt: TransactionOperation | undefined;
+  async function persist(recovering?: TransactionOperation) {
+    let persisted: TransactionOperation | undefined;
+    await database.withExclusiveTransactionAsync(async (transaction) => {
+      if (recovering) {
+        const current = await readTransactionOperationForObservation(
+          transaction,
+          candidateId,
+        );
+        if (current && operationEquals(current, recovering)) {
+          persisted = current;
+          return;
+        }
+        if (
+          !current ||
+          !operationEquals(current, {
+            ...recovering,
+            state: expectedState,
+            updatedAt: expectedCandidate,
+          })
+        ) {
+          throw new Error(
+            "Transaction operation changed during submission settlement",
+          );
+        }
+      }
+      persisted = await transitionInTransaction(
+        transaction,
+        candidateId,
+        expectedState,
+        nextState,
+        expectedCandidate,
+        updatedCandidate,
+      );
+      if (recovering || nextState !== "submitted") return;
+      const targets = submittedAddressTargets(persisted);
+      if (targets.length === 0) return;
+
+      // Order history writes with Clear Activity. Commit can fail after this callback returns.
+      historyAttempt = persisted;
+      for (const targetAddress of targets) {
+        await rememberSubmittedOutboundTargetInTransaction(transaction, {
+          accountId: persisted.signerId,
+          chainId: persisted.chainId,
+          profile: persisted.profile,
+          targetAddress,
+          submittedAtMs: persisted.updatedAt,
+        });
+      }
+    });
+    if (!persisted) throw new Error("Transaction operation was not persisted");
+    return persisted;
+  }
+
+  try {
+    return await persist();
+  } catch (error) {
+    if (!historyAttempt) throw error;
+    return persist(historyAttempt);
+  }
+}
+
+function submittedAddressTargets(
+  operation: TransactionOperation,
+): readonly string[] {
+  if (
+    operation.profile === EARN_WORKFLOW_TRANSACTION_PROFILE ||
+    operation.profile === EIP7702_REVOCATION_TRANSACTION_PROFILE
+  )
+    return [];
+  const { to, data, value } = Transaction.from(operation.unsignedTransaction);
+  return outboundAddressTargets(to, data, value);
 }
 
 type RecoveryClock = () => number;

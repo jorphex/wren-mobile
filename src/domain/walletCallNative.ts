@@ -1,3 +1,4 @@
+import type { AddressSafetyHint } from "./addressSafety";
 import type {
   ContractCallSigningAuthorization,
   ContractCallSigningRequest,
@@ -94,8 +95,10 @@ export type SignNextWalletCallResult =
   NativeTransferSigningAuthorization | ContractCallSigningAuthorization;
 
 export interface WalletCallNativeFlowPort {
+  readonly showsAddressSafety?: boolean;
   reviewWalletCallBundle(
     request: WalletCallBundleReviewRequest,
+    addressSafety?: readonly AddressSafetyHint[],
   ): Promise<WalletCallBundleReviewResult>;
   signNextWalletCall(
     request: SignNextWalletCallRequest,

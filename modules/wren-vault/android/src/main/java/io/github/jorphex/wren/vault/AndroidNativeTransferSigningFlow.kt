@@ -114,6 +114,7 @@ internal class AndroidNativeTransferSigningFlowController(
   pendingBackup: Boolean,
   private val isSignerAdmitted: () -> Boolean,
   private val promise: Promise,
+  private val addressSafety: AndroidAddressSafetyHints,
   private val onSettled: () -> Unit,
 ) : AndroidSigningFlowLifecycle {
   val sessionId: String = UUID.randomUUID().toString()
@@ -193,6 +194,7 @@ internal class AndroidNativeTransferSigningFlowController(
           ),
         ),
         warnings = risks,
+        addressSafety = addressSafety,
         simulationContext = primaryRoutineContext(routineContext),
       ),
       disclose = { revealDetails(context, it) },

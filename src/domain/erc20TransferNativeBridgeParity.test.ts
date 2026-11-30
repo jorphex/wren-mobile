@@ -11,6 +11,7 @@ import type {
   Erc20TransferSigningAuthorization,
   Erc20TransferSigningRequest,
 } from "./erc20TransferExecution";
+import type { AddressSafetyHint } from "./addressSafety";
 
 type Equal<Left, Right> =
   (<Value>() => Value extends Left ? 1 : 2) extends <
@@ -29,6 +30,7 @@ type ExpectedWireRequest = Omit<
   "reviewEvidence" | "signer"
 > & {
   readonly signer: WrenVaultBridgeSigner;
+  readonly addressSafety?: readonly AddressSafetyHint[];
   readonly reviewEvidence: Omit<
     Erc20TransferSigningRequest["reviewEvidence"],
     "additionalFee" | "feeEdit"

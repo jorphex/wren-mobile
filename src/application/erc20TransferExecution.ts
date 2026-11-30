@@ -1,6 +1,8 @@
 import type { Eip155ChainId } from "../domain/chain";
 import { chainSigningProfile } from "../domain/chainSigningProfiles";
 import type { SQLiteDatabase } from "expo-sqlite";
+import { assessOutboundAddresses } from "./addressSafety";
+import type { AddressSafetyHint } from "../domain/addressSafety";
 
 import { readAccountRegistryInTransaction } from "../adapters/sqlite/accountRegistry";
 import { readEvmChainRegistryInTransaction } from "../adapters/sqlite/chains";
@@ -72,7 +74,11 @@ export interface Erc20TransferExecutionInput {
 }
 
 export interface Erc20TransferNativePort {
-  erc20Transfer(request: Erc20TransferSigningRequest): Promise<unknown>;
+  readonly showsAddressSafety?: boolean;
+  erc20Transfer(
+    request: Erc20TransferSigningRequest,
+    addressSafety?: readonly AddressSafetyHint[],
+  ): Promise<unknown>;
   /** Exact operation-scoped native interruption; never a vault-wide lock. */
   cancelErc20Transfer?(operationId: string): Promise<void>;
 }
@@ -755,11 +761,20 @@ async function executeClaimedErc20Transfer(
   );
   try {
     assertExecutionActive(options.signal);
+    const addressSafety = native.showsAddressSafety
+      ? await assessOutboundAddresses(
+          database,
+          request.signer.id,
+          [request.transfer.recipient, request.token.contractAddress],
+          createdAt,
+        )
+      : undefined;
+    assertExecutionActive(options.signal);
     await options.beforeNativeSigning?.();
     assertExecutionActive(options.signal);
     options.enterReview(request.evidenceExpiresAtMs);
     const nativeResult = await awaitNativeResult(
-      native.erc20Transfer(request),
+      native.erc20Transfer(request, addressSafety),
       options.signal,
     );
     assertExecutionActive(options.signal);

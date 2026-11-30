@@ -1,4 +1,5 @@
 import type { SQLiteDatabase } from "expo-sqlite";
+import { Transaction } from "ethers";
 
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
 import {
@@ -13,6 +14,11 @@ import {
   type TransactionOperation,
 } from "../adapters/sqlite/transactionOperations";
 import type { EvmChainConfig } from "../domain/chain";
+import { chainSigningProfile } from "../domain/chainSigningProfiles";
+import {
+  readReceiptBalanceChanges,
+  type ReceiptBalanceChanges,
+} from "../domain/rpcEvidence";
 import {
   createTransactionActivity,
   parseTransactionBlockEvidence,
@@ -37,6 +43,7 @@ const PUBLIC_ACTIVITY_KEYS = Object.freeze([
   "operationConfigFingerprint",
   "observedConfigFingerprint",
   "freshness",
+  "balanceChanges",
 ] as const);
 const FINGERPRINT = /^0x[0-9a-f]{64}$/;
 
@@ -50,6 +57,7 @@ export interface PublicTransactionActivity {
   readonly operationConfigFingerprint: `0x${string}`;
   readonly observedConfigFingerprint: `0x${string}` | null;
   readonly freshness: TransactionActivityFreshness;
+  readonly balanceChanges?: ReceiptBalanceChanges;
 }
 
 export interface TransactionActivityReadPorts {
@@ -61,6 +69,7 @@ export interface RefreshTransactionActivityOptions {
   readonly previous?: PublicTransactionActivity;
   readonly signal?: AbortSignal;
   readonly nowMs?: () => number;
+  readonly includeBalanceChanges?: boolean;
 }
 
 export type TransactionActivityObserverErrorCode =
@@ -85,6 +94,7 @@ interface NetworkObservation {
   readonly receiptBlock: TransactionActivityReconciliationInput["receiptBlock"];
   readonly latestBlock: TransactionActivityReconciliationInput["latestBlock"];
   readonly transaction: TransactionActivityReconciliationInput["transaction"];
+  readonly balanceChanges?: ReceiptBalanceChanges;
 }
 
 function fail(code: TransactionActivityObserverErrorCode): never {
@@ -158,7 +168,6 @@ function canonicalPrevious(
     const ownKeys = Reflect.ownKeys(candidate);
     if (
       (prototype !== Object.prototype && prototype !== null) ||
-      ownKeys.length !== PUBLIC_ACTIVITY_KEYS.length ||
       ownKeys.some(
         (key) =>
           typeof key !== "string" ||
@@ -170,10 +179,10 @@ function canonicalPrevious(
       return;
     }
     const values = Object.create(null) as Record<string, unknown>;
-    for (const key of PUBLIC_ACTIVITY_KEYS) {
+    for (const key of ownKeys) {
       const descriptor = Object.getOwnPropertyDescriptor(candidate, key);
       if (!descriptor?.enumerable || !("value" in descriptor)) return;
-      values[key] = descriptor.value;
+      values[key as string] = descriptor.value;
     }
     if (
       typeof values.operationConfigFingerprint !== "string" ||
@@ -196,6 +205,9 @@ function canonicalPrevious(
       observedConfigFingerprint: values.observedConfigFingerprint as
         `0x${string}` | null,
       freshness: values.freshness,
+      ...(values.balanceChanges !== undefined && {
+        balanceChanges: values.balanceChanges as ReceiptBalanceChanges,
+      }),
     });
   } catch {
     return;
@@ -270,6 +282,10 @@ function staleOrDurable(
       operationConfigFingerprint,
       observedConfigFingerprint: matched.observedConfigFingerprint,
       freshness: "stale",
+      ...(retainedActivity === matched.activity &&
+        matched.balanceChanges && {
+          balanceChanges: matched.balanceChanges,
+        }),
     }),
   );
 }
@@ -358,10 +374,12 @@ async function readNetworkObservation(
   rpc: RpcPort,
   referenceBlock: RpcReferenceBlock,
   activity: TransactionActivity,
-  operationId: string,
+  operation: TransactionOperation,
   generation: symbol,
   signal: AbortSignal | undefined,
+  includeBalanceChanges: boolean | undefined,
 ): Promise<NetworkObservation> {
+  const { operationId } = operation;
   let session: RpcReadSession | undefined;
   const closeOnAbort = () => safeClose(session);
   signal?.addEventListener("abort", closeOnAbort, { once: true });
@@ -434,6 +452,40 @@ async function readNetworkObservation(
       throw new Error("Transaction receipt changed during observation");
     }
 
+    let balanceChanges: ReceiptBalanceChanges | undefined;
+    if (
+      includeBalanceChanges &&
+      reread.status === 1 &&
+      receiptBlock.hash === reread.blockHash
+    ) {
+      const context = {
+        ...activity,
+        calldata: Transaction.from(operation.unsignedTransaction).data,
+        nitro: chainSigningProfile(activity.chainId)?.feeModel === "nitro",
+      };
+      const first = readReceiptBalanceChanges(receiptValue, receipt, context);
+      const second = readReceiptBalanceChanges(rereadValue, reread, context);
+      if (
+        first &&
+        second &&
+        first.nativeDelta === second.nativeDelta &&
+        first.omittedTokenChanges === second.omittedTokenChanges &&
+        first.zeroTokenChanges?.length === second.zeroTokenChanges?.length &&
+        (first.zeroTokenChanges?.every(
+          (token, index) => token === second.zeroTokenChanges?.[index],
+        ) ??
+          true) &&
+        first.tokens.length === second.tokens.length &&
+        first.tokens.every(({ token, delta }) =>
+          second.tokens.some(
+            (change) => change.token === token && change.delta === delta,
+          ),
+        )
+      ) {
+        balanceChanges = second;
+      }
+    }
+
     return Object.freeze({
       receipt: Object.freeze({
         transactionHash: reread.transactionHash,
@@ -450,6 +502,7 @@ async function readNetworkObservation(
         hash: latestBlock.hash,
       }),
       transaction: null,
+      ...(balanceChanges && { balanceChanges }),
     });
   } finally {
     signal?.removeEventListener("abort", closeOnAbort);
@@ -555,9 +608,10 @@ export async function refreshPublicTransactionActivity(
           rpc,
           referenceBlock,
           durableActivity,
-          operation.operationId,
+          operation,
           generation,
           options.signal,
+          options.includeBalanceChanges,
         );
         assertLive(operation.operationId, generation, options.signal);
       } catch {
@@ -608,8 +662,9 @@ export async function refreshPublicTransactionActivity(
       observedConfigFingerprint,
     );
     const current = previous?.activity ?? latestActivity;
+    const { balanceChanges, ...lifecycle } = observation;
     const reconciled = reconcileTransactionActivity(current, {
-      ...observation,
+      ...lifecycle,
       observedAt: readObservedAt(options.nowMs ?? Date.now, current.updatedAt),
     });
     assertLive(operation.operationId, generation, options.signal);
@@ -619,6 +674,8 @@ export async function refreshPublicTransactionActivity(
         operationConfigFingerprint: latestOperation.configFingerprint,
         observedConfigFingerprint,
         freshness: "fresh",
+        ...(reconciled.status === "confirmed" &&
+          balanceChanges && { balanceChanges }),
       }),
     );
   } finally {

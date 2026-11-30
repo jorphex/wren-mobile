@@ -1,4 +1,5 @@
 import { Platform } from "react-native";
+import type { AddressSafetyHint } from "../../domain/addressSafety";
 import type { SimulatedBalanceChanges } from "../../domain/rpcEvidence";
 import WrenVaultModule from "../../../modules/wren-vault";
 import { loadSigningProfiles } from "./signingProfiles";
@@ -94,6 +95,14 @@ import { withProtectedNativePresentation } from "./nativePresentation";
 let activeSweepOperationId: `txop:${string}` | null = null;
 const EIP712_REQUEST_IDENTITY = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u;
 
+function androidAddressSafety(
+  addressSafety: readonly AddressSafetyHint[] | undefined,
+) {
+  return Platform.OS === "android" && addressSafety?.length
+    ? { addressSafety }
+    : {};
+}
+
 function nativeTransferRequest(
   request: NativeTransferSigningRequest,
 ): WrenVaultNativeTransferSigningRequest {
@@ -119,6 +128,7 @@ export const nativeVault: VaultPort &
   TransactionReplacementNativeReviewPort &
   SweepRuntimeNativeReviewPort &
   WalletCallNativeFlowPort = Object.freeze({
+  showsAddressSafety: Platform.OS === "android",
   async getStatus() {
     const status = validateFoundationStatus(
       await WrenVaultModule.getStatusAsync(),
@@ -309,6 +319,7 @@ export const nativeVault: VaultPort &
   async nativeTransfer(
     request: NativeTransferSigningRequest,
     recipientCodeHash?: string,
+    addressSafety?: readonly AddressSafetyHint[],
   ) {
     return verifyNativeTransferSigningResult(
       request,
@@ -317,6 +328,7 @@ export const nativeVault: VaultPort &
           ...nativeTransferRequest(request),
           ...(Platform.OS === "android" &&
             recipientCodeHash && { recipientCodeHash }),
+          ...androidAddressSafety(addressSafety),
         }),
       ),
     );
@@ -331,6 +343,7 @@ export const nativeVault: VaultPort &
   async contractCall(
     request: ContractCallSigningRequest,
     balanceChanges?: SimulatedBalanceChanges,
+    addressSafety?: readonly AddressSafetyHint[],
   ) {
     return verifyContractCallSigningResult(
       request,
@@ -338,6 +351,7 @@ export const nativeVault: VaultPort &
         WrenVaultModule.presentContractCallSigningFlowAsync({
           ...encodeContractCallRequestForNative(request),
           ...(balanceChanges && { simulatedBalanceChanges: balanceChanges }),
+          ...androidAddressSafety(addressSafety),
         }),
       ),
     );
@@ -348,13 +362,17 @@ export const nativeVault: VaultPort &
     }
     await WrenVaultModule.cancelContractCallSigningFlowAsync(operationId);
   },
-  async erc20Transfer(request: Erc20TransferSigningRequest) {
+  async erc20Transfer(
+    request: Erc20TransferSigningRequest,
+    addressSafety?: readonly AddressSafetyHint[],
+  ) {
     return verifyErc20TransferSigningResult(
       request,
       await withProtectedNativePresentation(() =>
-        WrenVaultModule.presentErc20TransferSigningFlowAsync(
-          encodeErc20TransferRequestForNative(request),
-        ),
+        WrenVaultModule.presentErc20TransferSigningFlowAsync({
+          ...encodeErc20TransferRequestForNative(request),
+          ...androidAddressSafety(addressSafety),
+        }),
       ),
     );
   },
@@ -518,10 +536,14 @@ export const nativeVault: VaultPort &
     }
     await WrenVaultModule.cancelEarnWorkflowSigningFlowAsync(operationId);
   },
-  async reviewWalletCallBundle(request: WalletCallBundleReviewRequest) {
+  async reviewWalletCallBundle(
+    request: WalletCallBundleReviewRequest,
+    addressSafety?: readonly AddressSafetyHint[],
+  ) {
     const nativeRequest: WrenVaultWalletCallBundleReviewRequest = {
       ...request,
       signer: encodeNativeBridgeSigner(request.signer),
+      ...androidAddressSafety(addressSafety),
     };
     return verifyWalletCallBundleReviewResult(
       request,

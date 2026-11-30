@@ -109,6 +109,7 @@ internal class AndroidErc20TransferSigningFlowController(
   pendingBackup: Boolean,
   private val admissionIsCurrent: () -> Boolean,
   private val promise: Promise,
+  private val addressSafety: AndroidAddressSafetyHints,
   private val onSettled: () -> Unit,
 ) : AndroidSigningFlowLifecycle {
   val sessionId: String = UUID.randomUUID().toString()
@@ -200,6 +201,7 @@ internal class AndroidErc20TransferSigningFlowController(
           },
         ),
         warnings = warnings.filterNot { isRoutineContext(it) || it == "Wallet backup not verified." },
+        addressSafety = addressSafety,
         simulationContext = warnings.firstOrNull(::isRoutineContext),
       ),
       disclose = { details ->

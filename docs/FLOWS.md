@@ -282,7 +282,17 @@ the operation. Reread and validate that exact operation. Show fee caps, nonce, c
 and selector, and ERC-20 facts from the profile. Never show serialized bytes or calldata.
 Keep RPC receipt evidence separate from the durable record.
 
-The read model takes no pasted input. It performs no ABI, indexer, trace, log, simulation,
+The detail shows outgoing and incoming asset changes for the signer. Pending transfers show
+estimated amounts from the transaction. Both reads of a canonical successful receipt must
+agree on asset movements before Wren displays them. Receipt evidence can show ERC-20 and
+native transfers. Wren distinguishes observed zero token movement from unavailable native
+amounts. For direct Ethereum and Base WETH wraps and unwraps, the wrapper event must
+match the signed call and amount. Native transfer checks on Nitro exclude L1 posting gas.
+If a replacement confirms, Wren removes the original movement estimate. Show gross call value
+and the execution fee limit separately from balance changes. All amounts follow the Activity
+value mask.
+
+The read model takes no pasted input. It performs no ABI, indexer, trace, separate log reads, simulation,
 explorer, signing, submission, retry, persistence, or sharing work. Poll only while focused and
 foregrounded, with the same faster in-flight cadence. Withdraw detail on blur or background.
 Drop receipt evidence if the operation or chain configuration changes. Keep local facts if a
@@ -324,10 +334,18 @@ clearing local Activity removes the plaintext entries. A separate erase requires
 review.
 
 SQLite keeps bounded outbound-target memory by account, chain, profile, and domain-separated
-address hash. It stores no plaintext recipient. Write best-effort only after the durable
-outbox reaches `submitted`. A memory write failure cannot change the submission result.
-Use it only to set the new-recipient risk indicator. Reject malformed or over-cap storage on read
-and write. Account or chain deletion cascades these rows.
+address hash. It stores no plaintext recipient. Write the hashes when the outbox records an
+accepted submission. If the combined write or commit fails, reread the outbox. Retry settlement
+without history only if the prior row still matches. Account or chain deletion and Clear
+Activity remove the corresponding history.
+
+Android protected review checks destinations against the selected account's outbound history
+from the past year. It can label an exact prior submission from its hash. For lookalikes, it
+checks up to 128 distinct destinations from retained submissions with matching history entries.
+Show the full address, highlight matching characters, and tell the user to verify the address. Apply this
+to transfer recipients, contract destinations, recognized token spenders, and wallet-call
+reviews. The comparison uses local signed transactions. Incoming activity and RPC history
+provide no candidates, and the warning cannot grant signing authority.
 
 ## Earn
 

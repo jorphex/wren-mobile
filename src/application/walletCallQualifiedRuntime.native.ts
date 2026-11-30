@@ -1,4 +1,6 @@
 import type { SQLiteDatabase } from "expo-sqlite";
+import { assessOutboundAddresses } from "./addressSafety";
+import { outboundAddressTargets } from "../domain/addressSafety";
 
 import { executeContractCall } from "./contractCallExecution";
 import { executeNativeTransfer } from "./nativeTransferExecution";
@@ -161,12 +163,34 @@ export function createWalletCallQualifiedRuntimeDependencies(
   const review: WalletCallExecutionDependencies["review"] = async (
     reviewInput,
   ) => {
-    const selected = await dependencies.readSelectedAuthority(
+    let selected = await dependencies.readSelectedAuthority(
       request.topic,
       reviewInput.chainId,
     );
     if (!selected || !sameAuthority(selected, reviewInput)) {
       return Object.freeze({ outcome: "rejected" });
+    }
+    let addressSafety;
+    if (dependencies.walletCallNative.showsAddressSafety) {
+      addressSafety = await assessOutboundAddresses(
+        dependencies.database,
+        selected.account.id,
+        reviewInput.calls.flatMap((call) =>
+          outboundAddressTargets(call.to, call.data, BigInt(call.value)),
+        ),
+        (dependencies.nowMs ?? (() => dependencies.nowSeconds() * 1_000))(),
+      );
+      const current = await dependencies.readSelectedAuthority(
+        request.topic,
+        reviewInput.chainId,
+      );
+      if (
+        !current ||
+        !sameAuthority(current, reviewInput) ||
+        !sameSecretAccount(current.account, selected.account)
+      )
+        return Object.freeze({ outcome: "rejected" });
+      selected = current;
     }
     const runtime = dependencies.readRuntime(request.topic);
     if (
@@ -218,8 +242,10 @@ export function createWalletCallQualifiedRuntimeDependencies(
         dependencies.nowMs ?? (() => dependencies.nowSeconds() * 1_000)
       )(),
     });
-    const result =
-      await dependencies.walletCallNative.reviewWalletCallBundle(nativeRequest);
+    const result = await dependencies.walletCallNative.reviewWalletCallBundle(
+      nativeRequest,
+      addressSafety,
+    );
     if (result.outcome !== "approved")
       return Object.freeze({ outcome: "rejected" });
     session = Object.freeze({

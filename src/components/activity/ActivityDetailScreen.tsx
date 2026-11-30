@@ -14,7 +14,6 @@ import type {
 import type { Eip7702ClearanceViewState } from "../../application/useEip7702Clearance";
 import type { TransactionReplacementProductView } from "../../application/transactionReplacementProductRuntime.native";
 import { formatBaseUnits } from "../../domain/balance";
-import { findReviewedTokenCatalogEntry } from "../../domain/reviewedTokenCatalog";
 import { compactAddress } from "../../design/addressPresentation";
 import {
   wrenColors,
@@ -31,6 +30,7 @@ import { WrenNotice } from "../WrenNotice";
 import { MASKED_BALANCE_VALUE } from "../assets/useBalancePrivacyPresentation";
 import { WrenScreen } from "../WrenScreen";
 import { WrenStateView } from "../WrenStateView";
+import { activityAssetChangePresentation } from "./activityAssetPresentation";
 import { TransactionLifecycle } from "./TransactionLifecycle";
 
 export function ActivityDetailScreen({
@@ -233,7 +233,12 @@ function TransactionReplacementShelf({
       </WrenActionShelf>
     );
   }
-  if (!view.eligible || detailStatus !== "submitted") return null;
+  if (
+    !view.eligible ||
+    detailStatus !== "submitted" ||
+    view.attempts.at(-1)?.state === "confirmed"
+  )
+    return null;
   return (
     <WrenActionShelf>
       <WrenButton
@@ -402,24 +407,19 @@ function DetailContent({
   const [technicalVisible, setTechnicalVisible] = useState(false);
   const local = detail.local;
   const recipient = local.erc20?.recipient ?? local.to;
-  const nativeValue = nativeValueLabel(
-    detail.chain.nativeCurrency,
-    local.nativeValueBaseUnits,
-    valuesHidden,
+  const latestReplacement = replacementView?.attempts.at(-1);
+  const replacement =
+    latestReplacement?.state === "confirmed" &&
+    detail.freshness === "fresh" &&
+    detail.receipt
+      ? undefined
+      : latestReplacement;
+  const changes = activityAssetChangePresentation(
+    detail,
+    tokenPresentation,
+    valuesHidden ? MASKED_BALANCE_VALUE : undefined,
+    replacement,
   );
-  const reviewedToken = local.erc20
-    ? findReviewedTokenCatalogEntry(local.chainId, local.erc20.tokenContract)
-    : undefined;
-  const tokenMetadata = tokenPresentation ?? reviewedToken?.definition;
-  const tokenValue =
-    local.erc20 && tokenMetadata
-      ? assetValueLabel(
-          local.erc20.amountBaseUnits,
-          tokenMetadata.decimals,
-          tokenMetadata.symbol,
-          valuesHidden,
-        )
-      : undefined;
   const counterpartyAction = onOpenCounterpartyContact ?? onSaveCounterparty;
 
   return (
@@ -427,7 +427,7 @@ function DetailContent({
       <TransactionLifecycle
         chainName={detail.chain.name}
         confirmations={detail.receipt?.confirmations ?? null}
-        replacement={replacementView?.attempts.at(-1)}
+        replacement={replacement}
         status={detail.status}
       />
 
@@ -457,6 +457,15 @@ function DetailContent({
         <ReplacementLineage view={replacementView} />
       ) : null}
 
+      <WrenLedgerSection title={changes.title}>
+        {changes.rows.map(({ key, ...row }) => (
+          <WrenFactRow key={key} {...row} valueRole="technical" />
+        ))}
+        {changes.note ? (
+          <Text style={styles.assetChangeNote}>{changes.note}</Text>
+        ) : null}
+      </WrenLedgerSection>
+
       <DetailSection title="Transaction">
         <Fact label="Type" value={kindLabel(local.kind)} />
         <CopyFact
@@ -475,24 +484,26 @@ function DetailContent({
             value={recipient}
           />
         )}
-        {local.erc20 ? (
+        {changes.callValueBaseUnits !== undefined ? (
           <Fact
-            label="Amount"
+            label="Call value"
             mono
-            value={
-              tokenValue ??
-              (valuesHidden
-                ? MASKED_BALANCE_VALUE
-                : `${local.erc20.amountBaseUnits.toString()} token base units`)
-            }
+            value={nativeValueLabel(
+              detail.chain.nativeCurrency,
+              changes.callValueBaseUnits,
+              valuesHidden,
+            )}
           />
-        ) : (
-          <Fact
-            label="Amount"
-            mono={nativeValue.mono}
-            value={nativeValue.value}
-          />
-        )}
+        ) : null}
+        <Fact
+          label="Execution fee limit"
+          mono
+          value={nativeValueLabel(
+            detail.chain.nativeCurrency,
+            local.maxFeeReserveBaseUnits,
+            valuesHidden,
+          )}
+        />
         {local.transactionHash ? (
           <CopyFact
             copied={copyFeedback === "Transaction hash"}
@@ -829,28 +840,11 @@ function nativeValueLabel(
   currency: ActivityDetail["chain"]["nativeCurrency"],
   value: bigint,
   hidden: boolean,
-): Readonly<{ mono: boolean; value: string }> {
-  if (hidden) return { mono: true, value: MASKED_BALANCE_VALUE };
-  if (!currency)
-    return {
-      mono: false,
-      value: "Metadata unavailable · raw value in Technical details",
-    };
-  return {
-    mono: true,
-    value: assetValueLabel(value, currency.decimals, currency.symbol, false),
-  };
-}
-
-function assetValueLabel(
-  value: bigint,
-  decimals: number,
-  symbol: string,
-  hidden: boolean,
 ): string {
-  return hidden
-    ? MASKED_BALANCE_VALUE
-    : `${formatBaseUnits(value, decimals)} ${symbol}`;
+  if (hidden) return MASKED_BALANCE_VALUE;
+  return currency
+    ? `${formatBaseUnits(value, currency.decimals)} ${currency.symbol}`
+    : `${value} native base units`;
 }
 
 function kindLabel(kind: ActivityDetail["local"]["kind"]): string {
@@ -948,6 +942,11 @@ function copyControlCopy(
 
 const styles = StyleSheet.create({
   flow: { gap: wrenSpace[4] },
+  assetChangeNote: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textSecondary,
+    padding: wrenSpace[3],
+  },
   detailActions: {
     flexDirection: "row",
     flexWrap: "wrap",
