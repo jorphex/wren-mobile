@@ -459,7 +459,12 @@ function DetailContent({
 
       <WrenLedgerSection title={changes.title}>
         {changes.rows.map(({ key, ...row }) => (
-          <WrenFactRow key={key} {...row} valueRole="technical" />
+          <WrenFactRow
+            key={key}
+            {...row}
+            centerVertically
+            valueRole="technical"
+          />
         ))}
         {changes.note ? (
           <Text style={styles.assetChangeNote}>{changes.note}</Text>
@@ -780,6 +785,7 @@ function Fact({
 }: Readonly<{ label: string; mono?: boolean; value: string }>) {
   return (
     <WrenFactRow
+      centerVertically
       label={label}
       value={value}
       valueRole={mono ? "technical" : "text"}
@@ -805,6 +811,7 @@ function CopyFact({
       : compactAddress(value);
   return (
     <WrenFactRow
+      centerVertically
       label={label}
       value={
         <Pressable

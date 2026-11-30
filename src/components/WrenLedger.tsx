@@ -174,6 +174,7 @@ export function WrenLedgerSection({
 export type WrenFactRowProps = Readonly<{
   readonly label: string;
   readonly value: ReactNode;
+  readonly centerVertically?: boolean;
   readonly detail?: string;
   readonly valueRole?: "text" | "technical";
   readonly emphasis?: "default" | "positive" | "warning" | "danger";
@@ -182,6 +183,7 @@ export type WrenFactRowProps = Readonly<{
 
 /** A readable label/value fact with enough room for long addresses and fees. */
 export function WrenFactRow({
+  centerVertically = false,
   detail,
   emphasis = "default",
   label,
@@ -191,7 +193,15 @@ export function WrenFactRow({
 }: WrenFactRowProps) {
   const largeText = useWrenLargeTextLayout();
   return (
-    <View style={[styles.fact, largeText && styles.factLargeText, style]}>
+    <View
+      style={[
+        styles.fact,
+        largeText
+          ? styles.factLargeText
+          : centerVertically && styles.factCentered,
+        style,
+      ]}
+    >
       <View style={styles.factLabel}>
         <Text style={styles.label}>{label}</Text>
         {detail ? <Text style={styles.detail}>{detail}</Text> : null}
@@ -262,6 +272,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: wrenSpace[2],
   },
+  factCentered: { alignItems: "center" },
   factLargeText: { flexDirection: "column", gap: wrenSpace[2] },
   factLabel: { flex: 1, gap: wrenSpace[1], minWidth: 0 },
   label: { ...wrenTextStyles.body, color: wrenColors.textSecondary },
