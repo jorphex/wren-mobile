@@ -21,6 +21,7 @@ import { WrenFilmFrame } from "./WrenSurface";
 export type WrenLedgerSectionProps = PropsWithChildren<{
   readonly title?: string;
   readonly accessory?: ReactNode;
+  readonly emphasized?: boolean;
   /** Use for notices and controls that need rhythm instead of row dividers. */
   readonly flow?: boolean;
   /** Actions or supporting copy that belongs after the grouped facts. */
@@ -135,6 +136,7 @@ export function WrenFormSection({
 export function WrenLedgerSection({
   accessory,
   children,
+  emphasized = false,
   flow = false,
   footer,
   style,
@@ -143,7 +145,7 @@ export function WrenLedgerSection({
   const largeText = useWrenLargeTextLayout();
   return (
     <View style={[styles.section, style]}>
-      <WrenFilmFrame>
+      <WrenFilmFrame style={emphasized && styles.emphasizedFrame}>
         {title || accessory ? (
           <View
             style={[styles.sectionHeader, largeText && styles.headerLargeText]}
@@ -231,6 +233,7 @@ export function WrenFactRow({
 
 const styles = StyleSheet.create({
   section: { gap: wrenSpace[2] },
+  emphasizedFrame: { borderColor: wrenColors.gold, borderWidth: 1 },
   embeddedSection: { gap: 0 },
   sectionHeader: {
     alignItems: "center",

@@ -457,7 +457,10 @@ function DetailContent({
         <ReplacementLineage view={replacementView} />
       ) : null}
 
-      <WrenLedgerSection title={changes.title}>
+      <WrenLedgerSection
+        emphasized={changes.rows.length > 0}
+        title={changes.title}
+      >
         {changes.rows.map(({ key, ...row }) => (
           <WrenFactRow
             key={key}
