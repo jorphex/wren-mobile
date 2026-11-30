@@ -28,7 +28,7 @@
     "expo-linking": "~57.0.14",
     "expo-local-authentication": "~57.0.3",
     "expo-notifications": "~57.0.26",
-    "expo-router": "~57.0.32",
+    "expo-router": "~58.0.33",
     "expo-screen-capture": "~57.0.4",
     "expo-sharing": "~57.0.27",
     "expo-splash-screen": "~57.0.12",
