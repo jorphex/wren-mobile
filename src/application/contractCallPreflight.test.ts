@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { describe, test } from "node:test";
-import { Interface, Transaction } from "ethers";
+import { Interface, keccak256, Transaction } from "ethers";
 import type { SQLiteDatabase } from "expo-sqlite";
 
-import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
+import {
+  computeRpcConfigFingerprint,
+  RpcAdapterError,
+} from "../adapters/rpc/router";
 import { encodeContractCallRequestForNative } from "../adapters/nativeVault/transactionBridge";
 import {
   readEvmChainRegistry,
@@ -364,6 +367,114 @@ function assertCode(error: unknown, code: string): boolean {
 }
 
 describe("contract call preflight application composition", () => {
+  test("checks the exact standalone WalletConnect call at the same anchor when simulation is unavailable", async (t) => {
+    const { sqlite, database } = await fixture();
+    t.after(() => sqlite.close());
+    const replies = [...successfulReplies()];
+    replies.splice(11, 1, new RpcAdapterError("method-unsupported"), "0x1234");
+    const session = new FakeReadSession(replies);
+    const rpc = new FakeRpc(session);
+    const preflight = await buildContractCallPreflight(
+      database as never,
+      rpc,
+      { ...authority(), requestIdentity: `wc:${"a".repeat(32)}:42` },
+      { to: TARGET_ADDRESS, value: "0x1", data: "0x1234" },
+      {
+        nowMs: () => 1_000,
+        onBalancePreview: () => assert.fail("No asset preview was observed"),
+      },
+    );
+    const simulation = session.calls[11]?.params as [
+      { blockStateCalls: [{ calls: [object] }] },
+      string,
+    ];
+    assert.deepEqual(session.calls[12], {
+      method: "eth_call",
+      params: [
+        simulation[0].blockStateCalls[0].calls[0],
+        { blockHash: ANCHOR_HASH, requireCanonical: true },
+      ],
+    });
+    assert.equal(rpc.openCalls, 1);
+    assert.deepEqual(
+      createContractCallSigningRequest(
+        preflight,
+        `txop:${"a".repeat(32)}`,
+        1_000,
+      ).reviewEvidence.simulation,
+      { method: "eth_call", returnDataHash: keccak256("0x1234") },
+    );
+  });
+
+  test("rejects failed, malformed, reorged, and non-standalone fallback requests", async (t) => {
+    const { sqlite, database } = await fixture();
+    t.after(() => sqlite.close());
+    const walletConnect = {
+      ...authority(),
+      requestIdentity: `wc:${"a".repeat(32)}:42`,
+    };
+    const direct = { to: TARGET_ADDRESS, value: "0x1", data: "0x1234" };
+    for (const [context, input, simulation, returned, finalAnchor, called] of [
+      [
+        walletConnect,
+        direct,
+        new RpcAdapterError("remote-error"),
+        "0x",
+        block(),
+        false,
+      ],
+      [
+        walletConnect,
+        direct,
+        new RpcAdapterError("timeout"),
+        "0x",
+        block(),
+        false,
+      ],
+      [walletConnect, direct, { malformed: true }, "0x", block(), false],
+      [
+        walletConnect,
+        direct,
+        new RpcAdapterError("method-unsupported"),
+        "0x1",
+        block(),
+        true,
+      ],
+      [
+        walletConnect,
+        direct,
+        new RpcAdapterError("method-unsupported"),
+        "0x",
+        block(SIMULATION_HASH),
+        true,
+      ],
+      [
+        authority(),
+        params(),
+        new RpcAdapterError("method-unsupported"),
+        "0x",
+        block(),
+        false,
+      ],
+    ] as const) {
+      const replies = [...successfulReplies()];
+      replies.splice(11, 2, simulation, returned, finalAnchor);
+      const session = new FakeReadSession(replies);
+      await assert.rejects(() =>
+        buildContractCallPreflight(
+          database as never,
+          new FakeRpc(session),
+          context,
+          input,
+          { nowMs: () => 1_000 },
+        ),
+      );
+      assert.equal(
+        session.calls.some(({ method }) => method === "eth_call"),
+        called,
+      );
+    }
+  });
   test("prepares creation without a destination and binds exact initcode to review", async () => {
     const { sqlite, database } = await fixture();
     try {

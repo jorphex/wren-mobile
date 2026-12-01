@@ -4,6 +4,10 @@ import type { SQLiteDatabase } from "expo-sqlite";
 
 import { nativeVault } from "../adapters/nativeVault/vault";
 import { RpcRouter } from "../adapters/rpc/router";
+import {
+  isBalanceAssetHidden,
+  readGlobalBalancePrivacyPreference,
+} from "../adapters/sqlite/balancePrivacyPreferences";
 import { readAccountRegistryInTransaction } from "../adapters/sqlite/accountRegistry";
 import {
   readEvmChainRegistry,
@@ -19,6 +23,7 @@ import {
   type WalletConnectWalletCallHandler,
 } from "../adapters/walletConnect/client";
 import type { WalletConnectTransaction } from "../domain/walletConnectTransaction";
+import { editableWalletConnectApproval } from "../domain/walletConnectApproval";
 import { formatUnits, keccak256, toUtf8Bytes } from "ethers";
 import type { WalletCallOperationStatusResult } from "../domain/walletCallReceipt";
 import { isWalletCallNativeSupportedChain } from "../domain/walletCallNative";
@@ -43,6 +48,7 @@ import {
   type Eip1559FeeEditReviewSource,
 } from "./eip1559FeeEditRuntime.native";
 import { ContractCallPreflightAuthorityError } from "./contractCallPreflight";
+import { readErc20AssetBalance } from "./erc20AssetBalance";
 import { beginWalletConnectSubmission } from "./walletConnectSubmissionProgress";
 import {
   recoverWalletCallOperations,
@@ -307,17 +313,31 @@ function opaqueRequestIdentity(topic: string, id: number): string {
  * transfer or a single opaque contract call, then uses the existing native
  * review, durable outbox, and broadcast recovery boundary.
  */
+export type WalletConnectApprovalReview = Readonly<
+  NonNullable<ReturnType<typeof editableWalletConnectApproval>> & {
+    chainName: string;
+    expiresAt: number;
+    loadBalance(): Promise<bigint | undefined>;
+  }
+>;
+
+export type WalletConnectApprovalPresenter = (
+  review: WalletConnectApprovalReview,
+  signal: AbortSignal,
+) => Promise<bigint | undefined>;
+
 export function createProductionWalletConnectTransactionHandler(
   database: SQLiteDatabase,
   supportsChain: (chainId: string) => boolean,
+  presentApproval?: WalletConnectApprovalPresenter,
 ): WalletConnectTransactionHandler {
   let active: AbortController | undefined;
   return Object.freeze({
+    ...(presentApproval && { supportsApprovalEditor: true as const }),
     supportsChain(chainId: string) {
       return (
         supportsChain(chainId) &&
-        chainSigningProfile(chainId, "contract-call") !== undefined &&
-        chainSigningProfile(chainId, "native-transfer") !== undefined
+        chainSigningProfile(chainId, "contract-call") !== undefined
       );
     },
     async executeSendTransaction(
@@ -361,6 +381,60 @@ export function createProductionWalletConnectTransactionHandler(
       let finishSubmission: (() => void) | undefined;
       let nonceMismatch = false;
       try {
+        const chain = registry.selected;
+        const approval =
+          request.authorizeApproval &&
+          presentApproval &&
+          editableWalletConnectApproval(chain.id, parsed);
+        let reviewedData = parsed.data;
+        if (request.authorizeApproval) {
+          if (
+            !approval ||
+            !presentApproval ||
+            status.canSignContractCall !== true
+          )
+            return Object.freeze({ outcome: "unavailable" as const });
+          const scope = {
+            accountId: request.account.id,
+            chainId: chain.id,
+            assetId: approval.token.assetId,
+          };
+          const balanceVisible = async () =>
+            !controller.signal.aborted &&
+            (await readGlobalBalancePrivacyPreference(database)) ===
+              "visible" &&
+            !(await isBalanceAssetHidden(database, scope));
+          const approvalAmount = await presentApproval(
+            {
+              ...approval,
+              chainName: chain.name,
+              expiresAt: request.expiresAt,
+              async loadBalance() {
+                if (!(await balanceVisible())) return;
+                const snapshot = await readErc20AssetBalance(
+                  new RpcRouter({
+                    chainId: chain.id,
+                    endpoints: chain.rpcEndpoints,
+                    readSessionTimeoutMs: 8_000,
+                  }),
+                  request.account,
+                  chain,
+                  approval.token,
+                  { signal: controller.signal },
+                );
+                return (await balanceVisible())
+                  ? snapshot.baseUnits
+                  : undefined;
+              },
+            },
+            controller.signal,
+          );
+          if (approvalAmount === undefined || controller.signal.aborted)
+            return Object.freeze({ outcome: "rejected" as const });
+          reviewedData = await request.authorizeApproval(approvalAmount);
+          if (controller.signal.aborted)
+            return Object.freeze({ outcome: "rejected" as const });
+        }
         const executionOptions = {
           signal: controller.signal,
           beforeNativeSigning: async (nonce: string) => {
@@ -384,13 +458,14 @@ export function createProductionWalletConnectTransactionHandler(
         const call = {
           to: parsed.to,
           value: `0x${parsed.value.toString(16)}`,
-          data: parsed.data,
+          data: reviewedData,
         };
         let result;
         if (
           parsed.to !== null &&
           parsed.data === "0x" &&
-          status.canSignNativeTransfer === true
+          status.canSignNativeTransfer === true &&
+          chainSigningProfile(request.chainId, "native-transfer") !== undefined
         ) {
           const nativeInput = {
             signerId: request.account.id,

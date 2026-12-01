@@ -1,6 +1,10 @@
 import { keccak256, toUtf8Bytes, Transaction } from "ethers";
 
-import { computeRpcConfigFingerprint, RpcRouter } from "../adapters/rpc/router";
+import {
+  computeRpcConfigFingerprint,
+  RpcAdapterError,
+  RpcRouter,
+} from "../adapters/rpc/router";
 import type { SigningRpcQualification } from "../adapters/sqlite/chains";
 import { DEFAULT_EVM_CHAINS, type EvmChainConfig } from "../domain/chain";
 import {
@@ -26,10 +30,14 @@ import { quoteOpStackFees } from "./opStackFeeQuote";
 
 function signingReadSessionOptions(
   profile: ChainSigningProfile | undefined,
+  allowSimulationFallback: boolean,
 ): RpcReadSessionOptions {
   const referenceBlock = signingProfileReference(profile);
   return {
-    ...(profile?.feeModel === "op-stack" ? { maxCalls: 17 } : {}),
+    ...(profile?.feeModel === "op-stack"
+      ? { maxCalls: allowSimulationFallback ? 18 : 17 }
+      : {}),
+    ...(allowSimulationFallback && { allowSimulationFallback: true as const }),
     ...(referenceBlock ? { referenceBlock } : {}),
   };
 }
@@ -39,8 +47,9 @@ export async function withSigningReadSession<Result>(
   methods: readonly string[],
   profile: ChainSigningProfile | undefined,
   read: (session: RpcReadSession) => Promise<Result>,
+  allowSimulationFallback = false,
 ): Promise<Result> {
-  const options = signingReadSessionOptions(profile);
+  const options = signingReadSessionOptions(profile, allowSimulationFallback);
   if (options.referenceBlock && rpc.runReadSession)
     return rpc.runReadSession(methods, options, read);
   const session = await rpc.openReadSession(methods, options);
@@ -88,6 +97,9 @@ async function verifySigningRpc(
     readSessionTimeoutMs: 15_000,
   });
   const cancel = () => rpc.cancelPending();
+  const allowFallback =
+    profile.operations.length === 1 &&
+    profile.operations[0] === "contract-call";
   signal?.addEventListener("abort", cancel, { once: true });
   try {
     return await withSigningReadSession(
@@ -163,8 +175,10 @@ async function verifySigningRpc(
           maxFeePerGas: fee.maxFeePerGas,
           maxPriorityFeePerGas: fee.maxPriorityFeePerGas,
         };
-        const simulation = parseRpcTransactionSimulation(
-          await session.request("eth_simulateV1", [
+        let result: unknown;
+        let anchoredCall = false;
+        try {
+          result = await session.request("eth_simulateV1", [
             {
               blockStateCalls: [
                 {
@@ -180,15 +194,30 @@ async function verifySigningRpc(
               validation: true,
             },
             anchor.hash,
-          ]),
-        );
-        if (
-          BigInt(simulation.blockNumber) !== anchor.number + 1n ||
-          simulation.parentHash !== anchor.hash
-        )
-          return false;
-        const used = BigInt(simulation.gasUsed);
-        if (used === 0n || used > limit) return false;
+          ]);
+        } catch (error) {
+          if (
+            !(error instanceof RpcAdapterError) ||
+            error.code !== "method-unsupported" ||
+            !allowFallback ||
+            signal?.aborted
+          )
+            throw error;
+          anchoredCall = true;
+          if ((await session.request("eth_call", [call, selector])) !== "0x")
+            return false;
+        }
+        if (!anchoredCall) {
+          const simulation = parseRpcTransactionSimulation(result);
+          const used = BigInt(simulation.gasUsed);
+          if (
+            BigInt(simulation.blockNumber) !== anchor.number + 1n ||
+            simulation.parentHash !== anchor.hash ||
+            used === 0n ||
+            used > limit
+          )
+            return false;
+        }
         if (profile.feeModel === "op-stack") {
           const unsigned = Transaction.from({
             type: 2,
@@ -216,6 +245,7 @@ async function verifySigningRpc(
           finalAnchor.hash === anchor.hash
         );
       },
+      allowFallback,
     );
   } catch {
     return false;
@@ -262,8 +292,7 @@ export function walletConnectSigningChains(
         if (
           !chain.enabled ||
           !profile ||
-          !signingChainForConfig(chain, "contract-call") ||
-          !signingChainForConfig(chain, "native-transfer")
+          !signingChainForConfig(chain, "contract-call")
         )
           return false;
         const proof = qualificationFor(chain, profile);

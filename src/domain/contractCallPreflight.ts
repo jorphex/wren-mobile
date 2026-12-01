@@ -204,6 +204,17 @@ export type ContractCallPreflightRisk =
   | "maximum-token-approval"
   | "token-operator-approval";
 
+export type ContractCallExecutionEvidence<Quantity = bigint> =
+  | Readonly<{
+      blockNumber: Quantity;
+      blockHash: `0x${string}`;
+      parentHash: `0x${string}`;
+      gasUsed: Quantity;
+      callCount: 1;
+      succeeded: true;
+    }>
+  | Readonly<{ method: "eth_call"; returnDataHash: `0x${string}` }>;
+
 export interface ContractCallPreflight {
   readonly phase: "contract-call-preflight-evidence";
   readonly profile: typeof CONTRACT_CALL_PREFLIGHT_PROFILE;
@@ -238,14 +249,7 @@ export interface ContractCallPreflight {
         classification: EvmCodeClassification;
       }>;
     }>;
-    simulation: Readonly<{
-      blockNumber: bigint;
-      blockHash: string;
-      parentHash: string;
-      gasUsed: bigint;
-      callCount: 1;
-      succeeded: true;
-    }>;
+    simulation: ContractCallExecutionEvidence;
     observedAtMs: number;
     evaluatedAtMs: number;
     expiresAtMs: number;
@@ -383,10 +387,13 @@ function deepFreeze<T>(value: T): T {
   return value;
 }
 
-function hash(value: unknown, code: ContractCallPreflightErrorCode): string {
+function hash(
+  value: unknown,
+  code: ContractCallPreflightErrorCode,
+): `0x${string}` {
   if (typeof value !== "string" || value.length !== 66 || !HASH.test(value))
     fail(code);
-  return value;
+  return value as `0x${string}`;
 }
 
 function quantity(
@@ -1392,7 +1399,31 @@ function exactPrepared(input: unknown): Canonical {
   return canonical;
 }
 
-function simulationProof(input: unknown, value: Canonical) {
+function simulationProof(
+  input: unknown,
+  value: Canonical,
+  retained = false,
+): ContractCallExecutionEvidence {
+  const invalid = CONTRACT_CALL_PREFLIGHT_VALIDATION.SimulationInvalid;
+  if (
+    input !== null &&
+    typeof input === "object" &&
+    Object.hasOwn(input, "method")
+  ) {
+    const record = exactRecord(input, ["method", "returnDataHash"], invalid);
+    if (
+      record.method !== "eth_call" ||
+      !WALLETCONNECT_TRANSACTION_IDENTITY.test(value.intent.identity) ||
+      value.call.to === null ||
+      value.call.data === "0x"
+    )
+      fail(invalid);
+    return Object.freeze({
+      method: "eth_call",
+      returnDataHash: hash(record.returnDataHash, invalid),
+    });
+  }
+  const readQuantity = retained ? finalUint64 : uint64;
   const record = exactRecord(
     input,
     [
@@ -1406,7 +1437,7 @@ function simulationProof(input: unknown, value: Canonical) {
     CONTRACT_CALL_PREFLIGHT_VALIDATION.SimulationInvalid,
   );
   const result = Object.freeze({
-    blockNumber: uint64(
+    blockNumber: readQuantity(
       record.blockNumber,
       CONTRACT_CALL_PREFLIGHT_VALIDATION.SimulationInvalid,
     ),
@@ -1418,7 +1449,7 @@ function simulationProof(input: unknown, value: Canonical) {
       record.parentHash,
       CONTRACT_CALL_PREFLIGHT_VALIDATION.SimulationInvalid,
     ),
-    gasUsed: uint64(
+    gasUsed: readQuantity(
       record.gasUsed,
       CONTRACT_CALL_PREFLIGHT_VALIDATION.SimulationInvalid,
     ),
@@ -1447,12 +1478,16 @@ function evidenceFingerprint(
   return framedFingerprint([
     CONTRACT_CALL_EVIDENCE_FINGERPRINT_DOMAIN,
     preparation,
-    simulation.blockNumber.toString(),
-    simulation.blockHash,
-    simulation.parentHash,
-    simulation.gasUsed.toString(),
-    simulation.callCount.toString(),
-    simulation.succeeded ? "1" : "0",
+    ...("method" in simulation
+      ? [simulation.method, simulation.returnDataHash]
+      : [
+          simulation.blockNumber.toString(),
+          simulation.blockHash,
+          simulation.parentHash,
+          simulation.gasUsed.toString(),
+          simulation.callCount.toString(),
+          simulation.succeeded ? "1" : "0",
+        ]),
     evaluatedAtMs.toString(),
     orderedRisks.length.toString(),
     ...orderedRisks,
@@ -1893,29 +1928,7 @@ export function revalidateContractCallPreflight(
   ] as const)
     if (tx[key] !== value.unsignedTransaction[key])
       fail(CONTRACT_CALL_PREFLIGHT_VALIDATION.SerializationInvalid);
-  const simulationRecord = exactRecord(
-    evidence.simulation,
-    [
-      "blockNumber",
-      "blockHash",
-      "parentHash",
-      "gasUsed",
-      "callCount",
-      "succeeded",
-    ],
-    CONTRACT_CALL_PREFLIGHT_VALIDATION.SimulationInvalid,
-  );
-  const simulation = simulationProof(
-    {
-      blockNumber: `0x${finalUint64(simulationRecord.blockNumber, CONTRACT_CALL_PREFLIGHT_VALIDATION.SimulationInvalid).toString(16)}`,
-      blockHash: simulationRecord.blockHash,
-      parentHash: simulationRecord.parentHash,
-      gasUsed: `0x${finalUint64(simulationRecord.gasUsed, CONTRACT_CALL_PREFLIGHT_VALIDATION.SimulationInvalid).toString(16)}`,
-      callCount: simulationRecord.callCount,
-      succeeded: simulationRecord.succeeded,
-    },
-    value,
-  );
+  const simulation = simulationProof(evidence.simulation, value, true);
   if (
     !Number.isSafeInteger(evidence.evaluatedAtMs) ||
     (evidence.evaluatedAtMs as number) < value.source.observedAtMs ||

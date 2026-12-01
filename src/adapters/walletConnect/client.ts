@@ -17,6 +17,11 @@ import { WalletKit, type WalletKitTypes } from "@reown/walletkit";
 import { getAddress, keccak256, toUtf8Bytes } from "ethers";
 
 import type { Account, SecretAccount } from "../../domain/account";
+import type { Eip155ChainId } from "../../domain/chain";
+import {
+  editableWalletConnectApproval,
+  walletConnectApprovalData,
+} from "../../domain/walletConnectApproval";
 import {
   MAX_EIP712_PAYLOAD_BYTES,
   type Eip712Review,
@@ -355,6 +360,7 @@ export interface WalletConnectSigningHandler {
  */
 export interface WalletConnectTransactionHandler {
   supportsChain(chainId: string): boolean;
+  readonly supportsApprovalEditor?: true;
   executeSendTransaction(request: {
     readonly topic: string;
     readonly id: number;
@@ -362,6 +368,7 @@ export interface WalletConnectTransactionHandler {
     readonly account: SecretAccount;
     readonly transaction: WalletConnectTransaction;
     readonly expiresAt: number;
+    readonly authorizeApproval?: (amount: bigint) => Promise<`0x${string}`>;
     readonly selectNetwork?: () => ReturnType<
       WalletConnectChainHandler["switchChain"]
     >;
@@ -3453,20 +3460,32 @@ export class WalletConnectTransport {
         account: secretAccount.address,
         chainId: admitted.chainId,
       });
+      const chainId = admitted.chainId as Eip155ChainId;
+      const approval =
+        handler.supportsApprovalEditor && this.safetyRuntime
+          ? editableWalletConnectApproval(chainId, transaction)
+          : undefined;
+      const editApproval = approval !== undefined && approval.amount > 0n;
+      let approvalAuthorization: "pending" | "checking" | "authorized" =
+        "pending";
       let guardrailIntent: DappGuardrailIntent;
       try {
-        guardrailIntent = createWalletConnectTransactionGuardrailIntent({
-          ...(transaction.to === null ? {} : { to: transaction.to }),
-          value: `0x${transaction.value.toString(16)}`,
-          data: transaction.data,
-        });
-        await this.admitGuardrail(
-          "request-time",
-          admitted.identity,
-          guardrailScope,
-          guardrailIntent,
-          admitted.expiresAt,
+        guardrailIntent = createWalletConnectTransactionGuardrailIntent(
+          {
+            ...(transaction.to === null ? {} : { to: transaction.to }),
+            value: `0x${transaction.value.toString(16)}`,
+            data: transaction.data,
+          },
+          chainId,
         );
+        if (!editApproval)
+          await this.admitGuardrail(
+            "request-time",
+            admitted.identity,
+            guardrailScope,
+            guardrailIntent,
+            admitted.expiresAt,
+          );
       } catch {
         return presentFailure(qualifiedUnauthorized());
       }
@@ -3477,13 +3496,14 @@ export class WalletConnectTransport {
         handler,
         async () => {
           try {
-            await this.admitGuardrail(
-              "queued-change",
-              admitted.identity,
-              guardrailScope,
-              guardrailIntent,
-              admitted.expiresAt,
-            );
+            if (!editApproval)
+              await this.admitGuardrail(
+                "queued-change",
+                admitted.identity,
+                guardrailScope,
+                guardrailIntent,
+                admitted.expiresAt,
+              );
           } catch {
             guardrailFailed = true;
             throw new Error("WalletConnect guardrail admission changed");
@@ -3495,6 +3515,56 @@ export class WalletConnectTransport {
             account: secretAccount,
             transaction,
             expiresAt: admitted.expiresAt,
+            ...(editApproval && {
+              authorizeApproval: async (amount: bigint) => {
+                try {
+                  if (
+                    !this.safetyRuntime ||
+                    approvalAuthorization !== "pending"
+                  )
+                    throw new Error(
+                      "WalletConnect approval editor unavailable",
+                    );
+                  approvalAuthorization = "checking";
+                  const data = walletConnectApprovalData(
+                    chainId,
+                    transaction,
+                    amount,
+                  );
+                  const selected =
+                    createWalletConnectTransactionGuardrailIntent(
+                      {
+                        ...(transaction.to === null
+                          ? {}
+                          : { to: transaction.to }),
+                        value: "0x0",
+                        data,
+                      },
+                      chainId,
+                    );
+                  for (const phase of [
+                    "request-time",
+                    "queued-change",
+                  ] as const)
+                    await this.admitGuardrail(
+                      phase,
+                      admitted.identity,
+                      guardrailScope,
+                      selected,
+                      admitted.expiresAt,
+                    );
+                  this.reAdmitQualifiedRequest(request, secretAccount);
+                  guardrailIntent = selected;
+                  approvalAuthorization = "authorized";
+                  return data;
+                } catch {
+                  guardrailFailed = true;
+                  throw new Error(
+                    "WalletConnect approval authorization changed",
+                  );
+                }
+              },
+            }),
             onSubmitting: (id) => {
               operationId = id;
               present("submitting");
@@ -3509,6 +3579,14 @@ export class WalletConnectTransport {
             }),
             recheckImmediatelyBeforeNative: async () => {
               try {
+                if (
+                  editApproval &&
+                  (!this.safetyRuntime ||
+                    approvalAuthorization !== "authorized")
+                )
+                  throw new Error(
+                    "WalletConnect approval authorization unavailable",
+                  );
                 await this.admitGuardrail(
                   "immediate-pre-native",
                   admitted.identity,

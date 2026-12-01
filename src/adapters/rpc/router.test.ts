@@ -844,6 +844,42 @@ test("classifies only exact JSON-RPC -32601 as method unsupported", async () => 
   }
 });
 
+test("an opted-in pinned session can fall back on the exact endpoint only after method-not-found", async () => {
+  for (const [code, optIn, retained] of [
+    [-32601, true, true],
+    [-32601, false, false],
+    [3, true, false],
+  ] as const) {
+    const methods: string[] = [];
+    const rpc = router(
+      {
+        async fetch(url, init) {
+          assert.equal(url, endpointA.url);
+          const { id, method } = JSON.parse(String(init.body));
+          methods.push(method);
+          if (method === "eth_chainId") return ok(id, "0x1");
+          if (method === "eth_call") return ok(id, "0x");
+          return response({
+            jsonrpc: "2.0",
+            id,
+            error: { code, message: "unavailable" },
+          });
+        },
+      },
+      [endpointA],
+    );
+    const session = await rpc.openReadSession(
+      ["eth_simulateV1", "eth_call"],
+      optIn ? { allowSimulationFallback: true } : undefined,
+    );
+    await assert.rejects(() => session.request("eth_simulateV1", []));
+    if (retained) assert.equal(await session.request("eth_call", []), "0x");
+    else await assert.rejects(() => session.request("eth_call", []));
+    assert.equal(methods.includes("eth_call"), retained);
+    session.close();
+  }
+});
+
 test("rejects signing and broadcast methods before transport", async () => {
   const protectedMethods = [
     "eth_sendRawTransaction",

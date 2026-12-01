@@ -218,6 +218,7 @@ internal class AndroidContractCallSigningFlowController(
         }
       }
     }
+    val anchoredCall = request.executionEvidence is AndroidContractExecutionEvidence.AnchoredCall
     val view = AndroidTransactionReviewUi.create(
       context,
       AndroidTransactionReview(
@@ -225,7 +226,9 @@ internal class AndroidContractCallSigningFlowController(
         network = request.chain.name,
         signerAddress = request.signer.address,
         changes = changes,
+        anchoredCall = anchoredCall,
         changeNote = when {
+          anchoredCall -> "Your RPC checked execution without reporting asset changes."
           movement != null -> null
           preview == null -> "No balance estimate available."
           preview.omittedTokenChanges > 0 -> {
@@ -487,9 +490,15 @@ internal class AndroidContractCallSigningFlowController(
     }
     section(context, "Advisory next base fee per gas", request.nextBaseFeePerGas.toString(), true, receiver = container)
     section(context, "Advisory anchor block", "${request.anchorNumber} · ${request.anchorHash}", true, receiver = container)
-    section(context, "Advisory simulation block", "${request.simulationBlockNumber} · ${request.simulationBlockHash}", true, receiver = container)
-    section(context, "Advisory simulation parent hash", request.simulationParentHash, true, receiver = container)
-    section(context, "Advisory simulation gas used", request.simulationGasUsed.toString(), true, receiver = container)
+    when (val evidence = request.executionEvidence) {
+      is AndroidContractExecutionEvidence.AnchoredCall ->
+        section(context, "RPC call return data hash", evidence.returnDataHash, true, receiver = container)
+      is AndroidContractExecutionEvidence.Simulation -> {
+        section(context, "Advisory simulation block", "${evidence.blockNumber} · ${evidence.blockHash}", true, receiver = container)
+        section(context, "Advisory simulation parent hash", evidence.parentHash, true, receiver = container)
+        section(context, "Advisory simulation gas used", evidence.gasUsed.toString(), true, receiver = container)
+      }
+    }
     section(context, "Advisory target code hash", hex(initialAnalysis.targetCodeHash), true, receiver = container)
     section(context, "Advisory full target bytecode", request.targetCodeHex, true, receiver = container)
     section(

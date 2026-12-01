@@ -232,7 +232,9 @@ class AndroidEarnWorkflowPolicyTest {
       BigInteger.ONE, BigInteger.ONE, BigInteger.ZERO, data, ByteArray(0), ByteArray(1),
       BigInteger.ONE, "0x${"2".repeat(64)}", BigInteger.ONE, BigInteger.TEN,
       BigInteger.TEN, BigInteger.ONE, BigInteger.ZERO, ByteArray(0), "0x01", byteArrayOf(1),
-      BigInteger.TWO, "0x${"3".repeat(64)}", "0x${"2".repeat(64)}", BigInteger.ONE,
+      AndroidContractExecutionEvidence.Simulation(
+        BigInteger.TWO, "0x${"3".repeat(64)}", "0x${"2".repeat(64)}", BigInteger.ONE,
+      ),
       AndroidContractCallAdditionalFee.None, null, "0x${"4".repeat(64)}",
       "0x${"5".repeat(64)}", 1, 1, 2_000, 1_000,
     )

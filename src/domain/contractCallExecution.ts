@@ -17,6 +17,7 @@ import {
   MAX_CONTRACT_CALL_UNSIGNED_BYTES,
   prepareContractCallPreflight,
   revalidateContractCallPreflight,
+  type ContractCallExecutionEvidence,
   type ContractCallPreflightChainId,
   type ContractCallPreflight,
 } from "./contractCallPreflight";
@@ -113,14 +114,7 @@ export interface ContractCallSigningRequest {
     requestedGasLimit?: string;
     nextBaseFeePerGas: string;
     code: Readonly<{ sender: "0x"; target: `0x${string}` }>;
-    simulation: Readonly<{
-      blockNumber: string;
-      blockHash: `0x${string}`;
-      parentHash: `0x${string}`;
-      gasUsed: string;
-      callCount: 1;
-      succeeded: true;
-    }>;
+    simulation: ContractCallExecutionEvidence<string>;
     /** Omitted for ordinary generic contract calls. */
     additionalFee?: Readonly<
       | { kind: "none"; l1Fee: "0" }
@@ -287,6 +281,42 @@ function decimal(
     if (error instanceof ContractCallExecutionError) throw error;
     fail(CONTRACT_CALL_EXECUTION_VALIDATION.InvalidRequest);
   }
+}
+
+function simulationEvidence(
+  input: unknown,
+): ContractCallExecutionEvidence<string> {
+  const invalid = CONTRACT_CALL_EXECUTION_VALIDATION.InvalidRequest;
+  if (
+    input !== null &&
+    typeof input === "object" &&
+    Object.hasOwn(input, "method")
+  ) {
+    const proof = exactRecord(input, ["method", "returnDataHash"], invalid);
+    if (proof.method !== "eth_call") fail(invalid);
+    return { method: "eth_call", returnDataHash: hash(proof.returnDataHash) };
+  }
+  const proof = exactRecord(
+    input,
+    [
+      "blockNumber",
+      "blockHash",
+      "parentHash",
+      "gasUsed",
+      "callCount",
+      "succeeded",
+    ],
+    invalid,
+  );
+  if (proof.callCount !== 1 || proof.succeeded !== true) fail(invalid);
+  return {
+    blockNumber: decimal(proof.blockNumber, 20, MAX_UINT64).text,
+    blockHash: hash(proof.blockHash),
+    parentHash: hash(proof.parentHash),
+    gasUsed: decimal(proof.gasUsed, 20, MAX_UINT64).text,
+    callCount: 1,
+    succeeded: true,
+  };
 }
 
 function data(
@@ -629,18 +659,7 @@ function canonicalRequest(candidate: unknown): ContractCallSigningRequest {
     ["sender", "target"],
     CONTRACT_CALL_EXECUTION_VALIDATION.InvalidRequest,
   );
-  const simulation = exactRecord(
-    evidence.simulation,
-    [
-      "blockNumber",
-      "blockHash",
-      "parentHash",
-      "gasUsed",
-      "callCount",
-      "succeeded",
-    ],
-    CONTRACT_CALL_EXECUTION_VALIDATION.InvalidRequest,
-  );
+  const simulation = simulationEvidence(evidence.simulation);
   const anchorNumber = decimal(anchor.number, 20, MAX_UINT64);
   const anchorHash = hash(anchor.hash);
   const anchorGasLimit = decimal(anchor.gasLimit, 20, MAX_UINT64);
@@ -664,13 +683,6 @@ function canonicalRequest(candidate: unknown): ContractCallSigningRequest {
     MAX_CONTRACT_CALL_CODE_BYTES,
     to === null,
   );
-  const simulationBlockNumber = decimal(simulation.blockNumber, 20, MAX_UINT64);
-  const simulationBlockHash = hash(simulation.blockHash);
-  const simulationParentHash = hash(simulation.parentHash);
-  const simulationGasUsed = decimal(simulation.gasUsed, 20, MAX_UINT64);
-  if (simulation.callCount !== 1 || simulation.succeeded !== true)
-    fail(CONTRACT_CALL_EXECUTION_VALIDATION.InvalidRequest);
-
   const preflightFingerprint = hash(root.preflightFingerprint);
   const configFingerprint = hash(root.configFingerprint);
   const observedAtMs = time(root.observedAtMs);
@@ -754,14 +766,14 @@ function canonicalRequest(candidate: unknown): ContractCallSigningRequest {
     });
     rebuilt = createContractCallPreflight({
       prepared,
-      simulation: {
-        blockNumber: `0x${simulationBlockNumber.value.toString(16)}`,
-        blockHash: simulationBlockHash,
-        parentHash: simulationParentHash,
-        gasUsed: `0x${simulationGasUsed.value.toString(16)}`,
-        callCount: 1,
-        succeeded: true,
-      },
+      simulation:
+        "method" in simulation
+          ? simulation
+          : {
+              ...simulation,
+              blockNumber: `0x${BigInt(simulation.blockNumber).toString(16)}`,
+              gasUsed: `0x${BigInt(simulation.gasUsed).toString(16)}`,
+            },
       evaluatedAtMs,
     });
   } catch {
@@ -838,14 +850,7 @@ function canonicalRequest(candidate: unknown): ContractCallSigningRequest {
       ...(requestedGasLimit && { requestedGasLimit: requestedGasLimit.text }),
       nextBaseFeePerGas: nextBaseFeePerGas.text,
       code: { sender: "0x" as const, target: targetCode },
-      simulation: {
-        blockNumber: simulationBlockNumber.text,
-        blockHash: simulationBlockHash,
-        parentHash: simulationParentHash,
-        gasUsed: simulationGasUsed.text,
-        callCount: 1 as const,
-        succeeded: true as const,
-      },
+      simulation,
       ...(additionalFee
         ? {
             additionalFee:
@@ -902,6 +907,7 @@ export function createContractCallSigningRequest(
   if (createdAtMs >= preflight.evidence.expiresAtMs)
     fail(CONTRACT_CALL_EXECUTION_VALIDATION.ExpiredEvidence);
 
+  const simulation = preflight.evidence.simulation;
   return canonicalRequest({
     kind: "contractCall",
     phase: "contract-call-signing-request",
@@ -956,14 +962,14 @@ export function createContractCallSigningRequest(
       }),
       nextBaseFeePerGas: preflight.fee.nextBaseFeePerGas.toString(),
       code: { sender: "0x", target: preflight.evidence.code.target.code },
-      simulation: {
-        blockNumber: preflight.evidence.simulation.blockNumber.toString(),
-        blockHash: preflight.evidence.simulation.blockHash,
-        parentHash: preflight.evidence.simulation.parentHash,
-        gasUsed: preflight.evidence.simulation.gasUsed.toString(),
-        callCount: 1,
-        succeeded: true,
-      },
+      simulation:
+        "method" in simulation
+          ? simulation
+          : {
+              ...simulation,
+              blockNumber: simulation.blockNumber.toString(),
+              gasUsed: simulation.gasUsed.toString(),
+            },
       ...(preflight.evidence.additionalFee
         ? {
             additionalFee:

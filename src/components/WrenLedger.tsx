@@ -177,6 +177,7 @@ export type WrenFactRowProps = Readonly<{
   readonly label: string;
   readonly value: ReactNode;
   readonly centerVertically?: boolean;
+  readonly stacked?: boolean;
   readonly detail?: string;
   readonly valueRole?: "text" | "technical";
   readonly emphasis?: "default" | "positive" | "warning" | "danger";
@@ -189,18 +190,18 @@ export function WrenFactRow({
   detail,
   emphasis = "default",
   label,
+  stacked = false,
   style,
   value,
   valueRole = "text",
 }: WrenFactRowProps) {
   const largeText = useWrenLargeTextLayout();
+  const stack = largeText || stacked;
   return (
     <View
       style={[
         styles.fact,
-        largeText
-          ? styles.factLargeText
-          : centerVertically && styles.factCentered,
+        stack ? styles.factStacked : centerVertically && styles.factCentered,
         style,
       ]}
     >
@@ -208,15 +209,13 @@ export function WrenFactRow({
         <Text style={styles.label}>{label}</Text>
         {detail ? <Text style={styles.detail}>{detail}</Text> : null}
       </View>
-      <View
-        style={[styles.valueGroup, largeText && styles.valueGroupLargeText]}
-      >
+      <View style={[styles.valueGroup, stack && styles.valueGroupStacked]}>
         {typeof value === "string" || typeof value === "number" ? (
           <Text
             selectable={valueRole === "technical"}
             style={[
               styles.value,
-              largeText && styles.valueLargeText,
+              stack && styles.valueStacked,
               valueRole === "technical" && styles.technicalValue,
               emphasis !== "default" && styles[`${emphasis}Value`],
             ]}
@@ -276,18 +275,18 @@ const styles = StyleSheet.create({
     paddingVertical: wrenSpace[2],
   },
   factCentered: { alignItems: "center" },
-  factLargeText: { flexDirection: "column", gap: wrenSpace[2] },
+  factStacked: { flexDirection: "column", gap: wrenSpace[2] },
   factLabel: { flex: 1, gap: wrenSpace[1], minWidth: 0 },
   label: { ...wrenTextStyles.body, color: wrenColors.textSecondary },
   detail: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
   valueGroup: { alignItems: "flex-end", flexShrink: 1, maxWidth: "58%" },
-  valueGroupLargeText: { alignItems: "flex-start", maxWidth: "100%" },
+  valueGroupStacked: { alignItems: "flex-start", maxWidth: "100%" },
   value: {
     ...wrenTextStyles.body,
     color: wrenColors.textPrimary,
     textAlign: "right",
   },
-  valueLargeText: { textAlign: "left" },
+  valueStacked: { maxWidth: "100%", textAlign: "left" },
   technicalValue: { fontFamily: wrenFonts.monoRegular },
   positiveValue: { color: wrenColors.success },
   warningValue: { color: wrenColors.warning },

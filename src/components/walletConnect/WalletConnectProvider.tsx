@@ -46,6 +46,10 @@ import {
   type SupportedSessionMethod,
 } from "../../domain/walletConnect";
 import type { VaultStatus } from "../../ports/vault";
+import {
+  useWalletConnectApprovalEditor,
+  WalletConnectApprovalEditor,
+} from "./WalletConnectApprovalEditor";
 import { WalletConnectFeedback } from "./WalletConnectFeedback";
 import { WalletConnectSafetyPresenter } from "./WalletConnectSafetyPresenter";
 
@@ -90,6 +94,8 @@ const WalletConnectContext = createContext<
 >(undefined);
 
 export function WalletConnectProvider({ children }: PropsWithChildren) {
+  const { present: presentApproval, editor: approvalEditor } =
+    useWalletConnectApprovalEditor();
   const database = usePublicDatabase();
   const vault = useVaultLifecycle(database);
   const observedVaultStatus =
@@ -240,6 +246,7 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
       canExecuteWalletCalls,
       canManageWalletChains,
       signingChains,
+      presentApproval,
     }),
     [
       canExecuteWalletCalls,
@@ -252,6 +259,7 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
       database,
       qualificationBuild,
       signingChains,
+      presentApproval,
     ],
   );
   // Enabled networks can be shared for read-only sessions. The transport
@@ -375,6 +383,17 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
         onResolveChainSwitch={walletConnect.resolveChainSwitch}
         state={walletConnect.state}
       />
+      {approvalEditor ? (
+        <WalletConnectApprovalEditor
+          key={approvalEditor.id}
+          editor={approvalEditor}
+          coveredByReview={Boolean(
+            walletConnect.state.safeMethodReview ||
+            walletConnect.state.guardrailWarning ||
+            walletConnect.state.chainSwitch,
+          )}
+        />
+      ) : null}
     </WalletConnectContext.Provider>
   );
 }

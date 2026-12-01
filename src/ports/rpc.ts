@@ -52,6 +52,8 @@ export interface RpcReferenceBlock {
 export interface RpcReadSessionOptions {
   readonly referenceBlock?: RpcReferenceBlock;
   readonly maxCalls?: number;
+  /** Preserve the pinned session after an explicit eth_simulateV1 method-not-found. */
+  readonly allowSimulationFallback?: true;
 }
 
 export interface RpcPort {

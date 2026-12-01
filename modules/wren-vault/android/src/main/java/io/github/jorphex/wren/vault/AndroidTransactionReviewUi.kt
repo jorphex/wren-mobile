@@ -33,6 +33,7 @@ internal data class AndroidTransactionReview(
   val simulationContext: String? = null,
   val signLabel: String = "Sign and send",
   val addressSafety: AndroidAddressSafetyHints = emptyMap(),
+  val anchoredCall: Boolean = false,
 )
 
 internal data class AndroidTransactionReviewView(
@@ -55,7 +56,8 @@ internal object AndroidTransactionReviewUi {
     lateinit var details: LinearLayout
     val root = AndroidWrenSigningUi.rootWithPinnedActions(context, 2) {
       addView(AndroidWrenSigningUi.label(context, review.title, 28, heading = true))
-      addView(AndroidWrenSigningUi.contextLine(context, "${review.network} · Simulation passed"))
+      val execution = if (review.anchoredCall) "RPC call checked" else "Simulation passed"
+      addView(AndroidWrenSigningUi.contextLine(context, "${review.network} · $execution"))
       addView(AndroidWrenSigningUi.collection(
         context,
         "Estimated changes",
@@ -94,7 +96,9 @@ internal object AndroidTransactionReviewUi {
       lateinit var disclosure: Button
       disclosure = AndroidWrenSigningUi.disclosure(context, "Show transaction details") {
         disclosure.visibility = View.GONE
-        details.addView(AndroidWrenSigningUi.contextLine(context, "Simulation used your configured RPC. Results can change."))
+        val note = if (review.anchoredCall) "Your configured RPC checked the call at a fixed block. Results can change."
+          else "Simulation used your configured RPC. Results can change."
+        details.addView(AndroidWrenSigningUi.contextLine(context, note))
         disclose(details)
         details.announceForAccessibility("Transaction details shown")
       }

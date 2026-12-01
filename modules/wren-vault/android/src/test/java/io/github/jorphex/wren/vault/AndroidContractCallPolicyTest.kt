@@ -252,12 +252,36 @@ class AndroidContractCallPolicyTest {
     val decoded = requireNotNull(AndroidContractCallAnalyzer.decode(analysis(parsed), parsed))
     assertEquals(PREFLIGHT_FINGERPRINT, AndroidContractCallFingerprint.compute(parsed, decoded))
     assertTrue(AndroidContractCallFingerprint.matches(parsed, decoded))
+    val simulation = parsed.executionEvidence as AndroidContractExecutionEvidence.Simulation
     assertTrue(
       !AndroidContractCallFingerprint.matches(
-        parsed.copy(simulationGasUsed = parsed.simulationGasUsed + BigInteger.ONE),
+        parsed.copy(executionEvidence = simulation.copy(gasUsed = simulation.gasUsed + BigInteger.ONE)),
         decoded,
       ),
     )
+  }
+
+  @Test
+  fun `the anchored call proof is distinct and only admitted for standalone requests`() {
+    val proof = mapOf("method" to "eth_call", "returnDataHash" to hash('b'))
+    val input = request(
+      "intent" to (intent() + ("identity" to "wc:${"1".repeat(32)}:42")),
+      "reviewEvidence" to evidence(simulation = proof),
+    )
+    assertNull(AndroidContractCallRequestParser.parse(input, NOW))
+    assertNull(AndroidContractCallRequestParser.parseFixedEarn(input, NOW))
+    val parsed = requireNotNull(AndroidContractCallRequestParser.parse(input, NOW, true))
+    assertEquals(AndroidContractExecutionEvidence.AnchoredCall(hash('b')), parsed.executionEvidence)
+    assertNull(AndroidContractCallRequestParser.parse(
+      input + ("simulatedBalanceChanges" to mapOf("tokens" to emptyList<Any>())), NOW, true,
+    ))
+    val decoded = requireNotNull(AndroidContractCallAnalyzer.decode(analysis(parsed), parsed))
+    val fingerprint = AndroidContractCallFingerprint.compute(parsed, decoded)
+    assertTrue(AndroidContractCallFingerprint.matches(parsed.copy(preflightFingerprint = fingerprint), decoded))
+    assertTrue(!AndroidContractCallFingerprint.matches(parsed.copy(
+      preflightFingerprint = fingerprint,
+      executionEvidence = AndroidContractExecutionEvidence.AnchoredCall(hash('c')),
+    ), decoded))
   }
 
   @Test

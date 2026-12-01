@@ -5,6 +5,8 @@ import {
   type DappGuardrailScope,
 } from "../domain/dappGuardrail";
 import { getAddress } from "ethers";
+import type { Eip155ChainId } from "../domain/chain";
+import { editableWalletConnectApproval } from "../domain/walletConnectApproval";
 import { MAX_CONTRACT_CALL_DATA_BYTES } from "../domain/contractCallPreflight";
 import { MAX_WALLET_CALL_INTENT_DATA_BYTES } from "../domain/walletCallIntent";
 import {
@@ -150,13 +152,15 @@ function intent(input: {
  */
 export function createWalletConnectTransactionGuardrailIntent(
   input: WalletConnectGuardrailTransactionInput,
+  chainId?: Eip155ChainId,
 ): DappGuardrailIntent {
-  return projectTransaction(input, MAX_CONTRACT_CALL_DATA_BYTES);
+  return projectTransaction(input, MAX_CONTRACT_CALL_DATA_BYTES, chainId);
 }
 
 function projectTransaction(
   input: WalletConnectGuardrailTransactionInput,
   maximumDataBytes: number,
+  approvalChainId?: Eip155ChainId,
 ): DappGuardrailIntent {
   const candidate = exactRecord(input);
   if (
@@ -191,6 +195,22 @@ function projectTransaction(
     });
   }
   if (to !== undefined) {
+    const approval =
+      approvalChainId &&
+      editableWalletConnectApproval(approvalChainId, {
+        to,
+        value: BigInt(nativeValue),
+        data: data as `0x${string}`,
+      });
+    if (approval) {
+      return intent({
+        targets: [to],
+        nativeValue,
+        tokenAmounts: [{ token: to, amount: approval.amount.toString() }],
+        spenders: [approval.spender],
+        unverifiable: [],
+      });
+    }
     try {
       const transfer = decodeErc20TransferCalldata(data.toLowerCase());
       return intent({
@@ -201,8 +221,7 @@ function projectTransaction(
         unverifiable: [],
       });
     } catch {
-      // Contract calldata remains opaque by policy. Do not guess allowances,
-      // swaps, batched transfers, or arbitrary ABI shapes.
+      // All other contract calldata remains opaque.
     }
   }
   return intent({

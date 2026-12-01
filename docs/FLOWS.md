@@ -41,8 +41,8 @@ runtime-allowlisted pinned session.
   check, and an expiry under one minute.
 
 Native Send uses the Android qualification signing catalog. It covers Ethereum, Base, BSC,
-Arbitrum, Robinhood, Polygon, OP, and the bundled Ethereum, Base, and OP testnets. Avalanche
-stays view-only pending compatible simulation evidence.
+Arbitrum, Robinhood, Polygon, OP, and the bundled Ethereum, Base, and OP testnets.
+Avalanche has a standalone WalletConnect contract-call profile.
 
 - For OP Stack, quote L1 data fees from the exact unsigned type-2 bytes and operator fees from
   the gas limit. Use the canonical GasPriceOracle at the same block as the other evidence.
@@ -434,6 +434,12 @@ Use validated saved contacts and admitted custom-token metadata for presentation
 contact source and unverified metadata label. Honor balance privacy and retain access to full
 addresses and exact base units. Display labels carry no signing authority.
 
+For a standalone WalletConnect approval on a reviewed ERC-20, Wren shows the requested amount
+and lets the user keep it or choose a lower limit. **Use balance** reads the selected account's
+token balance from the configured RPC. It respects balance privacy and applies a value only when
+it is within the requested limit. Wren preserves the signer, spender, token, and chain.
+The selected amount goes through guardrails, fresh preflight, and protected signing review.
+
 ### Shortcut revocation
 
 Use only the independent native catalog for revocation. Re-admit the selected signing account,
@@ -726,6 +732,13 @@ trace when signing a call from an already reviewed bundle. Label event amounts a
 Use base units for unknown tokens. For a canonical ERC-20 transfer, show the encoded
 recipient alongside the contract address, including a zero-address recipient. The preview
 is separate from exact transaction evidence and cannot establish every effect of a contract.
+
+If the pinned RPC reports that it lacks `eth_simulateV1`, an eligible standalone WalletConnect
+contract call can use `eth_call` with its exact fields and canonical block hash. Wren rechecks
+the anchor and chain. The proof binds the return-data hash, and the protected review labels it
+as an execution check with no reported asset changes. A revert or malformed result fails closed.
+Deployment, wallet-call bundles, Earn, and the native and ERC-20 transfer paths retain their own
+evidence requirements.
 
 Rust reparses the exact unsigned type-2 bytes and bounded sender and target code. It derives
 the digest, calldata and code hashes, target class, structural risk bits, and a

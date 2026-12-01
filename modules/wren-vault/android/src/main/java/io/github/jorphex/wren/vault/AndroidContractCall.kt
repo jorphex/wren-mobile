@@ -36,10 +36,7 @@ internal data class AndroidContractCallRequest(
   val senderCode: ByteArray,
   val targetCodeHex: String,
   val targetCode: ByteArray,
-  val simulationBlockNumber: BigInteger,
-  val simulationBlockHash: String,
-  val simulationParentHash: String,
-  val simulationGasUsed: BigInteger,
+  val executionEvidence: AndroidContractExecutionEvidence,
   val additionalFee: AndroidContractCallAdditionalFee?,
   val feeEdit: AndroidEip1559FeeEditProof?,
   val preflightFingerprint: String,
@@ -70,6 +67,17 @@ internal data class AndroidContractCallRequest(
     targetCode.fill(0)
     feeEdit?.clear()
   }
+}
+
+internal sealed interface AndroidContractExecutionEvidence {
+  data class Simulation(
+    val blockNumber: BigInteger,
+    val blockHash: String,
+    val parentHash: String,
+    val gasUsed: BigInteger,
+  ) : AndroidContractExecutionEvidence
+
+  data class AnchoredCall(val returnDataHash: String) : AndroidContractExecutionEvidence
 }
 
 internal sealed interface AndroidContractCallAdditionalFee {
@@ -221,7 +229,6 @@ internal object AndroidContractCallRequestParser {
     val balances = record(evidence["balances"], BALANCE_KEYS) ?: return null
     val nonces = record(evidence["nonces"], NONCE_KEYS) ?: return null
     val code = record(evidence["code"], CODE_KEYS) ?: return null
-    val simulation = record(evidence["simulation"], SIMULATION_KEYS) ?: return null
     val anchorNumber = decimal(anchor["number"], 20, MAX_UINT64) ?: return null
     val anchorHash = hash(anchor["hash"]) ?: return null
     val anchorGas = decimal(anchor["gasLimit"], 20, MAX_UINT64) ?: return null
@@ -235,11 +242,10 @@ internal object AndroidContractCallRequestParser {
     val targetCodeHex = data(code["target"], MAX_CODE_BYTES, creation) ?: return null
     if (creation && targetCodeHex != "0x") return null
     val targetCode = decodeHex(targetCodeHex) ?: return null
-    val simulationBlock = decimal(simulation["blockNumber"], 20, MAX_UINT64) ?: return null
-    val simulationHash = hash(simulation["blockHash"]) ?: return null
-    val simulationParent = hash(simulation["parentHash"]) ?: return null
-    val simulationGas = decimal(simulation["gasUsed"], 20, MAX_UINT64) ?: return null
-    if (safeLong(simulation["callCount"] as? Number) != 1L || simulation["succeeded"] != true) return null
+    val executionEvidence = parseExecutionEvidence(
+      evidence["simulation"], anchorNumber, anchorHash, gas,
+      walletConnect && !creation && calldataHex != "0x" && !hasPreview,
+    ) ?: return null
 
     val additionalFee = if (hasAdditionalFee) {
       parseAdditionalFee(evidence["additionalFee"], chain.id, unsignedHex)
@@ -258,10 +264,6 @@ internal object AndroidContractCallRequestParser {
     val reviewGas = requestedGas?.takeIf { it >= estimated && it <= automaticGas } ?: automaticGas
     val maxBase = nextBase.multiply(EIGHTY_ONE).add(SIXTY_THREE).divide(SIXTY_FOUR)
     if (gas != reviewGas || maximum > MAX_FEE) return null
-    if (anchorNumber == MAX_UINT64 || simulationBlock != anchorNumber.add(BigInteger.ONE) ||
-      simulationParent != anchorHash || simulationGas == BigInteger.ZERO || simulationGas > gas
-    ) return null
-
     val preflightFingerprint = hash(value["preflightFingerprint"]) ?: return null
     val configFingerprint = hash(value["configFingerprint"]) ?: return null
     val observedAt = safeTime(value["observedAtMs"] as? Number) ?: return null
@@ -298,13 +300,38 @@ internal object AndroidContractCallRequestParser {
       if (to == null) ByteArray(20) else decodeHex(to) ?: return null, amount, gas, maximum, priority, calldataHex,
       decodeHex(calldataHex) ?: return null, unsigned, anchorNumber, anchorHash, anchorGas,
       anchoredBalance, pendingBalance, estimated, nextBase, ByteArray(0), targetCodeHex, targetCode,
-      simulationBlock, simulationHash, simulationParent, simulationGas, additionalFee, feeEdit, preflightFingerprint,
+      executionEvidence, additionalFee, feeEdit, preflightFingerprint,
       configFingerprint, observedAt, evaluatedAt, evidenceExpires, createdAt, requestedGas,
       usesCatalogAdmission = allowWalletConnectTransaction ||
         (rail == AndroidContractCallParserRail.FIXED_EARN &&
           AndroidChainSigningProfiles.find(chain.id, "contract-call") != null),
       simulatedBalanceChanges = parseBalanceChanges(value["simulatedBalanceChanges"]),
     )
+  }
+
+  private fun parseExecutionEvidence(
+    value: Any?,
+    anchorNumber: BigInteger,
+    anchorHash: String,
+    gas: BigInteger,
+    allowAnchoredCall: Boolean,
+  ): AndroidContractExecutionEvidence? {
+    if (value is Map<*, *> && value.containsKey("method")) {
+      if (!allowAnchoredCall) return null
+      val call = record(value, setOf("method", "returnDataHash")) ?: return null
+      if (call["method"] != "eth_call") return null
+      return AndroidContractExecutionEvidence.AnchoredCall(hash(call["returnDataHash"]) ?: return null)
+    }
+    val simulation = record(value, SIMULATION_KEYS) ?: return null
+    val block = decimal(simulation["blockNumber"], 20, MAX_UINT64) ?: return null
+    val blockHash = hash(simulation["blockHash"]) ?: return null
+    val parentHash = hash(simulation["parentHash"]) ?: return null
+    val used = decimal(simulation["gasUsed"], 20, MAX_UINT64) ?: return null
+    if (safeLong(simulation["callCount"] as? Number) != 1L || simulation["succeeded"] != true ||
+      anchorNumber == MAX_UINT64 || block != anchorNumber.add(BigInteger.ONE) ||
+      parentHash != anchorHash || used == BigInteger.ZERO || used > gas
+    ) return null
+    return AndroidContractExecutionEvidence.Simulation(block, blockHash, parentHash, used)
   }
 
   private fun parseBalanceChanges(value: Any?): AndroidSimulatedBalanceChanges? {
@@ -712,19 +739,20 @@ internal object AndroidContractCallFingerprint {
       if (analysis.riskFlags and 32 != 0) add("maximum-token-approval")
       if (analysis.riskFlags and 64 != 0) add("token-operator-approval")
     }
+    val execution = when (val evidence = request.executionEvidence) {
+      is AndroidContractExecutionEvidence.AnchoredCall -> listOf("eth_call", evidence.returnDataHash)
+      is AndroidContractExecutionEvidence.Simulation -> listOf(
+        evidence.blockNumber.toString(),
+        evidence.blockHash,
+        evidence.parentHash,
+        evidence.gasUsed.toString(),
+        "1",
+        "1",
+      )
+    }
     return digest(
-      listOf(
-        EVIDENCE_DOMAIN,
-        preparation,
-        request.simulationBlockNumber.toString(),
-        request.simulationBlockHash,
-        request.simulationParentHash,
-        request.simulationGasUsed.toString(),
-        "1",
-        "1",
-        request.evaluatedAtMs.toString(),
-        risks.size.toString(),
-      ) + risks,
+      listOf(EVIDENCE_DOMAIN, preparation) + execution +
+        listOf(request.evaluatedAtMs.toString(), risks.size.toString()) + risks,
     )
   }
 
@@ -784,7 +812,9 @@ internal object AndroidContractCallReviewPolicy {
     val maximumTotal = analysis.value.add(maximumFee)
     val balance = request.anchoredBalance.min(request.pendingBalance)
     if (maximumFee > MAX_UINT256 || maximumTotal > MAX_UINT256 || maximumTotal > balance ||
-      request.simulationGasUsed > analysis.gasLimit
+      (request.executionEvidence as? AndroidContractExecutionEvidence.Simulation)?.let {
+        it.gasUsed > analysis.gasLimit
+      } == true
     ) return null
     val wrappedEther = AndroidWrappedEtherReviewPolicy.review(
       request.chain.id,

@@ -110,6 +110,7 @@ interface ReadSessionState {
   readonly endpoint: EndpointState;
   readonly allowedMethods: ReadonlySet<string>;
   readonly maxCalls: number;
+  readonly allowSimulationFallback: boolean;
   readonly generation: number;
   readonly deadlineAt: number;
   readonly controllers: Set<AbortController>;
@@ -680,10 +681,12 @@ export class RpcRouter implements RpcPort {
   ): Promise<RpcReadSession> {
     const methods = validateReadSessionMethods(allowedMethods);
     const maxCalls = options?.maxCalls ?? MAX_READ_SESSION_CALLS;
+    const allowSimulationFallback = options?.allowSimulationFallback === true;
     if (
       !Number.isInteger(maxCalls) ||
       maxCalls < 1 ||
-      maxCalls > MAX_EXTENDED_READ_SESSION_CALLS
+      maxCalls >
+        MAX_EXTENDED_READ_SESSION_CALLS + (allowSimulationFallback ? 1 : 0)
     ) {
       throw new RpcAdapterError("configuration");
     }
@@ -726,6 +729,7 @@ export class RpcRouter implements RpcPort {
             endpoint,
             allowedMethods: methods,
             maxCalls,
+            allowSimulationFallback,
             generation,
             deadlineAt,
             controllers: new Set(),
@@ -969,7 +973,12 @@ export class RpcRouter implements RpcPort {
       ) {
         this.markFailure(state.endpoint, Date.now());
       }
-      this.closeReadSession(state, state.timedOut);
+      if (
+        !state.allowSimulationFallback ||
+        method !== "eth_simulateV1" ||
+        failure.code !== "method-unsupported"
+      )
+        this.closeReadSession(state, state.timedOut);
       throw failure;
     }
   }

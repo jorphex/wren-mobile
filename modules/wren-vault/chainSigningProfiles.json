@@ -95,7 +95,7 @@
     "feeModel": "avalanche",
     "referenceBlock": "0x0",
     "referenceHash": "0x31ced5b9beb7f8782b014660da0cb18cc409f121f408186886e1ca3e8eeca96b",
-    "operations": []
+    "operations": ["contract-call"]
   },
   {
     "id": "eip155:10",

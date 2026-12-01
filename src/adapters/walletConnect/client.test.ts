@@ -2432,6 +2432,85 @@ describe("WalletConnect transport settlement", () => {
     assert.equal(response.error?.code, 4100);
   });
 
+  test("rechecks an edited ERC-20 approval with the exact spender and lower amount", async () => {
+    const client = new FakeWalletKitClient();
+    client.session.namespaces.eip155.methods.push("eth_sendTransaction");
+    const transport = createTransport(client);
+    const token = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
+    const spender = `0x${"12".repeat(20)}`;
+    const data = `0x095ea7b3${spender.slice(2).padStart(64, "0")}${"b".padStart(64, "0")}`;
+    const checkedAmounts: string[] = [];
+    const baseSafety = safetyRuntime([]);
+    const checkAmount: WalletConnectSafeGuardrailRuntime["checkGuardrail"] =
+      async (input) => {
+        assert.deepEqual(input.intent, {
+          targets: [token.toLowerCase()],
+          nativeValue: "0",
+          tokenAmounts: [{ token: token.toLowerCase(), amount: "7" }],
+          spenders: [spender],
+          unverifiable: [],
+        });
+        checkedAmounts.push("7");
+        return baseSafety.checkGuardrail(input);
+      };
+    const safety: WalletConnectSafeGuardrailRuntime = {
+      ...baseSafety,
+      checkGuardrail: checkAmount,
+      recheckGuardrailAfterQueuedChange: checkAmount,
+      recheckGuardrailImmediatelyBeforeNative: checkAmount,
+    };
+    let signed = 0;
+    transport.setAccount(
+      account,
+      signingHandler(),
+      ["eip155:1"],
+      undefined,
+      {
+        supportsApprovalEditor: true,
+        supportsChain: () => true,
+        async executeSendTransaction(request) {
+          assert.ok(request.authorizeApproval);
+          assert.equal(request.transaction.data, data);
+          const edited = await request.authorizeApproval(
+            request.id === 90 ? 7n : 12n,
+          );
+          assert.equal(edited, data.slice(0, -1) + "7");
+          await request.recheckImmediatelyBeforeNative?.();
+          signed += 1;
+          return {
+            outcome: "submitted",
+            transactionHash: `0x${"a".repeat(64)}`,
+          };
+        },
+        cancel: async () => undefined,
+      },
+      undefined,
+      undefined,
+      safety,
+    );
+    for (const id of [90, 91]) {
+      client.emit("session_request", {
+        topic,
+        id,
+        params: {
+          chainId: "eip155:1",
+          request: {
+            method: "eth_sendTransaction",
+            params: [{ to: token, data }],
+            expiryTimestamp: Math.floor(Date.now() / 1_000) + 300,
+          },
+        },
+      });
+      await waitFor(() => client.responses.length === id - 89);
+    }
+    assert.deepEqual(checkedAmounts, ["7", "7", "7"]);
+    assert.equal(signed, 1);
+    const denied = client.responses[1]?.response as {
+      error?: { code?: number };
+    };
+    assert.equal(denied.error?.code, 4100);
+  });
+
   test("keeps a mixed-chain session and rejects wallet calls on ineligible chains", async () => {
     const client = new FakeWalletKitClient();
     client.session.namespaces.eip155.methods.push(...walletCallMethods);

@@ -25,6 +25,7 @@ import { createWalletConnectOperationFence } from "./walletConnectOperationFence
 import {
   createProductionWalletCallHandler,
   createProductionWalletConnectTransactionHandler,
+  type WalletConnectApprovalPresenter,
 } from "./walletCallRuntime.native";
 import { createWalletConnectChainHandler } from "./walletConnectChainSelection";
 import { nativeAuthorityCoordinator } from "./nativeSecretAccounts";
@@ -174,6 +175,7 @@ export interface WalletConnectQualificationOptions {
   readonly canSignContractCall: boolean;
   readonly canExecuteWalletCalls: boolean;
   readonly signingChains?: readonly string[] | undefined;
+  readonly presentApproval?: WalletConnectApprovalPresenter;
   /** Explicit product authority; never inferred from signing authority. */
   readonly canManageWalletChains: boolean;
 }
@@ -240,6 +242,7 @@ export function useWalletConnect(
   const canManageWalletChains = qualification?.canManageWalletChains === true;
   const qualificationDatabase = qualification?.database;
   const qualifiedSigningChains = qualification?.signingChains;
+  const presentApproval = qualification?.presentApproval;
   const signingChains = useRef<readonly string[]>([]);
   const signingHandler = useMemo(
     () =>
@@ -617,6 +620,7 @@ export function useWalletConnect(
         createProductionWalletConnectTransactionHandler(
           qualificationDatabase,
           supportsChain,
+          presentApproval,
         );
       transactionHandlerDatabase.current = qualificationDatabase;
     }
@@ -725,6 +729,7 @@ export function useWalletConnect(
     canManageWalletChains,
     qualificationDatabase,
     qualifiedSigningChains,
+    presentApproval,
     signingHandler,
   ]);
 

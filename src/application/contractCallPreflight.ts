@@ -5,10 +5,16 @@ import {
   usesOpStackFees,
 } from "../domain/chainSigningProfiles";
 import type { SQLiteDatabase } from "expo-sqlite";
-import { MAX_CONTRACT_RUNTIME_CODE_BYTES } from "../domain/contractCallLimits";
-import { Transaction } from "ethers";
+import {
+  MAX_CONTRACT_RUNTIME_CODE_BYTES,
+  WALLETCONNECT_TRANSACTION_IDENTITY,
+} from "../domain/contractCallLimits";
+import { keccak256, Transaction } from "ethers";
 
-import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
+import {
+  computeRpcConfigFingerprint,
+  RpcAdapterError,
+} from "../adapters/rpc/router";
 import { readEvmChainRegistryInTransaction } from "../adapters/sqlite/chains";
 import { readAccountRegistryInTransaction } from "../adapters/sqlite/accountRegistry";
 import type { SecretAccount } from "../domain/account";
@@ -72,6 +78,7 @@ const DATA = /^0x(?:[0-9a-f]{2})*$/;
 const MAX_CODE_BYTES = MAX_CONTRACT_RUNTIME_CODE_BYTES;
 const PREFLIGHT_LIFETIME_MS = 60_000;
 const SIMULATION_PREVIEW_TIMEOUT_MS = 750;
+const MAX_CALL_RETURN_BYTES = 8_192;
 const MAX_DATE_MILLISECONDS = 8_640_000_000_000_000;
 const abortSignalAbortedGetter = Object.getOwnPropertyDescriptor(
   AbortSignal.prototype,
@@ -413,6 +420,56 @@ async function request(
   return value;
 }
 
+async function readExecutionEvidence(
+  session: RpcReadSession,
+  input: {
+    blockStateCalls: readonly { calls: readonly unknown[] }[];
+    validation: true;
+  },
+  anchor: AnchoredBlock,
+  call: ReturnType<typeof prepareContractCallPreflight>["simulationCall"],
+  allowFallback: boolean,
+  previewAccount: string | undefined,
+  signal: AbortSignal | undefined,
+) {
+  let result: unknown;
+  try {
+    result = await request(
+      session,
+      "eth_simulateV1",
+      [input, anchor.hash],
+      signal,
+    );
+  } catch (error) {
+    if (
+      !allowFallback ||
+      !(error instanceof RpcAdapterError) ||
+      error.code !== "method-unsupported"
+    )
+      throw error;
+    assertNotCancelled(signal);
+    const output = parseData(
+      await request(
+        session,
+        "eth_call",
+        [call, anchoredStateSelector(anchor.hash)],
+        signal,
+      ),
+      MAX_CALL_RETURN_BYTES,
+    );
+    return {
+      method: "eth_call" as const,
+      returnDataHash: keccak256(output),
+    };
+  }
+  const { balanceChanges, ...simulation } = parseRpcTransactionSimulation(
+    result,
+    call.to === undefined,
+    previewAccount,
+  );
+  return { simulation, balanceChanges };
+}
+
 function prepare(input: unknown) {
   try {
     return prepareContractCallPreflight(input);
@@ -578,6 +635,11 @@ async function buildContractCallPreflightForRail(
   }
   assertNotCancelled(signal);
   const call = intent.call;
+  const allowFallback =
+    !Array.isArray(paramsCandidate) &&
+    WALLETCONNECT_TRANSACTION_IDENTITY.test(intent.identity) &&
+    call.to !== null &&
+    call.data !== "0x";
   const intentExpiresAtMs = intent.expiresAt * 1_000;
   if (initialNowMs >= intentExpiresAtMs) fail("expired");
   let feeEdit: Eip1559FeeEditPreparation | undefined;
@@ -612,7 +674,7 @@ async function buildContractCallPreflightForRail(
       operation,
     );
     const methods =
-      fixedEarn || usesOpStackFees(initialAuthority.chain.id)
+      allowFallback || fixedEarn || usesOpStackFees(initialAuthority.chain.id)
         ? ADDITIONAL_FEE_PREFLIGHT_RPC_METHODS
         : PREFLIGHT_RPC_METHODS;
     reading = true;
@@ -816,20 +878,17 @@ async function buildContractCallPreflightForRail(
           });
           const simulationInput = {
             blockStateCalls: [{ calls: [prepared.simulationCall] }],
-            validation: true,
+            validation: true as const,
           };
-          const simulationResult = await request(
+          const execution = await readExecutionEvidence(
             session,
-            "eth_simulateV1",
-            [simulationInput, anchor.hash],
+            simulationInput,
+            anchor,
+            prepared.simulationCall,
+            allowFallback,
+            publishPreview ? intent.account : undefined,
             signal,
           );
-          const { balanceChanges, ...simulation } =
-            parseRpcTransactionSimulation(
-              simulationResult,
-              call.to === null,
-              publishPreview ? intent.account : undefined,
-            );
           await requireAnchor(session, anchor, signal);
           const finalChain = canonicalQuantity(
             await request(session, "eth_chainId", [], signal),
@@ -856,12 +915,19 @@ async function buildContractCallPreflightForRail(
           );
           const preflight = finalize({
             prepared,
-            simulation,
+            simulation:
+              "method" in execution ? execution : execution.simulation,
             evaluatedAtMs,
           });
+          const simulation =
+            "simulation" in execution ? execution.simulation : undefined;
+          const balanceChanges =
+            "balanceChanges" in execution
+              ? execution.balanceChanges
+              : undefined;
           const endpointId = session.endpointId;
           const loadBalanceChanges: LoadContractCallBalanceChanges | undefined =
-            balanceChanges
+            balanceChanges && simulation
               ? async () => {
                   let changes = balanceChanges;
                   try {
@@ -910,6 +976,7 @@ async function buildContractCallPreflightForRail(
           assertNotCancelled(signal);
         }
       },
+      allowFallback,
     );
     if (publishPreview && loadBalanceChanges) {
       try {
