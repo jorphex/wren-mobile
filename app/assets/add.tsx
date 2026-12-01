@@ -83,7 +83,16 @@ function safeMessage(error: unknown): string {
 
 export default function AddAssetScreen() {
   const database = usePublicDatabase();
-  const { chainId } = useLocalSearchParams<{ chainId?: string | string[] }>();
+  const { chainId, contractAddress: discoveredAddress } = useLocalSearchParams<{
+    chainId?: string | string[];
+    contractAddress?: string;
+  }>();
+  const prefilledAddress =
+    typeof chainId === "string" &&
+    typeof discoveredAddress === "string" &&
+    /^0x[0-9a-f]{40}$/u.test(discoveredAddress)
+      ? discoveredAddress
+      : undefined;
   const navigation = useNavigation();
   const router = useRouter();
   const networkPickerFlight = useSingleAction();
@@ -98,7 +107,7 @@ export default function AddAssetScreen() {
   );
   const [networkPickerOpen, setNetworkPickerOpen] = useState(false);
   const [chainStatus, setChainStatus] = useState<ChainStatus>("loading");
-  const [address, setAddress] = useState("");
+  const [address, setAddress] = useState(prefilledAddress ?? "");
   const [knownTokens, setKnownTokens] = useState<ReadonlySet<string>>(
     new Set(),
   );
@@ -168,7 +177,11 @@ export default function AddAssetScreen() {
       const available = registry.chains.filter(
         (candidate) => candidate.enabled,
       );
-      setChain(available.find(({ id }) => id === chainId) ?? registry.selected);
+      const requested = available.find(({ id }) => id === chainId);
+      if (prefilledAddress && !requested) {
+        throw new Error("Discovery network unavailable");
+      }
+      setChain(requested ?? registry.selected);
       setEnabledChains(available);
       setChainStatus("ready");
       setMessage(undefined);
@@ -179,7 +192,7 @@ export default function AddAssetScreen() {
       setKnownTokens(new Set());
       setChainStatus("error");
     }
-  }, [chainId, database]);
+  }, [chainId, database, prefilledAddress]);
 
   useFocusEffect(
     useCallback(() => {
@@ -342,7 +355,8 @@ export default function AddAssetScreen() {
       ) {
         setReview(undefined);
         allowRemoval.current = true;
-        router.replace("/assets");
+        if (prefilledAddress) router.dismissTo("/assets");
+        else router.replace("/assets");
       }
     } catch (error) {
       if (requestGeneration === generation.current && focused.current) {
@@ -354,7 +368,7 @@ export default function AddAssetScreen() {
     } finally {
       if (requestGeneration === generation.current) setLoading(undefined);
     }
-  }, [loading, router, service]);
+  }, [loading, prefilledAddress, router, service]);
 
   const returnToAddress = useCallback(() => {
     cancelReview();
@@ -400,6 +414,8 @@ export default function AddAssetScreen() {
                     variant="secondary"
                   />
                 </View>
+              ) : prefilledAddress ? (
+                <Text style={styles.network}>{chain?.name}</Text>
               ) : (
                 <Pressable
                   ref={networkLauncher}

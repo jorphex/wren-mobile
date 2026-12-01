@@ -10,6 +10,10 @@ import {
   type AssetPortfolioPriceUnavailableReason,
 } from "../../domain/assetPortfolioPrice";
 import { cancelResponseBody, readJsonBody } from "../readJsonBody";
+import {
+  createGeckoTerminalPriceReader,
+  type GECKO_TERMINAL_NETWORKS,
+} from "../geckoTerminal/assetPortfolioPrice";
 
 export const ASSET_PORTFOLIO_PRICE_ORIGIN = "https://coins.llama.fi" as const;
 export const ASSET_PORTFOLIO_PRICE_TIMEOUT_MS = 10_000;
@@ -18,9 +22,7 @@ export const ASSET_PORTFOLIO_PRICE_MAX_TOKENS = 16;
 export const ASSET_PORTFOLIO_PRICE_MAX_URL_LENGTH = 2_048;
 
 export const DEFI_LLAMA_PORTFOLIO_CHAINS: Readonly<
-  Partial<
-    Record<EvmChainConfig["id"], Readonly<{ chain: string; native: string }>>
-  >
+  Partial<Record<EvmChainConfig["id"], ChainPriceConfig>>
 > = Object.freeze({
   "eip155:1": Object.freeze({
     chain: "ethereum",
@@ -30,10 +32,15 @@ export const DEFI_LLAMA_PORTFOLIO_CHAINS: Readonly<
     chain: "optimism",
     native: "coingecko:ethereum",
   }),
+  "eip155:56": Object.freeze({ chain: "bsc", native: "coingecko:binancecoin" }),
   "eip155:100": Object.freeze({ chain: "xdai", native: "coingecko:xdai" }),
   "eip155:137": Object.freeze({
     chain: "polygon",
     native: "coingecko:polygon-ecosystem-token",
+  }),
+  "eip155:4663": Object.freeze({
+    chain: "robinhood",
+    native: "coingecko:ethereum",
   }),
   "eip155:8453": Object.freeze({
     chain: "base",
@@ -42,6 +49,10 @@ export const DEFI_LLAMA_PORTFOLIO_CHAINS: Readonly<
   "eip155:42161": Object.freeze({
     chain: "arbitrum",
     native: "coingecko:ethereum",
+  }),
+  "eip155:43114": Object.freeze({
+    chain: "avax",
+    native: "coingecko:avalanche-2",
   }),
   "eip155:747474": Object.freeze({
     chain: "katana",
@@ -80,8 +91,8 @@ const ABORTED_GETTER = Object.getOwnPropertyDescriptor(
   AbortSignal.prototype,
   "aborted",
 )?.get;
-const ADD_EVENT_LISTENER = EventTarget.prototype.addEventListener;
-const REMOVE_EVENT_LISTENER = EventTarget.prototype.removeEventListener;
+const ADD_EVENT_LISTENER = AbortSignal.prototype.addEventListener;
+const REMOVE_EVENT_LISTENER = AbortSignal.prototype.removeEventListener;
 
 export type AssetPortfolioPriceAdapterErrorCode =
   | "invalid-request"
@@ -104,7 +115,7 @@ export class AssetPortfolioPriceAdapterError extends Error {
 export interface AssetPortfolioPriceReadOptions {
   readonly signal?: AbortSignal;
   readonly nowMs?: () => number;
-  /** Schedules optional history after current quotes have been returned. */
+  /** Schedules optional history and missing-token quotes after current quotes. */
   readonly deferHistory?: (
     load: () => Promise<AssetPortfolioPriceObservation>,
   ) => void;
@@ -113,7 +124,11 @@ export interface AssetPortfolioPriceReadOptions {
 }
 
 type ExactRecord = Record<string, unknown>;
-type ChainPriceConfig = Readonly<{ chain: string; native: string }>;
+type ChainPriceConfig = Readonly<{
+  chain: keyof typeof GECKO_TERMINAL_NETWORKS;
+  native: string;
+}>;
+const readGeckoTerminalPrices = createGeckoTerminalPriceReader();
 
 const OWNED_ERRORS = new WeakSet<AssetPortfolioPriceAdapterError>();
 
@@ -532,21 +547,17 @@ async function readBoundedJson(
   return parsed;
 }
 
-function priceToMicrodollars(candidate: unknown): bigint {
+function priceToMicrodollars(candidate: unknown): bigint | undefined {
   if (typeof candidate !== "number" || !Number.isFinite(candidate)) {
     return fail("malformed");
   }
   const scaled = candidate * 1_000_000;
-  if (
-    candidate <= 0 ||
-    scaled < 0.5 ||
-    !Number.isSafeInteger(Math.round(scaled))
-  ) {
+  if (candidate <= 0 || !Number.isSafeInteger(Math.round(scaled))) {
     return fail("malformed");
   }
   const result = BigInt(Math.round(scaled));
   if (result > MAX_USD_MICRODOLLARS) return fail("malformed");
-  return result;
+  return result === 0n ? undefined : result;
 }
 
 function parseQuotes(
@@ -628,7 +639,8 @@ function parseQuotes(
     ) {
       return fail("malformed");
     }
-    result.set(key, priceToMicrodollars(quote.price));
+    const price = priceToMicrodollars(quote.price);
+    if (price !== undefined) result.set(key, price);
   }
   return result;
 }
@@ -696,51 +708,88 @@ export async function readAssetPortfolioPrices(
   }
 
   const supportedConfig = config as ChainPriceConfig;
-  const identifiers = [
+  const tokenTargets = tokens.map(({ assetId, contractAddress }) => {
+    const address = contractAddress.toLowerCase();
+    return {
+      assetId,
+      address,
+      identifier: `${supportedConfig.chain}:${address}`,
+    };
+  });
+  const primaryIdentifiers = [
     supportedConfig.native,
-    ...tokens.map(
-      (token) =>
-        `${supportedConfig.chain}:${token.contractAddress.toLowerCase()}`,
-    ),
+    ...(supportedConfig.chain === "robinhood"
+      ? []
+      : tokenTargets.map(({ identifier }) => identifier)),
   ];
-  const requested = new Set(identifiers);
-  if (requested.size !== identifiers.length) return fail("invalid-request");
+  const requested = new Set(primaryIdentifiers);
   const options = captureOptions(optionsCandidate);
   const observedAtMs = readTime(options.nowMs);
   const historicalSeconds = Math.floor(observedAtMs / 1_000) - ONE_DAY_SECONDS;
-  const currentUrl = requestUrl("current", identifiers);
+  const currentUrl = requestUrl("current", primaryIdentifiers);
   const historicalUrl = requestUrl(
     `historical/${historicalSeconds}`,
-    identifiers,
+    primaryIdentifiers,
   );
   const observe = (
     current: ReadonlyMap<string, bigint>,
     historical?: ReadonlyMap<string, bigint>,
-  ) =>
-    createAssetPortfolioPriceObservation({
+    fallback?: ReadonlyMap<string, bigint>,
+  ) => {
+    const entry = (
+      assetId: string,
+      kind: "native" | "erc20",
+      identifier: string,
+      address?: string,
+    ): AssetPortfolioPriceEntryInput => {
+      const primary = current.get(identifier);
+      const pool = address === undefined ? undefined : fallback?.get(address);
+      if (primary !== undefined) {
+        return {
+          assetId,
+          kind,
+          phase: "priced",
+          currentUsdMicrodollars: primary,
+          previousUsdMicrodollars: historical?.get(identifier) ?? null,
+        };
+      }
+      return pool === undefined
+        ? { assetId, kind, phase: "missing" }
+        : {
+            assetId,
+            kind,
+            phase: "priced",
+            source: "geckoterminal",
+            currentUsdMicrodollars: pool,
+            previousUsdMicrodollars: null,
+          };
+    };
+    return createAssetPortfolioPriceObservation({
       chainId: chain.id,
       observedAtMs,
-      entries: identifiers.map(
-        (identifier, index): AssetPortfolioPriceEntryInput => {
-          const currentPrice = current.get(identifier);
-          const assetId =
-            index === 0 ? `${chain.id}/native` : tokens[index - 1]?.assetId;
-          if (assetId === undefined) return fail("invalid-request");
-          const kind = index === 0 ? "native" : "erc20";
-          return currentPrice === undefined
-            ? { assetId, kind, phase: "missing" }
-            : {
-                assetId,
-                kind,
-                phase: "priced",
-                currentUsdMicrodollars: currentPrice,
-                previousUsdMicrodollars: historical?.get(identifier) ?? null,
-              };
-        },
-      ),
+      entries: [
+        entry(`${chain.id}/native`, "native", supportedConfig.native),
+        ...tokenTargets.map(({ assetId, identifier, address }) =>
+          entry(assetId, "erc20", identifier, address),
+        ),
+      ],
     });
+  };
   const quotes = (url: string, controller: AbortController) =>
     fetchQuotes(options.fetchImpl, url, controller, requested);
+  const fallback = (current: ReadonlyMap<string, bigint>) =>
+    readGeckoTerminalPrices(
+      supportedConfig.chain,
+      tokenTargets.flatMap(({ identifier, address }) =>
+        current.has(identifier) ? [] : [address],
+      ),
+      options.signal,
+      options.fetchImpl,
+    );
+  const allowFallbackAfterFailure = (error: unknown) => {
+    if (tokens.length === 0 || options.signal?.aborted) throw error;
+    return new Map<string, bigint>();
+  };
 
   if (options.deferHistory) {
     const current = await withPriceRead(
@@ -750,28 +799,44 @@ export async function readAssetPortfolioPrices(
         if (timedOut()) return fail("timeout");
         return result;
       },
-    );
-    options.deferHistory(() =>
-      withPriceRead(options, async (controller, timedOut) => {
-        const historical = await quotes(historicalUrl, controller);
-        if (timedOut()) return fail("timeout");
-        return observe(current, historical);
-      }),
-    );
+    ).catch(allowFallbackAfterFailure);
+    options.deferHistory(async () => {
+      const [historical, pools] = await Promise.all([
+        current.size === 0
+          ? undefined
+          : withPriceRead(options, async (controller, timedOut) => {
+              const result = await quotes(historicalUrl, controller);
+              if (timedOut()) return fail("timeout");
+              return result;
+            }).catch(() => undefined),
+        fallback(current),
+      ]);
+      if (options.signal?.aborted) return fail("cancelled");
+      return observe(current, historical, pools);
+    });
     return observe(current);
   }
 
-  return withPriceRead(options, async (controller, timedOut) => {
-    const currentQuotes = quotes(currentUrl, controller);
-    const history = quotes(historicalUrl, controller).catch(() => undefined);
-    const current = await currentQuotes;
-    if (options.signal && readAbortState(options.signal)) {
-      return fail("cancelled");
-    }
-    if (timedOut()) return fail("timeout");
-    const historical = await history;
-    return observe(current, timedOut() ? undefined : historical);
-  });
+  const { current, historical } = await withPriceRead(
+    options,
+    async (controller, timedOut) => {
+      const currentQuotes = quotes(currentUrl, controller);
+      const history = quotes(historicalUrl, controller).catch(() => undefined);
+      const current = await currentQuotes;
+      if (options.signal && readAbortState(options.signal)) {
+        return fail("cancelled");
+      }
+      if (timedOut()) return fail("timeout");
+      const historical = await history;
+      return { current, historical: timedOut() ? undefined : historical };
+    },
+  ).catch((error: unknown) => ({
+    current: allowFallbackAfterFailure(error),
+    historical: undefined,
+  }));
+  const pools = await fallback(current);
+  if (options.signal?.aborted) return fail("cancelled");
+  return observe(current, historical, pools);
 }
 
 async function withPriceRead<Result>(

@@ -13,6 +13,7 @@ export type AssetPortfolioPriceEntryInput =
       assetId: string;
       kind: "native" | "erc20";
       phase: "priced";
+      source?: "geckoterminal";
       currentUsdMicrodollars: bigint;
       previousUsdMicrodollars: bigint | null;
     }>
@@ -37,14 +38,13 @@ export interface AssetPortfolioPriceObservationInput {
 }
 
 /**
- * Account-free, non-authorizing display evidence. DefiLlama observes only the
- * fixed chain-native identifier and admitted token contract identifiers.
+ * Account-free, non-authorizing display evidence for native and admitted assets.
  */
 export interface AssetPortfolioPriceObservation {
   readonly kind: "asset-portfolio-price-observation";
   readonly version: 1;
   readonly chainId: Eip155ChainId;
-  readonly source: "defillama";
+  readonly source: "defillama" | "defillama-and-geckoterminal";
   readonly trust: "third-party-unverified";
   readonly observedAtMs: number | null;
   readonly entries: readonly AssetPortfolioPriceEntry[];
@@ -222,6 +222,7 @@ function canonicalEntry(
           "phase",
           "currentUsdMicrodollars",
           "previousUsdMicrodollars",
+          ...(Object.hasOwn(record, "source") ? ["source"] : []),
         ]
       : record.phase === "unavailable"
         ? ["assetId", "kind", "phase", "reason"]
@@ -240,7 +241,17 @@ function canonicalEntry(
     }
   }
   if (record.phase === "priced") {
+    const poolQuote = Object.hasOwn(record, "source");
+    if (
+      poolQuote &&
+      (record.source !== "geckoterminal" ||
+        record.kind !== "erc20" ||
+        record.previousUsdMicrodollars !== null)
+    ) {
+      return fail();
+    }
     return Object.freeze({
+      ...(poolQuote ? { source: "geckoterminal" as const } : {}),
       assetId: record.assetId,
       kind: record.kind,
       phase: "priced" as const,
@@ -303,7 +314,11 @@ function fromInput(candidate: unknown): AssetPortfolioPriceObservation {
     kind: "asset-portfolio-price-observation" as const,
     version: 1 as const,
     chainId,
-    source: "defillama" as const,
+    source: entries.some(
+      (entry) => entry.phase === "priced" && entry.source === "geckoterminal",
+    )
+      ? ("defillama-and-geckoterminal" as const)
+      : ("defillama" as const),
     trust: "third-party-unverified" as const,
     observedAtMs,
     entries: Object.freeze(entries),
@@ -333,14 +348,14 @@ export function revalidateAssetPortfolioPriceObservation(
   if (
     record.kind !== "asset-portfolio-price-observation" ||
     record.version !== 1 ||
-    record.source !== "defillama" ||
     record.trust !== "third-party-unverified"
   ) {
     return fail();
   }
-  return fromInput({
+  const observation = fromInput({
     chainId: record.chainId,
     observedAtMs: record.observedAtMs,
     entries: record.entries,
   });
+  return observation.source === record.source ? observation : fail();
 }

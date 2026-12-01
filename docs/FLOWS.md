@@ -191,8 +191,7 @@ commit-pinned and checked for license and SHA-256.
 - Assets adds a bounded page after a stable viewability delay. Offer explicit refresh.
   Paging retains ready evidence only for the same authority. It provides no signing input.
 
-Discovery excludes indexers, transfer-log scans, remote inventory, runtime catalog updates,
-artwork fetches, and background scans. Use a bundled SVG with reviewed provenance only for its exact contract identity. Use a
+Use a bundled SVG with reviewed provenance only for its exact contract identity. Use a
 deterministic local mark for the rest. Never select artwork by symbol or remote URI.
 
 Add token searches 7,620 pinned offline candidates over the five discovery chains. Show at
@@ -201,6 +200,12 @@ explicit admission. Keep this list distinct from admitted definitions and the na
 catalog. It omits decimals and artwork and includes its MIT notice. It cannot schedule portfolio
 scans or authorize signing. Serialized verification checks source and normalized digests. It needs
 no runtime service or Desktop dependency. See [source and licenses](../src/domain/tokenDiscoveryCatalog.SOURCE.md).
+
+Find held tokens checks groups of up to 24 untracked candidates through the configured RPC for
+the selected account and enabled network. It checks unique contracts from retained incoming
+observations first, then the bundled catalog. A candidate appears only after a positive current
+balance read. Failed reads are reported separately from completed checks. The route carries the
+network and contract into Add token for fresh metadata and explicit admission.
 
 ### Balance privacy
 
@@ -217,15 +222,24 @@ change on-chain assets, balance evidence, transaction admission, or signing auth
 
 Request current and 24-hour historical USD observations from DefiLlama. Send only the adapter's fixed
 native identifier and exact identifiers for locally admitted, proven-nonzero ERC-20s.
-Limit each batch to 16 tokens, 2,048 URL characters, and a one MiB response. Time out
-after ten seconds per request. Run at most two requests at once across the app and stop
-portfolio pricing after 30 seconds.
+Limit each batch to 16 tokens, 2,048 URL characters, and a one MiB response. The DefiLlama
+read has a ten-second deadline. Run at most two portfolio batches at once per refresh and
+stop portfolio pricing after 30 seconds.
+
+Robinhood ERC-20s use GeckoTerminal directly. Other supported ERC-20s use it when DefiLlama
+has no quote. GeckoTerminal supplies a current USD quote from the eligible pool with the
+most liquidity on the first page. Eligible pools must identify the contract, have at least
+$10,000 in liquidity, and show trading volume and transactions over the past day.
+Fallback requests share one queue with at least 6.5 seconds between starts and backoff on
+HTTP 429. Each batch has up to 12 seconds for fallback, with one MiB per response and short
+in-memory caching for quotes and empty results.
 
 Requests omit wallet addresses and amounts. Together, batches can still reveal the complete
-nonzero token set and infer interests. DefiLlama sees the network address and timing.
+nonzero token set and infer interests. Both providers see the network address and timing.
 
-SQLite can retain account-free `third-party-unverified` prices as `last-known` until refreshed.
-Validated batches may fill rows progressively. Run current quotes before optional history
+SQLite can retain account-free `third-party-unverified` DefiLlama prices as `last-known` until
+refreshed. GeckoTerminal quotes remain in memory and have the same unverified treatment.
+Validated batches may fill rows progressively. Run DefiLlama current quotes before optional history and fallback
 within the same portfolio deadline. A confirmed zero native balance can still show a
 unit price. If a historical request fails and the current quote is available, show that price
 without a daily change. Failed or unfinished current reads stay unavailable.

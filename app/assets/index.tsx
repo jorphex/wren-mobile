@@ -597,6 +597,15 @@ export default function AssetsScreen() {
       }),
     [navigateOnce, scope, viewChain],
   );
+  const findHeldTokens = useCallback(
+    () =>
+      void navigateOnce({
+        pathname: "/assets/find",
+        params:
+          scope === "network" && viewChain ? { chainId: viewChain.id } : {},
+      }),
+    [navigateOnce, scope, viewChain],
+  );
   const manageTokens = useCallback(
     () => void navigateOnce("/assets/manage"),
     [navigateOnce],
@@ -771,6 +780,21 @@ export default function AssetsScreen() {
             size={18}
           />
         </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          onPress={findHeldTokens}
+          style={({ pressed }) => [
+            styles.addTokenRow,
+            pressed && styles.pressed,
+          ]}
+        >
+          <Text style={styles.addTokenText}>Find held tokens</Text>
+          <WrenIcon
+            color={wrenColors.textMuted}
+            name="chevron-right"
+            size={18}
+          />
+        </Pressable>
         {inventoryStatus ? (
           <Text
             accessibilityLiveRegion="polite"
@@ -788,8 +812,8 @@ export default function AssetsScreen() {
         ) : null}
         <Text style={styles.footnote}>
           {scope === "all"
-            ? "Enabled-network balances · prices by DefiLlama."
-            : "Balances are checked against the configured RPC · prices by DefiLlama."}
+            ? "Enabled-network balances · unverified prices from DefiLlama and GeckoTerminal."
+            : "Balances are checked against the configured RPC · unverified prices from DefiLlama and GeckoTerminal."}
         </Text>
       </View>
     ) : null;
@@ -972,7 +996,7 @@ function quoteFromEntries(
         changePercent: presentation.changePercent,
         positionValue: presentation.holdingValue,
         changeTone,
-        accessibilityLabel: `${presentation.unitPrice} unit price, ${presentation.changePercent} over 24 hours, ${presentation.holdingValue} position value. DefiLlama quote`,
+        accessibilityLabel: `${presentation.unitPrice} unit price, ${presentation.changePercent} over 24 hours, ${presentation.holdingValue} position value. Unverified ${entry.source === "geckoterminal" ? "GeckoTerminal" : "DefiLlama"} quote`,
       }),
       totalUsdMicros: presentation.totalUsdMicros,
     });
@@ -983,9 +1007,7 @@ function quoteFromEntries(
       changePercent: loading ? "…" : "—%",
       positionValue: loading ? "$ …" : "$ —",
       changeTone: "neutral",
-      accessibilityLabel: loading
-        ? "DefiLlama quote loading"
-        : "DefiLlama quote unavailable",
+      accessibilityLabel: loading ? "Quote loading" : "Quote unavailable",
     }),
     totalUsdMicros: undefined,
   });

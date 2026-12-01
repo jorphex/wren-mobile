@@ -27,8 +27,8 @@ const ABORTED_GETTER = Object.getOwnPropertyDescriptor(
   AbortSignal.prototype,
   "aborted",
 )?.get;
-const ADD_EVENT_LISTENER = EventTarget.prototype.addEventListener;
-const REMOVE_EVENT_LISTENER = EventTarget.prototype.removeEventListener;
+const ADD_EVENT_LISTENER = AbortSignal.prototype.addEventListener;
+const REMOVE_EVENT_LISTENER = AbortSignal.prototype.removeEventListener;
 
 export interface PriceableAssetPortfolio {
   readonly chain: EvmChainConfig;
@@ -346,7 +346,7 @@ function safelyPublish(
 }
 
 /**
- * Batches account-free DefiLlama reads without weakening the strict per-response
+ * Batches account-free price reads without weakening the strict per-response
  * boundary. Wren sends only proven-nonzero ERC-20 identifiers plus the
  * adapter's fixed native identifier; it never sends account or balance data.
  */
@@ -382,7 +382,7 @@ export function createBatchedAssetPortfolioPricesReader(
     const onCallerAbort = () => deadline.abort();
     bindCallerAbort(options.signal, onCallerAbort);
     const timer = setTimeout(() => deadline.abort(), deadlineMs);
-    const history: (() => Promise<void>)[] = [];
+    const enrichments: (() => Promise<void>)[] = [];
     const runWorkers = async <Item>(
       queue: readonly Item[],
       work: (item: Item) => Promise<void>,
@@ -479,14 +479,14 @@ export function createBatchedAssetPortfolioPricesReader(
       publish();
       const load = loadHistory;
       if (load) {
-        history.push(async () => {
+        enrichments.push(async () => {
           try {
             const enriched = await load();
             if (deadline.signal.aborted) return;
             commit(enriched);
             publish();
           } catch {
-            // Keep validated current quotes when history fails.
+            // Keep validated current quotes when optional enrichment fails.
           }
         });
       }
@@ -497,7 +497,7 @@ export function createBatchedAssetPortfolioPricesReader(
       const started = await runWorkers(jobs, readCurrent);
       assertCallerActive(options.signal);
       for (const job of jobs.slice(started)) markFailed(job);
-      await runWorkers(history, (load) => load());
+      await runWorkers(enrichments, (load) => load());
       assertCallerActive(options.signal);
       return snapshotFrom(results, sampledAtMs);
     } finally {

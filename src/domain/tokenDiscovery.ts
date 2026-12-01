@@ -8,8 +8,7 @@ export interface TokenDiscoveryCandidate {
   readonly symbol: string;
 }
 
-// This module is used only by explicit Add token search. No portfolio reader,
-// native review catalog, or signing authority consumes these candidate labels.
+// These labels are hints for discovery. Admission reads contract metadata.
 const candidates: readonly TokenDiscoveryCandidate[] = Object.freeze(
   catalog.tokens.map(([chain, address, name, symbol]) =>
     Object.freeze({
@@ -20,6 +19,10 @@ const candidates: readonly TokenDiscoveryCandidate[] = Object.freeze(
     }),
   ),
 );
+
+export function tokenDiscoveryCandidatesForChain(chainId: Eip155ChainId) {
+  return candidates.filter((candidate) => candidate.chainId === chainId);
+}
 
 export function searchTokenDiscovery(
   chainId: Eip155ChainId | undefined,

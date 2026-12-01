@@ -34,6 +34,10 @@ export async function saveAssetPriceObservations(
       for (const evidence of chain.assets) {
         if (evidence.phase !== "observed") continue;
         const entry = evidence.entry;
+        // The retained format predates per-entry provenance. Pool quotes use
+        // the provider's short-lived memory cache.
+        if (entry.phase === "priced" && entry.source === "geckoterminal")
+          continue;
         await transaction.runAsync(
           `INSERT INTO asset_price_observations (
              chain_id, asset_id, kind, entry_phase, current_usd_micros,

@@ -2,10 +2,11 @@
 
 The [generated JSON](tokenDiscoveryCatalog.generated.json) contains 7,620 token names,
 symbols, and addresses for Ethereum, Optimism, Polygon, Arbitrum, and Base. **Add token**
-uses it only for explicit search. When you select a candidate, Wren reads fresh contract
-metadata from the configured RPC and requires a separate admission review. The list supplies
-no decimals, signing metadata, scan jobs, or native catalog trust. Tokens with the same
-symbol appear as separate results with full addresses.
+uses it for explicit search, and **Find held tokens** uses it for user-initiated balance
+checks. When you select a candidate for admission, Wren reads fresh contract metadata from
+the configured RPC and requires a separate review. The list supplies no decimals, signing
+metadata, background scan jobs, or native catalog trust. Tokens with the same symbol appear
+as separate results with full addresses.
 
 ## Source and licenses
 

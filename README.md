@@ -26,8 +26,8 @@ Wren Mobile uses one React Native and TypeScript app for both platforms.
 - Wren supports on-device software accounts and watch accounts.
 - WalletConnect WalletKit connects dapps.
 - You can configure EVM RPC endpoints. Wren runs without a Wren-operated backend.
-- Wren reads DefiLlama market data for the Wallet native asset and locally admitted tokens.
-  These reads send no account data.
+- Wren reads market data from DefiLlama and GeckoTerminal for the Wallet native asset and locally
+  admitted tokens. These reads send no account data.
 - The native vault handles seed and private-key operations. The app lifecycle controls
   when the vault locks.
 - Wren requires review and approval before each signing or broadcast action.
