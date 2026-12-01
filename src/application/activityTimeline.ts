@@ -696,6 +696,9 @@ export async function readActivityTimeline(
   const [walletConnectEvents, incomingErc20, chains, accountRegistry] =
     supplemental;
   assertActive(options.signal);
+  const accountAddresses = new Map<string, string>(
+    accountRegistry.accounts.map(({ id, address }) => [id, address]),
+  );
 
   const newest = [...operations].sort(
     (left, right) =>
@@ -772,10 +775,7 @@ export async function readActivityTimeline(
   }
 
   for (const event of walletConnectEvents) {
-    if (
-      accountRegistry.accounts.find((account) => account.id === event.accountId)
-        ?.address !== event.accountAddress
-    ) {
+    if (accountAddresses.get(event.accountId) !== event.accountAddress) {
       continue;
     }
     entries.set(
@@ -817,8 +817,7 @@ export async function readActivityTimeline(
     if (
       currentIncomingFingerprints.get(entry.chainId) !==
         entry.configFingerprint ||
-      accountRegistry.accounts.find((account) => account.id === entry.accountId)
-        ?.address !== entry.accountAddress
+      accountAddresses.get(entry.accountId) !== entry.accountAddress
     ) {
       continue;
     }

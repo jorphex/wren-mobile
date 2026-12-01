@@ -12,8 +12,8 @@ import {
 import { subscribeToChainRegistry } from "./chainRegistry";
 import { subscribeToAccountRegistry } from "./accountRegistry";
 import {
-  ASSET_PORTFOLIO_MAX_REQUESTED_ASSET_IDS,
   assetPortfolioTokenDefinition,
+  normalizeRequestedAssetIds,
 } from "./assetPortfolio";
 import {
   EnabledAssetPortfoliosError,
@@ -47,15 +47,11 @@ export function useEnabledAssetPortfolios(
   const authorityEpoch = useRef(0);
   const handledRevision = useRef(0);
 
-  const cancel = useCallback(
-    (withdraw: boolean) => {
-      generation.current += 1;
-      controller.current?.abort();
-      controller.current = undefined;
-      if (withdraw) presentation.publishEnabled({ phase: "loading" });
-    },
-    [presentation],
-  );
+  const cancel = useCallback(() => {
+    generation.current += 1;
+    controller.current?.abort();
+    controller.current = undefined;
+  }, []);
 
   const load = useCallback(
     async (force = false) => {
@@ -184,7 +180,7 @@ export function useEnabledAssetPortfolios(
     // Unlike normal backgrounding, a registry notification invalidates the producing authority.
     // The subscription deliberately outlives route focus so stale aggregate rows cannot revive.
     authorityEpoch.current += 1;
-    cancel(false);
+    cancel();
     if (focused.current && active && AppState.currentState === "active") {
       void load(true);
     }
@@ -208,10 +204,10 @@ export function useEnabledAssetPortfolios(
       let force = revision !== handledRevision.current;
       handledRevision.current = revision;
       if (!active) {
-        cancel(false);
+        cancel();
         return () => {
           focused.current = false;
-          cancel(false);
+          cancel();
         };
       }
       const lifecycle = installAssetPortfolioLifecycle(
@@ -229,14 +225,14 @@ export function useEnabledAssetPortfolios(
           },
           // Same-authority aggregate rows remain useful on return; registry notifications below
           // still withdraw them synchronously if their producing authority changes.
-          onInactive: () => cancel(false),
+          onInactive: cancel,
         },
       );
       lifecycle.sample();
       return () => {
         focused.current = false;
         lifecycle.remove();
-        cancel(false);
+        cancel();
       };
     }, [active, cancel, load, revision]),
   );
@@ -245,27 +241,6 @@ export function useEnabledAssetPortfolios(
     ? state
     : { phase: "loading" };
   return Object.freeze({ ...visible, refresh, requestVisibleAssetIds });
-}
-
-function normalizeRequestedAssetIds(
-  assetIds: readonly string[],
-): readonly string[] {
-  const unique = new Set<string>();
-  const result: string[] = [];
-  for (const assetId of assetIds) {
-    if (
-      result.length >= ASSET_PORTFOLIO_MAX_REQUESTED_ASSET_IDS ||
-      typeof assetId !== "string" ||
-      assetId.length === 0 ||
-      assetId.length > 256 ||
-      unique.has(assetId)
-    ) {
-      continue;
-    }
-    unique.add(assetId);
-    result.push(assetId);
-  }
-  return Object.freeze(result);
 }
 
 function sameEnabledPortfolioAuthority(

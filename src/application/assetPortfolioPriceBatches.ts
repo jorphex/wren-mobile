@@ -1,14 +1,27 @@
+import type { SQLiteDatabase } from "expo-sqlite";
+
 import {
   ASSET_PORTFOLIO_PRICE_MAX_TOKENS,
   canRetainPortfolioPrice,
   readAssetPortfolioPrices,
+  retainedAssetPoolQuote,
   type AssetPortfolioPriceReadOptions,
 } from "../adapters/defiLlama/assetPortfolioPrice";
+import {
+  readStoredAssetPriceObservations,
+  reserveAssetPriceObservationTime,
+  saveAssetPriceObservations,
+} from "../adapters/sqlite/assetPriceObservations";
 import type { Erc20AssetDefinition } from "../domain/asset";
 import {
+  comparePriceObservations,
+  comparePriceObservationTimes,
+  MAX_PRICE_OBSERVATION_TIME_MS,
   revalidateAssetPortfolioPriceObservation,
+  settledPriceObservationTime,
   type AssetPortfolioPriceEntry,
   type AssetPortfolioPriceObservation,
+  type PriceObservationTime,
 } from "../domain/assetPortfolioPrice";
 import type { Eip155ChainId, EvmChainConfig } from "../domain/chain";
 import { assetPortfolioTokenDefinition } from "./assetPortfolio";
@@ -18,13 +31,12 @@ import type {
   AssetPortfolioToken,
 } from "./assetPortfolio";
 
-export const ASSET_PRICE_BATCH_SIZE = ASSET_PORTFOLIO_PRICE_MAX_TOKENS;
-export const ASSET_PRICE_BATCH_CONCURRENCY = 2;
+const ASSET_PRICE_BATCH_SIZE = ASSET_PORTFOLIO_PRICE_MAX_TOKENS;
+const ASSET_PRICE_BATCH_CONCURRENCY = 2;
 export const ASSET_PRICE_BATCH_DEADLINE_MS = 30_000;
-export const ASSET_PRICE_BATCH_MAX_CHAINS = 32;
-export const ASSET_PRICE_BATCH_MAX_TOKENS = 1_000;
+const ASSET_PRICE_BATCH_MAX_CHAINS = 32;
+const ASSET_PRICE_BATCH_MAX_TOKENS = 1_000;
 
-const MAX_DATE_MILLISECONDS = 8_640_000_000_000_000;
 const ABORTED_GETTER = Object.getOwnPropertyDescriptor(
   AbortSignal.prototype,
   "aborted",
@@ -38,13 +50,16 @@ export interface PriceableAssetPortfolio {
   readonly tokens: readonly AssetPortfolioToken[];
 }
 
+export type ObservedAssetPrice = PriceObservationTime &
+  Readonly<{
+    assetId: string;
+    kind: "native" | "erc20";
+    phase: "observed";
+    entry: Exclude<AssetPortfolioPriceEntry, { phase: "unobserved" }>;
+  }>;
+
 export type AssetPriceEvidence =
-  | Readonly<{
-      assetId: string;
-      kind: "native" | "erc20";
-      phase: "observed";
-      entry: AssetPortfolioPriceEntry;
-    }>
+  | ObservedAssetPrice
   | Readonly<{
       assetId: string;
       kind: "native" | "erc20";
@@ -55,7 +70,7 @@ export interface BatchedAssetPortfolioPriceChain {
   readonly chainId: Eip155ChainId;
   readonly assets: readonly AssetPriceEvidence[];
   /** Fixed native quote returned by any successful token batch; not coverage. */
-  readonly nativeEntry?: AssetPortfolioPriceEntry;
+  readonly nativeQuote?: ObservedAssetPrice;
   readonly completedBatches: number;
   readonly failedBatches: number;
 }
@@ -76,59 +91,192 @@ export function assetPortfolioPriceRefreshDelay(
 /** Keeps expired pool prices out of the previous presentation at refresh start. */
 export function retainEligiblePriceChains(
   chains: readonly BatchedAssetPortfolioPriceChain[],
+  deferPoolPrices = false,
 ): readonly BatchedAssetPortfolioPriceChain[] {
   return chains.map((chain) => ({
     ...chain,
-    assets: chain.assets.map((asset) =>
-      asset.phase === "observed" &&
-      !canRetainPortfolioPrice(chain.chainId, asset.entry)
-        ? { assetId: asset.assetId, kind: asset.kind, phase: "unavailable" }
-        : asset,
-    ),
+    assets: chain.assets.map((asset) => {
+      if (asset.phase !== "observed") return asset;
+      const { assetId, kind, entry } = asset;
+      if (!canRetainPortfolioPrice(chain.chainId, entry)) {
+        return { assetId, kind, phase: "unavailable" };
+      }
+      if (
+        deferPoolPrices &&
+        entry.phase === "priced" &&
+        entry.source === "geckoterminal"
+      ) {
+        return { assetId, kind, phase: "pending" };
+      }
+      return asset;
+    }),
   }));
 }
 
-/** Use earlier prices only for unresolved rows of the same refresh identity. */
-export function retainPendingPriceQuotes(
+/** Combines disk and in-memory quotes for the same selected-network request. */
+export function mergeCachedAssetPortfolioPriceSnapshot(
+  cached: BatchedAssetPortfolioPriceSnapshot,
+  retained: BatchedAssetPortfolioPriceSnapshot | undefined,
+): BatchedAssetPortfolioPriceSnapshot {
+  const disk = cached.chains[0];
+  const memory = retained?.chains[0];
+  if (!retained || !disk || !memory || disk.chainId !== memory.chainId) {
+    return cached;
+  }
+
+  const previousAssets = new Map(
+    memory.assets.map((asset) => [asset.assetId, asset]),
+  );
+  let usedCache = false;
+  const selectQuote = (
+    persisted: ObservedAssetPrice | undefined,
+    previous: AssetPriceEvidence | undefined,
+  ): ObservedAssetPrice | undefined => {
+    if (
+      previous?.phase === "observed" &&
+      (!persisted || comparePriceObservations(previous, persisted) >= 0) &&
+      canRetainPortfolioPrice(disk.chainId, previous.entry)
+    ) {
+      return previous;
+    }
+    if (persisted) usedCache = true;
+    return persisted;
+  };
+
+  const nativeQuote = selectQuote(disk.nativeQuote, memory.nativeQuote);
+  let refreshedAtMs = nativeQuote
+    ? (settledPriceObservationTime(nativeQuote) ?? nativeQuote.observedAtMs)
+    : 0;
+  let observed = 0;
+  const assets = disk.assets.map((asset) => {
+    const quote = selectQuote(
+      asset.phase === "observed" ? asset : undefined,
+      previousAssets.get(asset.assetId),
+    );
+    if (!quote) return asset;
+    observed += 1;
+    refreshedAtMs = Math.max(
+      refreshedAtMs,
+      settledPriceObservationTime(quote) ?? quote.observedAtMs,
+    );
+    return quote;
+  });
+  if (!usedCache) return retained;
+
+  return Object.freeze({
+    chains: Object.freeze([
+      Object.freeze({
+        chainId: disk.chainId,
+        assets: Object.freeze(assets),
+        ...(nativeQuote ? { nativeQuote } : {}),
+        completedBatches: observed,
+        failedBatches: assets.length - observed,
+      }),
+    ]),
+    coverage: observed === assets.length ? "complete" : "partial",
+    refreshedAtMs,
+  });
+}
+
+/** Retain eligible prices for unresolved rows and replace superseded pool quotes. */
+export function retainUnresolvedPriceQuotes(
   chains: readonly BatchedAssetPortfolioPriceChain[],
   previous: readonly BatchedAssetPortfolioPriceChain[] | undefined,
 ): readonly BatchedAssetPortfolioPriceChain[] {
-  if (!previous) return chains;
+  return mergePriceFallbacks(chains, previous).chains;
+}
+
+function mergePriceFallbacks(
+  chains: readonly BatchedAssetPortfolioPriceChain[],
+  previous: readonly BatchedAssetPortfolioPriceChain[] | undefined,
+  cached?: ReadonlyMap<string, ObservedAssetPrice>,
+) {
+  if (!previous && !cached) return { chains, retainedPrices: false };
   const earlierChains = new Map(
-    previous.map((chain) => [chain.chainId, chain]),
+    previous?.map((chain) => [chain.chainId, chain]),
   );
   let retained = false;
+  let retainedPrices = false;
   const merged = chains.map((chain) => {
     const earlier = earlierChains.get(chain.chainId);
-    if (!earlier) return chain;
+    if (!earlier && !cached) return chain;
     const earlierAssets = new Map(
-      earlier.assets.map((asset) => [asset.assetId, asset]),
+      earlier?.assets.map((asset) => [asset.assetId, asset]),
     );
+    const fallback = (
+      assetId: string,
+      prior: AssetPriceEvidence | undefined,
+      pool?: ObservedAssetPrice,
+    ) => {
+      const stored = cached?.get(assetId);
+      const quote =
+        prior?.phase === "observed" &&
+        (cached || pool || prior.entry.phase === "priced") &&
+        (!stored || comparePriceObservations(prior, stored) >= 0) &&
+        canRetainPortfolioPrice(chain.chainId, prior.entry)
+          ? prior
+          : stored;
+      if (!quote || (pool && comparePriceObservationTimes(quote, pool) <= 0))
+        return undefined;
+      return quote;
+    };
     const assets = chain.assets.map((asset) => {
-      if (asset.phase !== "pending") return asset;
-      const prior = earlierAssets.get(asset.assetId);
+      const observed = asset.phase === "observed" ? asset : undefined;
       if (
-        prior?.phase !== "observed" ||
-        prior.entry.phase !== "priced" ||
-        !canRetainPortfolioPrice(chain.chainId, prior.entry)
+        observed &&
+        (observed.entry.phase !== "priced" ||
+          observed.entry.source !== "geckoterminal")
       )
         return asset;
+      const quote = fallback(
+        asset.assetId,
+        earlierAssets.get(asset.assetId),
+        observed,
+      );
+      if (!quote) return asset;
       retained = true;
-      return prior;
+      if (quote.entry.phase === "priced") retainedPrices = true;
+      return quote;
     });
-    const nativeEntry =
-      chain.nativeEntry ??
-      (earlier.nativeEntry?.phase === "priced" &&
-      ((chain.completedBatches === 0 && chain.failedBatches === 0) ||
-        chain.assets.some(
-          (asset) => asset.kind === "native" && asset.phase === "pending",
-        ))
-        ? earlier.nativeEntry
-        : undefined);
-    if (nativeEntry !== chain.nativeEntry) retained = true;
-    return { ...chain, assets, ...(nativeEntry ? { nativeEntry } : {}) };
+    const nativeQuote =
+      chain.nativeQuote ??
+      fallback(`${chain.chainId}/native`, earlier?.nativeQuote);
+    retained ||= nativeQuote !== chain.nativeQuote;
+    return { ...chain, assets, ...(nativeQuote ? { nativeQuote } : {}) };
   });
-  return retained ? merged : chains;
+  return { chains: retained ? merged : chains, retainedPrices };
+}
+
+/** A completed refresh can have saved newer observations while providers were offline. */
+export async function reconcileRetainedPriceQuotes(
+  database: SQLiteDatabase,
+  chains: readonly BatchedAssetPortfolioPriceChain[],
+  previous: readonly BatchedAssetPortfolioPriceChain[] | undefined,
+) {
+  const requested = new Map<string, Eip155ChainId>();
+  for (const { chainId, assets, nativeQuote } of chains) {
+    if (!nativeQuote && assets.length > 0)
+      requested.set(`${chainId}/native`, chainId);
+    for (const asset of assets) {
+      if (
+        asset.phase !== "observed" ||
+        (asset.entry.phase === "priced" &&
+          asset.entry.source === "geckoterminal")
+      ) {
+        requested.set(asset.assetId, chainId);
+      }
+    }
+  }
+  if (requested.size === 0) return { chains, retainedPrices: false };
+  const cached = await readStoredAssetPriceObservations(
+    database,
+    requested,
+  ).catch(() => new Map<string, ObservedAssetPrice>());
+  return mergePriceFallbacks(
+    retainEligiblePriceChains(chains),
+    previous,
+    cached,
+  );
 }
 
 export type BatchedAssetPortfolioPricesErrorCode =
@@ -155,6 +303,7 @@ export type AssetPortfolioPriceBatchReader = (
     nowMs: () => number;
     deferHistory: NonNullable<AssetPortfolioPriceReadOptions["deferHistory"]>;
   }>,
+  observationTime: PriceObservationTime,
 ) => Promise<AssetPortfolioPriceObservation>;
 
 interface CanonicalChain {
@@ -175,13 +324,13 @@ interface BatchJob {
 
 interface MutableChainResult {
   readonly canonical: CanonicalChain;
-  readonly evidence: Map<string, AssetPriceEvidence>;
+  readonly tokenEvidence: Map<string, ObservedAssetPrice>;
   readonly terminalAssetIds: Set<string>;
+  readonly pendingCurrentBatches: Set<number>;
   completedBatches: number;
   failedBatches: number;
   totalBatches: number;
-  nativeEntry: AssetPortfolioPriceEntry | undefined;
-  nativeBatchOrdinal: number | undefined;
+  native?: { readonly ordinal: number; readonly quote: ObservedAssetPrice };
 }
 
 function fail(code: BatchedAssetPortfolioPricesErrorCode): never {
@@ -198,7 +347,7 @@ function readTime(nowMs: () => number): number {
   if (
     !Number.isSafeInteger(value) ||
     value < 0 ||
-    value > MAX_DATE_MILLISECONDS
+    value > MAX_PRICE_OBSERVATION_TIME_MS
   ) {
     fail("invalid-clock");
   }
@@ -255,20 +404,19 @@ function canonicalize(
     chainIds.add(portfolio.chain.id);
     tokenCount += portfolio.tokens.length;
     if (tokenCount > ASSET_PRICE_BATCH_MAX_TOKENS) fail("invalid-request");
+    const tokens: Erc20AssetDefinition[] = [];
     for (const candidate of portfolio.tokens) {
       const token = assetPortfolioTokenDefinition(candidate);
       if (token.chainId !== portfolio.chain.id || assetIds.has(token.assetId)) {
         fail("invalid-request");
       }
       assetIds.add(token.assetId);
+      const { balance } = candidate;
+      if (balance.phase === "ready" && balance.snapshot.baseUnits > 0n) {
+        tokens.push(token);
+      }
     }
-    const tokens = portfolio.tokens
-      .filter(
-        ({ balance }) =>
-          balance.phase === "ready" && balance.snapshot.baseUnits > 0n,
-      )
-      .map(assetPortfolioTokenDefinition)
-      .sort((left, right) => left.assetId.localeCompare(right.assetId));
+    tokens.sort((left, right) => left.assetId.localeCompare(right.assetId));
     const nativeRequested = portfolio.nativeBalance.phase === "ready";
     const requestedAssets = Object.freeze([
       ...(nativeRequested
@@ -362,11 +510,21 @@ function snapshotFrom(
   let pending = 0;
   let requested = 0;
   const chains = results.map((result) => {
+    const firstPending = result.pendingCurrentBatches.values().next().value;
+    const native = result.native;
+    // Every batch can return the native asset. An earlier batch can still replace this candidate.
+    const nativeQuote =
+      native && (firstPending === undefined || native.ordinal < firstPending)
+        ? native.quote
+        : undefined;
     const assets = result.canonical.requestedAssets.map((asset) => {
       requested += 1;
-      const evidence = result.evidence.get(asset.assetId);
+      const evidence =
+        asset.kind === "native"
+          ? nativeQuote
+          : result.tokenEvidence.get(asset.assetId);
       if (
-        evidence?.phase === "observed" &&
+        evidence &&
         canRetainPortfolioPrice(result.canonical.chain.id, evidence.entry)
       ) {
         observed += 1;
@@ -387,7 +545,7 @@ function snapshotFrom(
     return Object.freeze({
       chainId: result.canonical.chain.id,
       assets: Object.freeze(assets),
-      ...(result.nativeEntry ? { nativeEntry: result.nativeEntry } : {}),
+      ...(nativeQuote ? { nativeQuote } : {}),
       completedBatches: result.completedBatches,
       failedBatches: result.failedBatches,
     });
@@ -408,17 +566,6 @@ function snapshotFrom(
   });
 }
 
-function safelyPublish(
-  callback: BatchedAssetPortfolioPriceReadOptions["onProgress"],
-  snapshot: BatchedAssetPortfolioPriceSnapshot,
-): void {
-  try {
-    callback?.(snapshot);
-  } catch {
-    // View callbacks cannot invalidate independently verified price evidence.
-  }
-}
-
 /**
  * Batches account-free price reads without weakening the strict per-response
  * boundary. Wren sends only proven-nonzero ERC-20 identifiers plus the
@@ -431,24 +578,29 @@ export function createBatchedAssetPortfolioPricesReader(
   return async function read(
     portfolios: readonly PriceableAssetPortfolio[],
     options: BatchedAssetPortfolioPriceReadOptions = {},
+    cacheObservationTime?: PriceObservationTime,
   ): Promise<BatchedAssetPortfolioPriceSnapshot> {
     assertCallerActive(options.signal);
     const sampledAtMs = readTime(options.nowMs ?? Date.now);
+    const observationTime = cacheObservationTime ?? {
+      observedAtMs: sampledAtMs,
+    };
     const chains = canonicalize(portfolios);
     const jobs = createJobs(chains);
     const results: MutableChainResult[] = chains.map((canonical) => ({
       canonical,
-      evidence: new Map(),
+      tokenEvidence: new Map(),
       terminalAssetIds: new Set(),
+      pendingCurrentBatches: new Set(),
       completedBatches: 0,
       failedBatches: 0,
       totalBatches: 0,
-      nativeEntry: undefined,
-      nativeBatchOrdinal: undefined,
     }));
+    // Jobs are added in ordinal order within each chain.
     for (const job of jobs) {
-      const result = results[job.chainIndex];
-      if (result) result.totalBatches += 1;
+      const result = results[job.chainIndex]!;
+      result.totalBatches += 1;
+      result.pendingCurrentBatches.add(job.ordinal);
     }
     if (jobs.length === 0) return snapshotFrom(results, sampledAtMs);
 
@@ -458,6 +610,7 @@ export function createBatchedAssetPortfolioPricesReader(
     const timer = setTimeout(() => deadline.abort(), deadlineMs);
     const enrichments: {
       load: () => Promise<void>;
+      finish: () => void;
       oldestDueFallbackAttempt: () => number;
     }[] = [];
     const runWorkers = async <Item>(
@@ -478,19 +631,32 @@ export function createBatchedAssetPortfolioPricesReader(
       );
       return next;
     };
-    const markFailed = (job: BatchJob) => {
+    const finishJob = (job: BatchJob, hasEvidence: boolean) => {
       const result = results[job.chainIndex]!;
-      result.failedBatches += 1;
+      result.pendingCurrentBatches.delete(job.ordinal);
+      if (hasEvidence) result.completedBatches += 1;
+      else result.failedBatches += 1;
       for (const token of job.tokens)
         result.terminalAssetIds.add(token.assetId);
     };
-    const publish = () =>
-      safelyPublish(options.onProgress, snapshotFrom(results, sampledAtMs));
+    const publish = () => {
+      const notify = options.onProgress;
+      if (!notify) return;
+      const snapshot = snapshotFrom(results, sampledAtMs);
+      try {
+        notify(snapshot);
+      } catch {
+        // View callbacks cannot invalidate independently verified price evidence.
+      }
+    };
     const readCurrent = async (job: BatchJob) => {
       const chain = chains[job.chainIndex];
       const result = results[job.chainIndex];
       if (!chain || !result) return;
-      const commit = (candidate: AssetPortfolioPriceObservation) => {
+      const commit = (
+        candidate: AssetPortfolioPriceObservation,
+        stage: "current" | "history",
+      ) => {
         const observation = validateObservation(
           candidate,
           chain,
@@ -498,93 +664,131 @@ export function createBatchedAssetPortfolioPricesReader(
           sampledAtMs,
         );
         const native = observation.entries[0];
+        const previous = result.native;
+        let hasEvidence = native !== undefined && native.phase !== "unobserved";
         if (
           native &&
-          (result.nativeBatchOrdinal === undefined ||
-            job.ordinal <= result.nativeBatchOrdinal)
+          native.phase !== "unobserved" &&
+          (!previous || job.ordinal <= previous.ordinal)
         ) {
-          result.nativeBatchOrdinal = job.ordinal;
-          result.nativeEntry = native;
-          if (chain.nativeRequested) {
-            result.evidence.set(
-              native.assetId,
-              Object.freeze({
-                assetId: native.assetId,
-                kind: "native",
-                phase: "observed",
-                entry: native,
-              }),
-            );
+          const quote = Object.freeze({
+            assetId: native.assetId,
+            kind: "native" as const,
+            phase: "observed" as const,
+            entry: native,
+            ...observationTime,
+          });
+          if (
+            stage === "current" ||
+            (previous?.ordinal === job.ordinal &&
+              comparePriceObservations(quote, previous.quote) > 0)
+          ) {
+            result.native = { ordinal: job.ordinal, quote };
           }
         }
         for (let index = 0; index < job.tokens.length; index += 1) {
           const entry = observation.entries[index + 1];
           if (!entry) continue;
+          if (entry.phase === "unobserved") {
+            const prior = result.tokenEvidence.get(entry.assetId);
+            // Enrichment can withdraw a provisional pool quote as its cache expires.
+            if (
+              prior?.entry.phase === "priced" &&
+              prior.entry.source === "geckoterminal"
+            ) {
+              result.tokenEvidence.delete(entry.assetId);
+            } else if (prior) {
+              hasEvidence = true;
+            }
+            continue;
+          }
+          hasEvidence = true;
           result.terminalAssetIds.add(entry.assetId);
-          result.evidence.set(
+          const pool =
+            entry.phase === "priced" && entry.source === "geckoterminal"
+              ? retainedAssetPoolQuote(chain.chain.id, entry.assetId)
+              : undefined;
+          result.tokenEvidence.set(
             entry.assetId,
             Object.freeze({
               assetId: entry.assetId,
               kind: "erc20",
               phase: "observed",
               entry,
+              ...(pool?.observationTime ?? observationTime),
             }),
           );
         }
+        return hasEvidence;
       };
       let loadHistory:
         (() => Promise<AssetPortfolioPriceObservation>) | undefined;
       let oldestDueFallbackAttempt = () => Infinity;
+      let hasEvidence: boolean;
       try {
-        const current = await readBatch(chain.chain, job.tokens, {
-          signal: deadline.signal,
-          nowMs: () => sampledAtMs,
-          deferHistory: (load, oldestDueAttempt) => {
-            loadHistory = load;
-            if (oldestDueAttempt) oldestDueFallbackAttempt = oldestDueAttempt;
+        const current = await readBatch(
+          chain.chain,
+          job.tokens,
+          {
+            signal: deadline.signal,
+            nowMs: () => sampledAtMs,
+            deferHistory: (load, oldestDueAttempt) => {
+              loadHistory = load;
+              if (oldestDueAttempt) oldestDueFallbackAttempt = oldestDueAttempt;
+            },
           },
-        });
+          observationTime,
+        );
         if (deadline.signal.aborted) {
-          markFailed(job);
+          finishJob(job, false);
           return;
         }
-        commit(current);
-        result.completedBatches += 1;
+        hasEvidence = commit(current, "current");
       } catch {
-        markFailed(job);
+        finishJob(job, false);
         if (!deadline.signal.aborted) publish();
         return;
       }
-      publish();
       const load = loadHistory;
-      if (load) {
-        enrichments.push({
-          oldestDueFallbackAttempt,
-          async load() {
-            try {
-              const enriched = await load();
-              if (deadline.signal.aborted) return;
-              commit(enriched);
-              publish();
-            } catch {
-              // Keep validated current quotes when optional enrichment fails.
-            }
-          },
-        });
+      const finish = () => {
+        finishJob(job, hasEvidence);
+        if (!deadline.signal.aborted) publish();
+      };
+      if (!load) {
+        finish();
+        return;
       }
+      result.pendingCurrentBatches.delete(job.ordinal);
+      publish();
+      enrichments.push({
+        oldestDueFallbackAttempt,
+        finish,
+        async load() {
+          try {
+            const enriched = await load();
+            if (!deadline.signal.aborted)
+              hasEvidence = commit(enriched, "history");
+          } catch {
+            // Keep validated current quotes when optional enrichment fails.
+          } finally {
+            finish();
+          }
+        },
+      });
     };
     try {
       // AbortSignal does not replay an abort that races listener binding.
       assertCallerActive(options.signal);
       const started = await runWorkers(jobs, readCurrent);
       assertCallerActive(options.signal);
-      for (const job of jobs.slice(started)) markFailed(job);
+      for (const job of jobs.slice(started)) finishJob(job, false);
       const queue = enrichments
         .map((job) => ({ ...job, priority: job.oldestDueFallbackAttempt() }))
         .sort((a, b) =>
           a.priority === b.priority ? 0 : a.priority - b.priority,
         );
-      await runWorkers(queue, ({ load }) => load());
+      const enriched = await runWorkers(queue, ({ load }) => load());
+      for (const { finish } of queue.slice(enriched)) finish();
       assertCallerActive(options.signal);
       const fallbackPending = queue.some(({ oldestDueFallbackAttempt }) =>
         Number.isFinite(oldestDueFallbackAttempt()),
@@ -598,33 +802,118 @@ export function createBatchedAssetPortfolioPricesReader(
   };
 }
 
-export const readBatchedAssetPortfolioPrices =
-  createBatchedAssetPortfolioPricesReader(readAssetPortfolioPrices);
+const readBatchedAssetPortfolioPrices = createBatchedAssetPortfolioPricesReader(
+  readAssetPortfolioPrices,
+);
 
-export function batchedAssetPortfolioPriceIdentity(
-  portfolios: readonly PriceableAssetPortfolio[] | undefined,
-): string | undefined {
-  if (!portfolios) return undefined;
-  const chains = canonicalize(portfolios);
-  return JSON.stringify(
-    chains.map((chain) => [
-      chain.chain.id,
-      chain.chain.source,
-      chain.chain.testnet,
-      chain.requestedAssets.map((asset) => asset.assetId),
-    ]),
-  );
+function settlePriceObservationTimes(
+  snapshot: BatchedAssetPortfolioPriceSnapshot,
+): BatchedAssetPortfolioPriceSnapshot {
+  const update = (asset: ObservedAssetPrice) => {
+    const { readSettledObservationTime, ...observation } = asset;
+    const observedAtMs = readSettledObservationTime?.();
+    return observedAtMs === undefined
+      ? asset
+      : Object.freeze({ ...observation, observedAtMs });
+  };
+  return Object.freeze({
+    ...snapshot,
+    chains: Object.freeze(
+      snapshot.chains.map((chain) =>
+        Object.freeze({
+          ...chain,
+          assets: Object.freeze(
+            chain.assets.map((asset) =>
+              asset.phase === "observed" ? update(asset) : asset,
+            ),
+          ),
+          ...(chain.nativeQuote
+            ? { nativeQuote: update(chain.nativeQuote) }
+            : {}),
+        }),
+      ),
+    ),
+  });
 }
 
-export function batchedAssetPortfolioRequestedAssetIds(
-  portfolios: readonly PriceableAssetPortfolio[] | undefined,
-): readonly string[] {
-  if (!portfolios) return Object.freeze([]);
-  return Object.freeze(
-    canonicalize(portfolios).flatMap((chain) =>
-      chain.requestedAssets.map((asset) => asset.assetId),
-    ),
-  );
+/** Both wallet scopes persist settled observations through the same cache. */
+export async function refreshBatchedAssetPortfolioPrices(
+  database: SQLiteDatabase,
+  portfolios: readonly PriceableAssetPortfolio[],
+  options: BatchedAssetPortfolioPriceReadOptions & {
+    readonly canPersist?: () => boolean;
+  } = {},
+): Promise<BatchedAssetPortfolioPriceSnapshot> {
+  assertCallerActive(options.signal);
+  const reservation = await reserveAssetPriceObservationTime(database);
+  const { observedAtMs, readSettledObservationTime } = reservation;
+  const observationTime = readSettledObservationTime
+    ? { observedAtMs, readSettledObservationTime }
+    : { observedAtMs };
+  let progress: BatchedAssetPortfolioPriceSnapshot | undefined;
+  let completed: BatchedAssetPortfolioPriceSnapshot | undefined;
+  try {
+    completed = await readBatchedAssetPortfolioPrices(
+      portfolios,
+      {
+        ...options,
+        onProgress: (snapshot) => {
+          progress = snapshot;
+          options.onProgress?.(snapshot);
+        },
+      },
+      observationTime,
+    );
+  } finally {
+    const snapshot = completed ?? progress;
+    if (snapshot) {
+      try {
+        const observedAtMs = reservation.resolve
+          ? await reservation.resolve()
+          : reservation.observedAtMs;
+        if (
+          completed &&
+          readSettledObservationTime &&
+          observedAtMs !== undefined
+        ) {
+          completed = settlePriceObservationTimes(completed);
+        }
+        // Verified prices and misses survive cancellation while history is pending.
+        const persistFull =
+          completed &&
+          !options.signal?.aborted &&
+          (options.canPersist?.() ?? true);
+        await saveAssetPriceObservations(
+          database,
+          snapshot,
+          persistFull ? "all" : "quotes-and-misses",
+          {
+            localTime: reservation.localTime,
+            defer: observedAtMs === undefined,
+          },
+        );
+      } catch {
+        // A cache write failure does not invalidate the live observations.
+      }
+    }
+  }
+  return completed;
+}
+
+/** Keys public quotes by network and requested assets, independent of the account. */
+export function describeAssetPortfolioPriceRequest(
+  portfolios: readonly PriceableAssetPortfolio[],
+) {
+  const requestedAssetIds: string[] = [];
+  const chains = canonicalize(portfolios).map((chain) => {
+    const assetIds = chain.requestedAssets.map((asset) => asset.assetId);
+    requestedAssetIds.push(...assetIds);
+    return [chain.chain.id, chain.chain.source, chain.chain.testnet, assetIds];
+  });
+  return Object.freeze({
+    identity: JSON.stringify(chains),
+    requestedAssetIds: Object.freeze(requestedAssetIds),
+  });
 }
 
 export function batchedAssetPortfolioPendingAssetIds(

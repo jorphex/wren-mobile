@@ -1,15 +1,69 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
+import type { ObservedAssetPrice } from "./assetPortfolioPriceBatches";
+
 import {
   convertUsdMicrosToNativeBaseUnits,
   createAssetPricePresentation,
-  createNativeAssetPricePresentation,
   formatBasisPoints,
   formatUsdMicros,
+  indexAssetPortfolioPrices,
 } from "./assetPricePresentation";
 
 describe("asset price presentation", () => {
+  test("indexes a native fallback unless the same network has observed native evidence", () => {
+    const mainnet = "eip155:1";
+    const base = "eip155:8453";
+    const mainnetFallback = {
+      assetId: `${mainnet}/native`,
+      kind: "native",
+      phase: "missing",
+    } as const;
+    const mainnetObserved = {
+      ...mainnetFallback,
+      phase: "priced",
+      currentUsdMicrodollars: 1_000_000_000n,
+      previousUsdMicrodollars: null,
+    } as const;
+    const baseFallback = { ...mainnetFallback, assetId: `${base}/native` };
+    const observedNative = (entry: ObservedAssetPrice["entry"]) => ({
+      assetId: entry.assetId,
+      kind: entry.kind,
+      phase: "observed" as const,
+      entry,
+      observedAtMs: 100,
+    });
+    const pending = `${mainnet}/erc20:0x0000000000000000000000000000000000000001`;
+    const counts = { completedBatches: 1, failedBatches: 0 };
+    const entries = indexAssetPortfolioPrices([
+      {
+        ...counts,
+        chainId: mainnet,
+        nativeQuote: observedNative(mainnetFallback),
+        assets: [
+          observedNative(mainnetObserved),
+          { assetId: pending, kind: "erc20", phase: "pending" },
+        ],
+      },
+      {
+        ...counts,
+        chainId: base,
+        nativeQuote: observedNative(baseFallback),
+        assets: [],
+      },
+    ]);
+
+    assert.deepEqual(
+      [...(entries.get(mainnet) ?? [])],
+      [[mainnetObserved.assetId, mainnetObserved]],
+    );
+    assert.deepEqual(
+      [...(entries.get(base) ?? [])],
+      [[baseFallback.assetId, baseFallback]],
+    );
+  });
+
   test("formats USD, signed changes, grouping, and sub-cent prices", () => {
     assert.equal(formatUsdMicros(1_234_567_890n), "$1,234.57");
     assert.equal(formatUsdMicros(12_340n, { lessThanCent: true }), "$0.01");
@@ -21,7 +75,7 @@ describe("asset price presentation", () => {
   });
 
   test("derives exact holding value and 24-hour quote movement", () => {
-    const value = createNativeAssetPricePresentation({
+    const value = createAssetPricePresentation({
       balanceBaseUnits: 2_500_000_000_000_000_000n,
       decimals: 18,
       currentPriceUsdMicros: 4_000_000_000n,
@@ -79,7 +133,7 @@ describe("asset price presentation", () => {
 
   test("rejects invalid prices, balances, and decimal bounds", () => {
     assert.throws(() =>
-      createNativeAssetPricePresentation({
+      createAssetPricePresentation({
         balanceBaseUnits: -1n,
         decimals: 18,
         currentPriceUsdMicros: 1n,
@@ -87,7 +141,7 @@ describe("asset price presentation", () => {
       }),
     );
     assert.throws(() =>
-      createNativeAssetPricePresentation({
+      createAssetPricePresentation({
         balanceBaseUnits: 1n,
         decimals: 256,
         currentPriceUsdMicros: 1n,
@@ -95,7 +149,7 @@ describe("asset price presentation", () => {
       }),
     );
     assert.throws(() =>
-      createNativeAssetPricePresentation({
+      createAssetPricePresentation({
         balanceBaseUnits: 1n,
         decimals: 18,
         currentPriceUsdMicros: 0n,

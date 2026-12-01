@@ -1,6 +1,6 @@
 import { canonicalizeEip155ChainId, type Eip155ChainId } from "./chain";
 
-const MAX_DATE_MILLISECONDS = 8_640_000_000_000_000;
+export const MAX_PRICE_OBSERVATION_TIME_MS = 8_640_000_000_000_000;
 const MAX_USD_MICRODOLLARS = 1_000_000_000_000_000n;
 const MAX_PORTFOLIO_ASSETS = 17;
 const ERC20_ASSET_ID = /^(eip155:[1-9][0-9]*)\/erc20:(0x[0-9a-f]{40})$/u;
@@ -25,11 +25,82 @@ export type AssetPortfolioPriceEntryInput =
   | Readonly<{
       assetId: string;
       kind: "native" | "erc20";
+      phase: "unobserved";
+    }>
+  | Readonly<{
+      assetId: string;
+      kind: "native" | "erc20";
       phase: "unavailable";
       reason: AssetPortfolioPriceUnavailableReason;
     }>;
 
 export type AssetPortfolioPriceEntry = AssetPortfolioPriceEntryInput;
+
+export interface PriceObservationTime {
+  /** Cache ordering uses a monotonic millisecond value. */
+  readonly observedAtMs: number;
+  /** Reads the rebased timestamp for a request reserved before SQLite recovered. */
+  readonly readSettledObservationTime?: () => number | undefined;
+}
+
+export function settledPriceObservationTime(
+  time: PriceObservationTime,
+): number | undefined {
+  return time.readSettledObservationTime
+    ? time.readSettledObservationTime()
+    : time.observedAtMs;
+}
+
+export function comparePriceObservationTimes(
+  left: PriceObservationTime,
+  right: PriceObservationTime,
+): number {
+  const a = settledPriceObservationTime(left);
+  const b = settledPriceObservationTime(right);
+  // Unseeded reservations follow the persisted rows that will seed the clock.
+  if (a === undefined && b !== undefined) return 1;
+  if (b === undefined && a !== undefined) return -1;
+  return (a ?? left.observedAtMs) - (b ?? right.observedAtMs);
+}
+
+interface TimedPriceEntry extends PriceObservationTime {
+  readonly entry: AssetPortfolioPriceEntry;
+}
+
+export function comparePriceObservations(
+  left: TimedPriceEntry,
+  right: TimedPriceEntry,
+): number {
+  const timeOrder = comparePriceObservationTimes(left, right);
+  const a = left.entry;
+  const b = right.entry;
+  if (
+    timeOrder !== 0 ||
+    a.phase !== "priced" ||
+    b.phase !== "priced" ||
+    a.assetId !== b.assetId ||
+    a.source !== b.source ||
+    a.currentUsdMicrodollars !== b.currentUsdMicrodollars
+  ) {
+    return timeOrder;
+  }
+  return (
+    Number(a.previousUsdMicrodollars !== null) -
+    Number(b.previousUsdMicrodollars !== null)
+  );
+}
+
+export function assetPortfolioPriceKind(
+  chainId: Eip155ChainId,
+  assetId: string,
+): AssetPortfolioPriceEntry["kind"] | undefined {
+  if (assetId === `${chainId}/native`) return "native";
+  const match = ERC20_ASSET_ID.exec(assetId);
+  if (match?.[1] === chainId && match[2] !== `0x${"0".repeat(40)}`) {
+    return "erc20";
+  }
+  return undefined;
+}
 
 export interface AssetPortfolioPriceObservationInput {
   readonly chainId: string;
@@ -183,7 +254,7 @@ function canonicalTime(candidate: unknown): number | null {
     typeof candidate !== "number" ||
     !Number.isSafeInteger(candidate) ||
     candidate < 0 ||
-    candidate > MAX_DATE_MILLISECONDS
+    candidate > MAX_PRICE_OBSERVATION_TIME_MS
   ) {
     return fail();
   }
@@ -209,6 +280,7 @@ function canonicalEntry(
   if (
     record.phase !== "priced" &&
     record.phase !== "missing" &&
+    record.phase !== "unobserved" &&
     record.phase !== "unavailable"
   ) {
     return fail();
@@ -228,24 +300,17 @@ function canonicalEntry(
         ? ["assetId", "kind", "phase", "reason"]
         : ["assetId", "kind", "phase"],
   );
-  if (record.kind !== "native" && record.kind !== "erc20") return fail();
   if (typeof record.assetId !== "string" || record.assetId.length > 128) {
     return fail();
   }
-  if (record.kind === "native") {
-    if (record.assetId !== `${chainId}/native`) return fail();
-  } else {
-    const match = ERC20_ASSET_ID.exec(record.assetId);
-    if (!match || match[1] !== chainId || match[2] === `0x${"0".repeat(40)}`) {
-      return fail();
-    }
-  }
+  const kind = assetPortfolioPriceKind(chainId, record.assetId);
+  if (!kind || kind !== record.kind) return fail();
   if (record.phase === "priced") {
     const poolQuote = Object.hasOwn(record, "source");
     if (
       poolQuote &&
       (record.source !== "geckoterminal" ||
-        record.kind !== "erc20" ||
+        kind !== "erc20" ||
         record.previousUsdMicrodollars !== null)
     ) {
       return fail();
@@ -253,7 +318,7 @@ function canonicalEntry(
     return Object.freeze({
       ...(poolQuote ? { source: "geckoterminal" as const } : {}),
       assetId: record.assetId,
-      kind: record.kind,
+      kind,
       phase: "priced" as const,
       currentUsdMicrodollars: canonicalPrice(record.currentUsdMicrodollars),
       previousUsdMicrodollars:
@@ -268,15 +333,15 @@ function canonicalEntry(
     }
     return Object.freeze({
       assetId: record.assetId,
-      kind: record.kind,
+      kind,
       phase: "unavailable" as const,
       reason: record.reason,
     });
   }
   return Object.freeze({
     assetId: record.assetId,
-    kind: record.kind,
-    phase: "missing" as const,
+    kind,
+    phase: record.phase,
   });
 }
 

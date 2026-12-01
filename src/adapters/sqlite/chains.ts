@@ -173,8 +173,6 @@ async function listEvmChainConfigsInTransaction(
   return Object.freeze(configs);
 }
 
-export const listEvmChains = listEvmChainConfigs;
-
 export async function readSelectedEvmChainConfig(
   database: SQLiteDatabase,
 ): Promise<EvmChainConfig> {
@@ -197,8 +195,6 @@ export async function readSelectedEvmChainConfig(
   if (!selected) throw new Error("Selected chain is missing");
   return selected;
 }
-
-export const readSelectedEvmChain = readSelectedEvmChainConfig;
 
 /** Reads one internally consistent, validated chain registry snapshot. */
 export async function readEvmChainRegistry(database: SQLiteDatabase): Promise<
@@ -337,8 +333,6 @@ export async function saveEvmChainConfig(
   });
   return canonical;
 }
-
-export const saveEvmChain = saveEvmChainConfig;
 
 /** Reports whether the committed selection changed the chain ID. */
 export async function setSelectedEvmChain(

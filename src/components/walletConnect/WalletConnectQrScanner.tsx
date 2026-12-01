@@ -8,7 +8,7 @@ import { createWalletConnectQrScanGate } from "./walletConnectQrScanGate";
 
 type ScanState = "idle" | "pairing" | "invalid" | "camera-error";
 
-export type WalletConnectQrScannerProps = Readonly<{
+type WalletConnectQrScannerProps = Readonly<{
   /** Whether the scanner surface is presented. */
   visible: boolean;
   /** Route/sheet focus supplied by the owning navigation surface. */
@@ -29,34 +29,6 @@ export function WalletConnectQrScanner({
   onPairingUri,
   visible,
 }: WalletConnectQrScannerProps) {
-  return (
-    <ActiveWalletConnectQrScanner
-      focused={focused}
-      onCancel={onCancel}
-      onPaired={onPaired}
-      onPairingFailed={onPairingFailed}
-      onPairingUri={onPairingUri}
-      visible={visible}
-    />
-  );
-}
-
-function ActiveWalletConnectQrScanner({
-  focused,
-  onCancel,
-  onPaired,
-  onPairingFailed,
-  onPairingUri,
-  visible,
-}: Pick<
-  WalletConnectQrScannerProps,
-  | "focused"
-  | "onCancel"
-  | "onPaired"
-  | "onPairingFailed"
-  | "onPairingUri"
-  | "visible"
->) {
   const [scanState, setScanState] = useState<ScanState>("idle");
   const scanGate = useRef(createWalletConnectQrScanGate());
 

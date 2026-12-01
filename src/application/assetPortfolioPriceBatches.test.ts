@@ -16,15 +16,13 @@ import type { EvmChainConfig } from "../domain/chain";
 import {
   ASSET_PRICE_BATCH_DEADLINE_MS,
   assetPortfolioPriceRefreshDelay,
-  batchedAssetPortfolioPriceIdentity,
-  batchedAssetPortfolioRequestedAssetIds,
   BatchedAssetPortfolioPricesError,
   createBatchedAssetPortfolioPricesReader,
-  retainPendingPriceQuotes,
+  describeAssetPortfolioPriceRequest,
+  retainUnresolvedPriceQuotes,
   type BatchedAssetPortfolioPriceSnapshot,
   type PriceableAssetPortfolio,
 } from "./assetPortfolioPriceBatches";
-import { createEnabledAssetPortfolioPricesReader } from "./enabledAssetPortfolioPrices";
 
 const NOW = 1_787_116_000_000;
 const HASH = `0x${"ab".repeat(32)}` as const;
@@ -115,10 +113,11 @@ function portfolio(
 function observation(
   selectedChain: EvmChainConfig,
   tokens: readonly Erc20AssetDefinition[],
+  observedAtMs = NOW,
 ) {
   return createAssetPortfolioPriceObservation({
     chainId: selectedChain.id,
-    observedAtMs: NOW,
+    observedAtMs,
     entries: [
       {
         assetId: `${selectedChain.id}/native`,
@@ -246,7 +245,7 @@ describe("batched asset portfolio prices", () => {
       async (selectedChain, tokens) => observation(selectedChain, tokens),
     )([tokenOnly], { nowMs: () => NOW });
     assert.equal(tokenOnlyResult.chains[0]?.assets.length, 2);
-    assert.equal(tokenOnlyResult.chains[0]?.nativeEntry?.phase, "priced");
+    assert.equal(tokenOnlyResult.chains[0]?.nativeQuote?.entry.phase, "priced");
   });
 
   test("progress leaves only unsettled batches loading", async () => {
@@ -261,15 +260,15 @@ describe("batched asset portfolio prices", () => {
     const progress: BatchedAssetPortfolioPriceSnapshot[] = [];
     let refreshing = false;
     const read = createBatchedAssetPortfolioPricesReader(
-      async (selectedChain, tokens) => {
+      async (selectedChain, tokens, options) => {
         if (refreshing && tokens.length === 1) await gate;
-        return observation(selectedChain, tokens);
+        return observation(selectedChain, tokens, options.nowMs());
       },
     );
     const before = await read([selected], { nowMs: () => NOW });
     refreshing = true;
     const pending = read([selected], {
-      nowMs: () => NOW,
+      nowMs: () => NOW + 1,
       onProgress: (snapshot) => progress.push(snapshot),
     });
     await setImmediate();
@@ -287,8 +286,10 @@ describe("batched asset portfolio prices", () => {
       16,
     );
     assert.deepEqual(
-      retainPendingPriceQuotes(first.chains, before.chains)[0]?.assets,
-      before.chains[0]?.assets,
+      retainUnresolvedPriceQuotes(first.chains, before.chains)[0]?.assets.map(
+        (asset) => asset.phase === "observed" && asset.observedAtMs,
+      ),
+      [...Array<number>(16).fill(NOW + 1), NOW],
     );
     release?.();
     assert.equal((await pending).coverage, "complete");
@@ -333,30 +334,92 @@ describe("batched asset portfolio prices", () => {
       const update = progress[0];
       assert.ok(update);
       assert.equal(secondChain(update.chains)?.assets[0]?.phase, "pending");
-      const retained = retainPendingPriceQuotes(update.chains, before.chains);
+      const retained = retainUnresolvedPriceQuotes(
+        update.chains,
+        before.chains,
+      );
       assert.deepEqual(
         secondChain(retained)?.assets,
         secondChain(before.chains)?.assets,
       );
       assert.deepEqual(
-        secondChain(retained)?.nativeEntry,
-        secondChain(before.chains)?.nativeEntry,
+        secondChain(retained)?.nativeQuote,
+        secondChain(before.chains)?.nativeQuote,
       );
     } finally {
       release?.();
     }
     const final = await pending;
     assert.equal(
-      retainPendingPriceQuotes(final.chains, before.chains),
+      retainUnresolvedPriceQuotes(final.chains, before.chains),
       final.chains,
     );
-    assert.equal(secondChain(final.chains)?.nativeEntry?.phase, "missing");
+    assert.equal(
+      secondChain(final.chains)?.nativeQuote?.entry.phase,
+      "missing",
+    );
     const asset = secondChain(final.chains)?.assets[0];
     assert.equal(asset?.phase === "observed" && asset.entry.phase, "missing");
   });
 
+  test("publishes later token prices while waiting to select one native quote", async () => {
+    const selected = portfolio(chain(0), Array<bigint>(17).fill(1n), 1, 1n);
+    for (const phase of ["priced", "missing", "unobserved"] as const) {
+      const gate = Promise.withResolvers<void>();
+      const progress: BatchedAssetPortfolioPriceSnapshot[] = [];
+      const read = createBatchedAssetPortfolioPricesReader(
+        async (selectedChain, tokens) => {
+          const result = observation(selectedChain, tokens);
+          if (tokens.length === 1) return result;
+          await gate.promise;
+          const [native, ...assets] = result.entries;
+          assert.equal(native?.phase, "priced");
+          return createAssetPortfolioPriceObservation({
+            chainId: selectedChain.id,
+            observedAtMs: NOW,
+            entries: [
+              phase === "priced"
+                ? { ...native, currentUsdMicrodollars: 2_500_000_000n }
+                : { assetId: native.assetId, kind: "native", phase },
+              ...assets,
+            ],
+          });
+        },
+      );
+      const pending = read([selected], {
+        nowMs: () => NOW,
+        onProgress: (snapshot) => progress.push(snapshot),
+      });
+      try {
+        await setImmediate();
+        const early = progress[0]?.chains[0];
+        assert.ok(early);
+        assert.equal(early.nativeQuote, undefined);
+        assert.equal(early.assets[0]?.phase, "pending");
+        assert.equal(early.assets.at(-1)?.phase, "observed");
+      } finally {
+        gate.resolve();
+      }
+
+      const final = (await pending).chains[0];
+      const nativeQuote = final?.nativeQuote;
+      assert.ok(nativeQuote);
+      assert.equal(final?.assets[0], nativeQuote);
+      if (phase === "missing") {
+        assert.equal(nativeQuote.entry.phase, "missing");
+      } else {
+        assert.equal(nativeQuote.entry.phase, "priced");
+        assert.equal(
+          nativeQuote.entry.currentUsdMicrodollars,
+          phase === "priced" ? 2_500_000_000n : 2_000_000_000n,
+        );
+      }
+    }
+  });
+
   test("the all-network reader revisits deferred quotes before cached quotes expire", async (context) => {
     context.mock.timers.enable({ apis: ["Date", "setTimeout"], now: NOW });
+    context.mock.method(performance, "now", () => Date.now());
     const ids = new Set(
       ["1", "10", "56", "137", "4663", "8453", "42161", "43114"].map(
         (id) => `eip155:${id}`,
@@ -374,7 +437,7 @@ describe("batched asset portfolio prices", () => {
     );
     assert.equal(selected.length, 8);
     const requests: number[] = [];
-    const read = createEnabledAssetPortfolioPricesReader(
+    const read = createBatchedAssetPortfolioPricesReader(
       (selectedChain, tokens, options) =>
         readAssetPortfolioPrices(selectedChain, tokens, {
           ...options,
@@ -422,11 +485,12 @@ describe("batched asset portfolio prices", () => {
     );
   });
 
-  test("a pool quote that expires while history loads is removed from the final snapshot", async (context) => {
+  test("drops a pool quote that expires while history is pending", async (context) => {
     context.mock.timers.enable({
       apis: ["Date", "setTimeout"],
       now: NOW + 3_600_000,
     });
+    context.mock.method(performance, "now", () => Date.now());
     const selected = portfolio(chain(0), [1n], 8_000);
     let stallHistory = false;
     const read = createBatchedAssetPortfolioPricesReader(
@@ -464,41 +528,96 @@ describe("batched asset portfolio prices", () => {
     await setImmediate();
     context.mock.timers.tick(10_000);
     const expired = token(await pending);
-    assert.equal(
-      expired?.phase === "observed" && expired.entry.phase,
-      "missing",
-    );
-    stallHistory = false;
-    const after = token(await read([selected]));
-    assert.equal(after?.phase === "observed" && after.entry.phase, "priced");
+    assert.equal(expired?.phase, "unavailable");
   });
 
-  test("round-robins chains and isolates one failed middle batch", async () => {
+  test("keeps a confirmed miss if fallback evidence expires during history", async (context) => {
+    context.mock.timers.enable({
+      apis: ["Date"],
+      now: NOW + 7_200_000,
+    });
+    context.mock.method(performance, "now", () => Date.now());
+    const selected = portfolio(chain(0), [1n], 8_001);
+    let holdHistory = false;
+    let poolRequests = 0;
+    const read = createBatchedAssetPortfolioPricesReader(
+      (selectedChain, tokens, options) =>
+        readAssetPortfolioPrices(selectedChain, tokens, {
+          ...options,
+          fetch: async (input) => {
+            const url = new URL(String(input));
+            if (url.hostname !== "coins.llama.fi") {
+              poolRequests += 1;
+              return Response.json({ data: [] });
+            }
+            if (holdHistory && url.pathname.startsWith("/prices/historical/")) {
+              await setImmediate();
+              context.mock.timers.tick(2);
+            }
+            return Response.json({
+              coins: { "coingecko:ethereum": { price: 1000 } },
+            });
+          },
+        }),
+    );
+    const token = (snapshot: BatchedAssetPortfolioPriceSnapshot) =>
+      snapshot.chains[0]?.assets[0];
+    const initial = token(await read([selected]));
+    assert.ok(
+      initial?.phase === "observed" && initial.entry.phase === "missing",
+    );
+    context.mock.timers.tick(5 * 60_000 - 1);
+    holdHistory = true;
+    const progress: BatchedAssetPortfolioPriceSnapshot[] = [];
+    const result = await read([selected], {
+      onProgress: (snapshot) => progress.push(snapshot),
+    });
+    assert.equal(poolRequests, 1);
+    const expected = {
+      ...initial,
+      observedAtMs: initial.observedAtMs + 5 * 60_000 - 1,
+    };
+    assert.deepEqual(token(progress[0]!), expected);
+    assert.deepEqual(token(result), expected);
+    assert.equal(result.coverage, "complete");
+  });
+
+  test("round-robins chains with bounded concurrency and isolates failed batches and networks", async () => {
     const first = portfolio(
       chain(0),
       Array.from({ length: 33 }, () => 1n),
       1,
     );
     const second = portfolio(chain(1), [1n], 100);
+    const offline = portfolio(chain(4), [1n], 200);
     const calls: string[] = [];
     let firstBatch = 0;
+    let active = 0;
+    let maximum = 0;
     const result = await createBatchedAssetPortfolioPricesReader(
       async (selectedChain, tokens) => {
         calls.push(`${selectedChain.id}:${tokens.length}`);
+        active += 1;
+        maximum = Math.max(maximum, active);
+        await setImmediate();
+        active -= 1;
+        if (selectedChain.id === offline.chain.id) throw new Error("offline");
         if (selectedChain.id === first.chain.id) {
           firstBatch += 1;
           if (firstBatch === 2) throw new Error("offline");
         }
         return observation(selectedChain, tokens);
       },
-    )([first, second], { nowMs: () => NOW });
+    )([first, second, offline], { nowMs: () => NOW });
 
     assert.deepEqual(calls, [
       `${first.chain.id}:16`,
+      `${offline.chain.id}:1`,
       `${second.chain.id}:1`,
       `${first.chain.id}:16`,
       `${first.chain.id}:1`,
     ]);
+    assert.equal(maximum, 2);
     assert.equal(result.coverage, "partial");
     assert.equal(result.chains[0]?.completedBatches, 2);
     assert.equal(result.chains[0]?.failedBatches, 1);
@@ -506,21 +625,25 @@ describe("batched asset portfolio prices", () => {
       result.chains[0]?.assets.slice(16, 32).map((asset) => asset.phase),
       Array.from({ length: 16 }, () => "unavailable"),
     );
-    assert.equal(result.chains[1]?.assets[0]?.phase, "observed");
+    assert.equal(result.chains[1]?.failedBatches, 1);
+    assert.equal(result.chains[1]?.assets[0]?.phase, "unavailable");
+    assert.equal(result.chains[2]?.assets[0]?.phase, "observed");
   });
 
   test("identity is account-free and stable across positive amount changes", () => {
     const selectedChain = chain(0);
     const first = portfolio(selectedChain, [1n, 0n], 1, 1n);
     const second = portfolio(selectedChain, [999n, 0n], 1, 2n);
+    const { identity, requestedAssetIds } = describeAssetPortfolioPriceRequest([
+      first,
+    ]);
     assert.equal(
-      batchedAssetPortfolioPriceIdentity([first]),
-      batchedAssetPortfolioPriceIdentity([second]),
+      identity,
+      describeAssetPortfolioPriceRequest([second]).identity,
     );
-    const identity = batchedAssetPortfolioPriceIdentity([first]);
     assert.ok(identity);
     assert.equal(identity.includes(ACCOUNT), false);
-    assert.deepEqual(batchedAssetPortfolioRequestedAssetIds([first]), [
+    assert.deepEqual(requestedAssetIds, [
       `${selectedChain.id}/native`,
       first.tokens[0]?.record?.observation.definition.assetId,
     ]);
@@ -638,13 +761,15 @@ describe("batched asset portfolio prices", () => {
     const result = await pending;
     assert.equal(result.coverage, "complete");
     assert.ok(
-      result.chains.every(({ nativeEntry }) => nativeEntry?.phase === "priced"),
+      result.chains.every(
+        ({ nativeQuote }) => nativeQuote?.entry.phase === "priced",
+      ),
     );
     assert.ok(
       result.chains.some(
-        ({ nativeEntry }) =>
-          nativeEntry?.phase === "priced" &&
-          nativeEntry.previousUsdMicrodollars === 1_500_000_000n,
+        ({ nativeQuote }) =>
+          nativeQuote?.entry.phase === "priced" &&
+          nativeQuote.entry.previousUsdMicrodollars === 1_500_000_000n,
       ),
     );
   });

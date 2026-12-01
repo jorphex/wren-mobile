@@ -23,9 +23,9 @@ import {
 import { subscribeToChainRegistry } from "./chainRegistry";
 import { subscribeToAccountRegistry } from "./accountRegistry";
 import {
-  ASSET_PORTFOLIO_MAX_REQUESTED_ASSET_IDS,
   AssetPortfolioError,
   assetPortfolioTokenDefinition,
+  normalizeRequestedAssetIds,
   readAssetPortfolio,
   readAssetPortfolioAuthority,
   type AssetPortfolioSnapshot,
@@ -311,27 +311,6 @@ export function useAssetPortfolio(
 
   const visible = active ? state : ({ phase: "loading" } as const);
   return Object.freeze({ ...visible, refresh, requestVisibleAssetIds });
-}
-
-function normalizeRequestedAssetIds(
-  assetIds: readonly string[],
-): readonly string[] {
-  const unique = new Set<string>();
-  const result: string[] = [];
-  for (const assetId of assetIds) {
-    if (
-      result.length >= ASSET_PORTFOLIO_MAX_REQUESTED_ASSET_IDS ||
-      typeof assetId !== "string" ||
-      assetId.length === 0 ||
-      assetId.length > 256 ||
-      unique.has(assetId)
-    ) {
-      continue;
-    }
-    unique.add(assetId);
-    result.push(assetId);
-  }
-  return Object.freeze(result);
 }
 
 function samePortfolioAuthority(

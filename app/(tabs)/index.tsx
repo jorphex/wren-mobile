@@ -59,8 +59,8 @@ import {
   convertUsdMicrosToNativeBaseUnits,
   createAssetPricePresentation,
   formatUsdMicros,
+  indexAssetPortfolioPrices,
 } from "../../src/application/assetPricePresentation";
-import type { AssetPortfolioPriceEntry } from "../../src/domain/assetPortfolioPrice";
 import type { Account } from "../../src/domain/account";
 import type { Eip155ChainId } from "../../src/domain/chain";
 import type { BalancePrivacyScope } from "../../src/domain/balancePrivacy";
@@ -397,6 +397,7 @@ export default function HomeScreen() {
       ? enabledAssetPortfolios.portfolio
       : undefined;
   const enabledAssetPortfolioPrices = useEnabledAssetPortfolioPrices(
+    database,
     enabledPortfolio?.account ? enabledPortfolio.chains : undefined,
     walletAssetScope === "all",
   );
@@ -705,78 +706,41 @@ export default function HomeScreen() {
       : nativeBalancePhase === "error"
         ? "—"
         : "—";
-  const priceEntries = useMemo(() => {
-    const chains =
-      walletAssetScope === "all"
-        ? enabledAssetPortfolioPrices.phase === "ready" ||
-          enabledAssetPortfolioPrices.phase === "loading"
-          ? enabledAssetPortfolioPrices.chains
-          : undefined
-        : assetPortfolioPrices.phase === "ready" ||
-            assetPortfolioPrices.phase === "loading"
-          ? assetPortfolioPrices.snapshot?.chains
-          : undefined;
-    if (!chains) return undefined;
-    const entries = new Map<string, AssetPortfolioPriceEntry>();
-    for (const chain of chains) {
-      if (walletAssetScope === "all" && chain.chainId !== walletViewChain?.id)
-        continue;
-      if (chain.nativeEntry) {
-        entries.set(chain.nativeEntry.assetId, chain.nativeEntry);
-      }
-      for (const asset of chain.assets) {
-        if (asset.phase === "observed") {
-          entries.set(asset.assetId, asset.entry);
-        }
-      }
-    }
-    return [...entries.values()];
-  }, [
-    assetPortfolioPrices,
-    enabledAssetPortfolioPrices,
-    walletAssetScope,
-    walletViewChain?.id,
-  ]);
-  const enabledPriceEntriesByChain = useMemo(() => {
-    const entriesByChain = new Map<
-      string,
-      ReadonlyMap<string, AssetPortfolioPriceEntry>
-    >();
-    const chains =
-      enabledAssetPortfolioPrices.phase === "ready" ||
-      enabledAssetPortfolioPrices.phase === "loading"
-        ? enabledAssetPortfolioPrices.chains
-        : undefined;
-    if (!chains) return entriesByChain;
-    for (const chain of chains) {
-      entriesByChain.set(
-        chain.chainId,
-        new Map([
-          ...(chain.nativeEntry
-            ? ([[chain.nativeEntry.assetId, chain.nativeEntry]] as const)
-            : []),
-          ...chain.assets.flatMap((asset) =>
-            asset.phase === "observed"
-              ? ([[asset.assetId, asset.entry]] as const)
-              : [],
-          ),
-        ]),
-      );
-    }
-    return entriesByChain;
-  }, [enabledAssetPortfolioPrices]);
+  const selectedPriceChains =
+    assetPortfolioPrices.phase === "ready" ||
+    assetPortfolioPrices.phase === "loading"
+      ? assetPortfolioPrices.snapshot?.chains
+      : undefined;
+  const enabledPriceChains =
+    enabledAssetPortfolioPrices.phase === "ready" ||
+    enabledAssetPortfolioPrices.phase === "loading"
+      ? enabledAssetPortfolioPrices.chains
+      : undefined;
+  const selectedPriceEntriesByChain = useMemo(
+    () => indexAssetPortfolioPrices(selectedPriceChains),
+    [selectedPriceChains],
+  );
+  const enabledPriceEntriesByChain = useMemo(
+    () => indexAssetPortfolioPrices(enabledPriceChains),
+    [enabledPriceChains],
+  );
+  const walletPriceEntries = walletViewChain
+    ? (walletAssetScope === "all"
+        ? enabledPriceEntriesByChain
+        : selectedPriceEntriesByChain
+      ).get(walletViewChain.id)
+    : undefined;
+  const requestedPriceIds =
+    assetPortfolioPrices.phase === "loading"
+      ? assetPortfolioPrices.requestedAssetIds
+      : undefined;
   const requestedPriceAssetIds = useMemo(
-    () =>
-      new Set(
-        assetPortfolioPrices.phase === "loading"
-          ? assetPortfolioPrices.requestedAssetIds
-          : [],
-      ),
-    [assetPortfolioPrices],
+    () => new Set(requestedPriceIds),
+    [requestedPriceIds],
   );
-  const nativePriceEntry = priceEntries?.find(
-    (entry) => entry.kind === "native",
-  );
+  const nativePriceEntry = walletViewChain
+    ? walletPriceEntries?.get(`${walletViewChain.id}/native`)
+    : undefined;
   const nativePricePresentation = useMemo(() => {
     if (!nativeBalanceSnapshot || nativePriceEntry?.phase !== "priced") {
       return undefined;
@@ -793,14 +757,11 @@ export default function HomeScreen() {
       string,
       ReturnType<typeof createAssetPricePresentation>
     >();
-    if (!priceEntries) return presentations;
-    const entries = new Map(
-      priceEntries.map((entry) => [entry.assetId, entry]),
-    );
+    if (!walletPriceEntries) return presentations;
     for (const token of visibleTokens) {
       const { balance } = token;
       const definition = assetPortfolioTokenDefinition(token);
-      const price = entries.get(definition.assetId);
+      const price = walletPriceEntries.get(definition.assetId);
       if (balance.phase !== "ready" || price?.phase !== "priced") continue;
       presentations.set(
         definition.assetId,
@@ -813,15 +774,14 @@ export default function HomeScreen() {
       );
     }
     return presentations;
-  }, [priceEntries, visibleTokens]);
+  }, [walletPriceEntries, visibleTokens]);
+  const enabledRequestedPriceIds =
+    enabledAssetPortfolioPrices.phase === "loading"
+      ? enabledAssetPortfolioPrices.requestedAssetIds
+      : undefined;
   const enabledRequestedPriceAssetIds = useMemo(
-    () =>
-      new Set(
-        enabledAssetPortfolioPrices.phase === "loading"
-          ? enabledAssetPortfolioPrices.requestedAssetIds
-          : [],
-      ),
-    [enabledAssetPortfolioPrices],
+    () => new Set(enabledRequestedPriceIds),
+    [enabledRequestedPriceIds],
   );
   const walletAssetInventory = useMemo<
     readonly HomeWalletAssetInventoryItem[]

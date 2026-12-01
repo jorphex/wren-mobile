@@ -1,0 +1,9 @@
+{
+  "platforms": ["ios", "android"],
+  "apple": {
+    "modules": ["WrenClockModule"]
+  },
+  "android": {
+    "modules": ["io.github.jorphex.wren.clock.WrenClockModule"]
+  }
+}

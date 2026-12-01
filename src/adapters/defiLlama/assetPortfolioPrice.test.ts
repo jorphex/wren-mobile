@@ -167,10 +167,15 @@ describe("fixed-purpose DefiLlama asset portfolio adapter", () => {
 
   test("represents omitted current and historical quotes without inventing zero", async () => {
     const admitted = token();
-    const fetchImpl = (async (input) =>
-      String(input).includes("/current/")
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = new URL(String(input));
+      if (url.hostname === "api.geckoterminal.com") {
+        return jsonResponse({ data: [] });
+      }
+      return url.pathname.includes("/current/")
         ? jsonResponse(quotePayload({ "coingecko:ethereum": 1 }))
-        : jsonResponse({ coins: {} })) as typeof fetch;
+        : jsonResponse({ coins: {} });
+    };
 
     const result = await readAssetPortfolioPrices(mainnet(), [admitted], {
       fetch: fetchImpl,

@@ -1,34 +1,29 @@
 import type { SQLiteDatabase } from "expo-sqlite";
-import { useCallback, useRef, useState } from "react";
-import { AppState } from "react-native";
+import { useCallback, useMemo } from "react";
 
-import {
-  readCachedAssetPortfolioPrices,
-  saveAssetPriceObservations,
-} from "../adapters/sqlite/assetPriceObservations";
+import { readCachedAssetPortfolioPrices } from "../adapters/sqlite/assetPriceObservations";
 
 import {
   assetPortfolioPriceRefreshDelay,
-  batchedAssetPortfolioPriceIdentity,
   batchedAssetPortfolioPendingAssetIds,
-  batchedAssetPortfolioRequestedAssetIds,
   BatchedAssetPortfolioPricesError,
-  readBatchedAssetPortfolioPrices,
+  describeAssetPortfolioPriceRequest,
+  mergeCachedAssetPortfolioPriceSnapshot,
+  reconcileRetainedPriceQuotes,
+  refreshBatchedAssetPortfolioPrices,
   retainEligiblePriceChains,
-  retainPendingPriceQuotes,
+  retainUnresolvedPriceQuotes,
   type BatchedAssetPortfolioPriceSnapshot,
 } from "./assetPortfolioPriceBatches";
-import { installAssetPortfolioLifecycle } from "./assetPortfolioLifecycle";
 import type { AssetPortfolioSnapshot } from "./assetPortfolio";
 import {
-  type AssetPortfolioPricesPresentationState,
   useAssetPortfolioPresentationSnapshot,
   useAssetPortfolioPresentationStore,
 } from "./assetPortfolioPresentation";
-import { useWrenFocusEffect } from "../components/useWrenFocusEffect";
-
-export type AssetPortfolioPriceViewState =
-  AssetPortfolioPricesPresentationState;
+import {
+  useAssetPortfolioPriceRefresh,
+  type LoadAssetPortfolioPrices,
+} from "./useAssetPortfolioPriceRefresh";
 
 /**
  * Owns one focused, foreground-only portfolio quote. The call is account-free:
@@ -39,255 +34,172 @@ export function useAssetPortfolioPrices(
   portfolio: AssetPortfolioSnapshot | undefined,
   active = true,
 ) {
-  const portfolios = portfolio ? Object.freeze([portfolio]) : undefined;
-  const identity = batchedAssetPortfolioPriceIdentity(portfolios);
+  const request = useMemo(
+    () =>
+      active && portfolio
+        ? describeAssetPortfolioPriceRequest([portfolio])
+        : undefined,
+    [active, portfolio],
+  );
   const presentation = useAssetPortfolioPresentationStore();
   const shared = useAssetPortfolioPresentationSnapshot();
-  const state = identity
-    ? (shared.selectedPrices.get(identity) ?? ({ phase: "idle" } as const))
-    : ({ phase: "idle" } as const);
-  const [revision, setRevision] = useState(0);
-  const generation = useRef(0);
-  const focused = useRef(false);
-  const controller = useRef<AbortController | undefined>(undefined);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-
-  const clearTimer = useCallback(() => {
-    if (timer.current !== undefined) clearTimeout(timer.current);
-    timer.current = undefined;
-  }, []);
-
-  const cancel = useCallback(() => {
-    generation.current += 1;
-    clearTimer();
-    controller.current?.abort();
-    controller.current = undefined;
-    // Inactive consumers do not own a refresh, but the ProductStack cache
-    // retains the exact public quote identity for another focused consumer.
-  }, [clearTimer]);
-
-  const load = useCallback(async () => {
-    const selected = portfolio ? Object.freeze([portfolio]) : undefined;
-    const requestIdentity = batchedAssetPortfolioPriceIdentity(selected);
-    const requestedAssetIds = batchedAssetPortfolioRequestedAssetIds(selected);
-    const requestGeneration = ++generation.current;
-    clearTimer();
-    controller.current?.abort();
-    controller.current = undefined;
-    if (
-      !active ||
-      !selected ||
-      !requestIdentity ||
-      !focused.current ||
-      AppState.currentState !== "active"
-    ) {
-      return;
-    }
-
-    const nextController = new AbortController();
-    controller.current = nextController;
-    const sharedBeforeCache = presentation
-      .getSnapshot()
-      .selectedPrices.get(requestIdentity);
-    let retained =
-      sharedBeforeCache &&
-      (sharedBeforeCache.phase === "ready" ||
-        sharedBeforeCache.phase === "loading") &&
-      sharedBeforeCache.snapshot
+  const state = request && shared.selectedPrices.get(request.identity);
+  const load = useCallback<LoadAssetPortfolioPrices>(
+    async (refresh) => {
+      const { signal, ownsRefresh, setRefreshDelay } = refresh;
+      if (!portfolio || !request) return;
+      const { identity: requestIdentity, requestedAssetIds } = request;
+      const current = presentation
+        .getSnapshot()
+        .selectedPrices.get(requestIdentity);
+      const previous =
+        current?.phase === "ready" || current?.phase === "loading"
+          ? current
+          : undefined;
+      let retained = previous?.snapshot
         ? {
-            snapshot: sharedBeforeCache.snapshot,
-            cached: sharedBeforeCache.cached ?? false,
+            snapshot: {
+              ...previous.snapshot,
+              chains: retainEligiblePriceChains(previous.snapshot.chains),
+            },
+            cached: previous.cached === true,
           }
         : undefined;
-    try {
-      const cached = await readCachedAssetPortfolioPrices(
-        database,
-        selected[0]!,
-      );
-      if (
-        cached &&
-        requestGeneration === generation.current &&
-        active &&
-        focused.current &&
-        AppState.currentState === "active"
-      ) {
-        if (
-          !retained ||
-          cached.refreshedAtMs > retained.snapshot.refreshedAtMs
-        ) {
-          retained = { snapshot: cached, cached: true };
-        }
-      }
-    } catch {
-      // Corrupt or mismatched price cache is presentation-only and ignored.
-    }
-    if (nextController.signal.aborted) return;
-    if (retained) {
-      retained = {
-        ...retained,
-        snapshot: {
-          ...retained.snapshot,
-          chains: retainEligiblePriceChains(retained.snapshot.chains),
-        },
+      let progress: BatchedAssetPortfolioPriceSnapshot | undefined;
+      let checkedCommittedPrices = false;
+      const publishLoading = () => {
+        if (!ownsRefresh()) return;
+        const snapshot = progress ?? retained?.snapshot;
+        // Validate live pool quotes before filling gaps from the previous view.
+        const currentChains =
+          progress &&
+          retainEligiblePriceChains(progress.chains, !checkedCommittedPrices);
+        const chains = currentChains
+          ? retainUnresolvedPriceQuotes(
+              currentChains,
+              retained?.snapshot.chains,
+            )
+          : snapshot && retainEligiblePriceChains(snapshot.chains);
+        const visible = snapshot && chains && { ...snapshot, chains };
+        presentation.publishSelectedPrices(requestIdentity, {
+          phase: "loading",
+          requestedAssetIds:
+            progress && visible
+              ? batchedAssetPortfolioPendingAssetIds(visible)
+              : requestedAssetIds,
+          ...(visible
+            ? {
+                snapshot: visible,
+                cached:
+                  retained?.cached === true &&
+                  (!currentChains || chains !== currentChains),
+              }
+            : {}),
+          refreshFailed: false,
+        });
       };
-    }
-    presentation.publishSelectedPrices(requestIdentity, {
-      phase: "loading",
-      requestedAssetIds,
-      ...(retained ?? {}),
-      refreshFailed: false,
-    });
-    const publishProgress = (snapshot: BatchedAssetPortfolioPriceSnapshot) => {
-      if (
-        requestGeneration === generation.current &&
-        active &&
-        focused.current &&
-        AppState.currentState === "active" &&
-        !nextController.signal.aborted
-      ) {
-        const chains = retainPendingPriceQuotes(
+      publishLoading();
+      const applyCache = (
+        cached: BatchedAssetPortfolioPriceSnapshot | undefined,
+      ) => {
+        if (!ownsRefresh()) return;
+        const firstRead = !checkedCommittedPrices;
+        checkedCommittedPrices = true;
+        const previous = retained?.snapshot;
+        const snapshot = cached
+          ? mergeCachedAssetPortfolioPriceSnapshot(cached, previous)
+          : previous;
+        if (snapshot && snapshot !== previous) {
+          retained = { snapshot, cached: true };
+          publishLoading();
+        } else if (firstRead && (progress || snapshot)) {
+          publishLoading();
+        }
+      };
+      // Cache recovery may wait on a prior write while providers can already quote.
+      const hydrateCache = readCachedAssetPortfolioPrices(
+        database,
+        portfolio.chain.id,
+        requestedAssetIds,
+        applyCache,
+      ).then(applyCache, () => applyCache(undefined));
+      try {
+        const snapshot = await refreshBatchedAssetPortfolioPrices(
+          database,
+          [portfolio],
+          {
+            signal,
+            onProgress: (snapshot) => {
+              progress = snapshot;
+              publishLoading();
+            },
+            canPersist: ownsRefresh,
+          },
+        );
+        setRefreshDelay(assetPortfolioPriceRefreshDelay(snapshot));
+        if (!ownsRefresh()) return;
+        await hydrateCache;
+        if (!ownsRefresh()) return;
+        const { chains, retainedPrices } = await reconcileRetainedPriceQuotes(
+          database,
           snapshot.chains,
           retained?.snapshot.chains,
         );
+        if (!ownsRefresh()) return;
         presentation.publishSelectedPrices(requestIdentity, {
-          phase: "loading",
-          requestedAssetIds: batchedAssetPortfolioPendingAssetIds(snapshot),
-          snapshot: { ...snapshot, chains },
-          cached: retained?.cached === true && chains !== snapshot.chains,
-          refreshFailed: false,
+          phase: "ready",
+          snapshot: {
+            ...snapshot,
+            chains,
+          },
+          cached: retainedPrices,
+          refreshFailed: retainedPrices,
         });
-      }
-    };
-    let refreshDelay = assetPortfolioPriceRefreshDelay();
-    try {
-      const snapshot = await readBatchedAssetPortfolioPrices(selected, {
-        signal: nextController.signal,
-        onProgress: publishProgress,
-      });
-      refreshDelay = assetPortfolioPriceRefreshDelay(snapshot);
-      if (
-        requestGeneration === generation.current &&
-        active &&
-        focused.current &&
-        AppState.currentState === "active"
-      ) {
-        try {
-          await saveAssetPriceObservations(database, snapshot);
-        } catch {
-          // Fresh quotes remain usable if presentation caching fails.
-        }
+      } catch (error) {
         if (
-          requestGeneration === generation.current &&
-          active &&
-          focused.current &&
-          AppState.currentState === "active"
+          !ownsRefresh() ||
+          (error instanceof BatchedAssetPortfolioPricesError &&
+            error.code === "cancelled")
+        ) {
+          return;
+        }
+        await hydrateCache;
+        if (!ownsRefresh()) return;
+        const current = presentation
+          .getSnapshot()
+          .selectedPrices.get(requestIdentity);
+        if (
+          current &&
+          (current.phase === "ready" || current.phase === "loading") &&
+          current.snapshot
         ) {
           presentation.publishSelectedPrices(requestIdentity, {
             phase: "ready",
             snapshot: {
-              ...snapshot,
-              chains: retainEligiblePriceChains(snapshot.chains),
+              ...current.snapshot,
+              chains: retainEligiblePriceChains(current.snapshot.chains),
             },
-            cached: false,
-            refreshFailed: false,
+            cached: true,
+            refreshFailed: true,
+          });
+        } else {
+          presentation.publishSelectedPrices(requestIdentity, {
+            phase: "error",
+            requestedAssetIds,
           });
         }
       }
-    } catch (error) {
-      if (
-        requestGeneration !== generation.current ||
-        !active ||
-        !focused.current ||
-        AppState.currentState !== "active" ||
-        (error instanceof BatchedAssetPortfolioPricesError &&
-          error.code === "cancelled")
-      ) {
-        return;
-      }
-      const current = presentation
-        .getSnapshot()
-        .selectedPrices.get(requestIdentity);
-      if (
-        current &&
-        (current.phase === "ready" || current.phase === "loading") &&
-        current.snapshot
-      ) {
-        presentation.publishSelectedPrices(requestIdentity, {
-          phase: "ready",
-          snapshot: {
-            ...current.snapshot,
-            chains: retainEligiblePriceChains(current.snapshot.chains),
-          },
-          cached: true,
-          refreshFailed: true,
-        });
-      } else {
-        presentation.publishSelectedPrices(requestIdentity, {
-          phase: "error",
-          requestedAssetIds,
-        });
-      }
-    } finally {
-      if (requestGeneration === generation.current) {
-        controller.current = undefined;
-        if (active && focused.current && AppState.currentState === "active") {
-          timer.current = setTimeout(
-            () => setRevision((current) => current + 1),
-            refreshDelay,
-          );
-        }
-      }
-    }
-  }, [active, clearTimer, database, portfolio, presentation]);
-
-  const refresh = useCallback(() => {
-    if (active) setRevision((current) => current + 1);
-  }, [active]);
-
-  useWrenFocusEffect(
-    useCallback(() => {
-      void revision;
-      focused.current = true;
-      if (!active) {
-        cancel();
-        return () => {
-          focused.current = false;
-          cancel();
-        };
-      }
-      const lifecycle = installAssetPortfolioLifecycle(
-        {
-          readCurrentState: () => AppState.currentState,
-          subscribe: (listener) => {
-            const subscription = AppState.addEventListener("change", listener);
-            return () => subscription.remove();
-          },
-        },
-        {
-          onActive: () => {
-            if (focused.current) void load();
-          },
-          onInactive: cancel,
-        },
-      );
-      lifecycle.sample();
-      return () => {
-        focused.current = false;
-        lifecycle.remove();
-        cancel();
-      };
-    }, [active, cancel, load, revision]),
+    },
+    [database, portfolio, presentation, request],
   );
+  const refresh = useAssetPortfolioPriceRefresh(request !== undefined, load);
 
   const visible =
-    active && identity
-      ? state.phase === "idle"
-        ? {
-            phase: "loading" as const,
-            requestedAssetIds:
-              batchedAssetPortfolioRequestedAssetIds(portfolios),
-          }
-        : state
+    active && request
+      ? (state ?? {
+          phase: "loading" as const,
+          requestedAssetIds: request.requestedAssetIds,
+        })
       : { phase: "idle" as const };
   return Object.freeze({ ...visible, refresh });
 }

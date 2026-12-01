@@ -16,7 +16,7 @@ import { WrenReviewOverlay } from "../WrenReviewOverlay";
 import { WrenSheet } from "../WrenSheet";
 import { WrenStateView } from "../WrenStateView";
 import { WrenInput } from "../WrenInput";
-import { WalletConnectQrScanner } from "../walletConnect";
+import { WalletConnectQrScanner } from "../walletConnect/WalletConnectQrScanner";
 import {
   ConnectedSessions,
   type useWalletConnectDisconnect,

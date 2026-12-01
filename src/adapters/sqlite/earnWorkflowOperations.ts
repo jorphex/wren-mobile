@@ -464,7 +464,7 @@ async function pruneTerminalWorkflows(database: SQLiteDatabase, required = 1) {
   }
 }
 
-export async function admitEarnWorkflowInTransaction(
+async function admitEarnWorkflowInTransaction(
   database: SQLiteDatabase,
   input: {
     readonly workflowId: string;
@@ -540,27 +540,8 @@ export async function admitEarnWorkflowInTransaction(
   return persisted;
 }
 
-export async function admitEarnWorkflow(
-  database: SQLiteDatabase,
-  input: {
-    readonly workflowId: string;
-    readonly accountId: string;
-    readonly accountAddress: string;
-    readonly request: EarnWorkflowRequest;
-    readonly configFingerprint: string;
-    readonly createdAt: number;
-  },
-): Promise<EarnWorkflowRecord> {
-  let persisted: EarnWorkflowRecord | undefined;
-  await database.withExclusiveTransactionAsync(async (transaction) => {
-    persisted = await admitEarnWorkflowInTransaction(transaction, input);
-  });
-  if (!persisted) invalid("workflow persistence");
-  return persisted;
-}
-
 /** Attaches a reviewing generic-call outbox before native review or broadcast. */
-export async function attachEarnWorkflowStepInTransaction(
+async function attachEarnWorkflowStepInTransaction(
   database: SQLiteDatabase,
   input: {
     readonly workflowId: string;

@@ -863,26 +863,7 @@ async function pruneTerminalAttemptsInTransaction(
   }
 }
 
-/**
- * Public maintenance seam for transaction-operation retention. Call before
- * pruning txops; only a lineage removed here releases its source FK.
- */
-export async function pruneTerminalTransactionReplacementLineages(
-  database: SQLiteDatabase,
-  maximumRemovals: unknown,
-): Promise<number> {
-  let removed: number | undefined;
-  await database.withExclusiveTransactionAsync(async (transaction) => {
-    removed = await pruneTerminalTransactionReplacementLineagesInTransaction(
-      transaction,
-      maximumRemovals,
-    );
-  });
-  if (removed === undefined) fail("invalid-lineage");
-  return removed;
-}
-
-/** Caller-owned transaction variant for transaction-operation retention. */
+/** Removes terminal lineages before pruning txops, releasing their source FKs. */
 export async function pruneTerminalTransactionReplacementLineagesInTransaction(
   database: SQLiteDatabase,
   maximumRemovals: unknown,

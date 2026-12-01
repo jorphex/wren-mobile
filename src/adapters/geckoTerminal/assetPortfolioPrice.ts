@@ -1,4 +1,7 @@
+import type { PriceObservationTime } from "../../domain/assetPortfolioPrice";
+
 import { cancelResponseBody, readJsonBody } from "../readJsonBody";
+import { elapsedTimeMs } from "./elapsedTime";
 
 const ORIGIN = "https://api.geckoterminal.com/api/v2";
 const REQUEST_INTERVAL_MS = 6_500;
@@ -29,9 +32,14 @@ export const GECKO_TERMINAL_NETWORKS = {
 
 type Chain = keyof typeof GECKO_TERMINAL_NETWORKS;
 type CacheEntry = {
-  readonly attemptedAt: number;
+  readonly attemptedAt?: number;
   readonly preferIndividual?: true;
-  readonly quote?: Readonly<{ checkedAt: number; price: bigint | undefined }>;
+  readonly quote?: Readonly<{
+    checkedAt: number;
+    price: bigint | undefined;
+    /** Reusing the quote retains its original place in the refresh order. */
+    observationTime: PriceObservationTime | undefined;
+  }>;
 };
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -40,70 +48,96 @@ function record(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-function positive(value: unknown): number {
+function nonNegative(value: unknown): number | undefined {
   if (
     typeof value !== "number" &&
     (typeof value !== "string" ||
       !/^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/iu.test(value))
   ) {
-    return 0;
+    return undefined;
   }
   const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
 }
 
+/** Returns null for a confirmed miss and undefined for an inconclusive lookup. */
 function bestPoolQuote(
   pools: unknown,
   network: string,
   token: string,
-): bigint | undefined {
+): bigint | null | undefined {
   if (!Array.isArray(pools) || pools.length > MAX_POOLS_PER_TOKEN) {
     throw new Error("Invalid GeckoTerminal pools");
   }
   const tokenId = `${network}_${token}`;
   let bestLiquidity = 0;
   let best: bigint | undefined;
+  let incomplete = false;
   for (const candidate of pools) {
     const pool = record(candidate);
     const attrs = record(pool?.attributes);
     const address =
       typeof attrs?.address === "string" ? attrs.address.toLowerCase() : "";
-    if (!POOL_ADDRESS.test(address) || pool?.id !== `${network}_${address}`)
+    if (
+      !attrs ||
+      !POOL_ADDRESS.test(address) ||
+      pool?.id !== `${network}_${address}`
+    ) {
+      incomplete = true;
       continue;
-    const liquidity = positive(attrs?.reserve_in_usd);
-    const trades = record(record(attrs?.transactions)?.h24);
+    }
+    const liquidity = nonNegative(
+      attrs.reserve_in_usd === null ? 0 : attrs.reserve_in_usd,
+    );
+    const volume = nonNegative(record(attrs.volume_usd)?.h24);
+    const trades = record(record(attrs.transactions)?.h24);
+    const buys = nonNegative(trades?.buys);
+    const sells = nonNegative(trades?.sells);
+    const traded = (buys ?? 0) > 0 || (sells ?? 0) > 0;
+    const relationships = record(pool.relationships);
+    const tokenOnSide = (side: string) =>
+      record(record(relationships?.[side])?.data)?.id === tokenId;
+    const quotedPrice = tokenOnSide("base_token")
+      ? attrs.base_token_price_usd
+      : tokenOnSide("quote_token")
+        ? attrs.quote_token_price_usd
+        : undefined;
+    const price = nonNegative(quotedPrice === null ? 0 : quotedPrice);
+    if (
+      liquidity === undefined ||
+      volume === undefined ||
+      (!traded && (buys !== 0 || sells !== 0)) ||
+      price === undefined
+    ) {
+      incomplete = true;
+      continue;
+    }
     if (
       liquidity < MIN_LIQUIDITY_USD ||
       liquidity <= bestLiquidity ||
-      !positive(record(attrs?.volume_usd)?.h24) ||
-      (!positive(trades?.buys) && !positive(trades?.sells))
-    ) {
+      volume === 0 ||
+      !traded
+    )
+      continue;
+    const micros = Math.round(price * 1_000_000);
+    if (micros > 1_000_000_000_000_000) {
+      incomplete = true;
       continue;
     }
-    const relationships = record(pool?.relationships);
-    const tokenOnSide = (side: string) =>
-      record(record(relationships?.[side])?.data)?.id === tokenId;
-    const price = tokenOnSide("base_token")
-      ? positive(attrs?.base_token_price_usd)
-      : tokenOnSide("quote_token")
-        ? positive(attrs?.quote_token_price_usd)
-        : 0;
-    const micros = Math.round(price * 1_000_000);
-    if (micros < 1 || micros > 1_000_000_000_000_000) continue;
+    if (micros === 0) continue;
     bestLiquidity = liquidity;
     best = BigInt(micros);
   }
-  return best;
+  return best ?? (incomplete ? undefined : null);
 }
 
 function bulkPoolQuotes(
-  payload: unknown,
+  payload: Record<string, unknown>,
   network: string,
   addresses: readonly string[],
 ): ReadonlyMap<string, bigint> {
-  const response = record(payload);
-  const data = response?.data;
-  const included = response?.included ?? [];
+  const data = payload.data;
+  const included = payload.included ?? [];
   if (
     !Array.isArray(data) ||
     data.length > addresses.length ||
@@ -141,7 +175,7 @@ function bulkPoolQuotes(
       return pool ? [pool] : [];
     });
     const price = bestPoolQuote(linked, network, address);
-    if (price !== undefined) prices.set(address, price);
+    if (typeof price === "bigint") prices.set(address, price);
   }
   return prices;
 }
@@ -159,7 +193,17 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-export function createGeckoTerminalPriceReader(now = () => Date.now()) {
+function retryAfterMs(headers: Headers): number {
+  const retry = headers.get("retry-after")?.trim();
+  if (!retry) return 0;
+  if (/^\d+(?:\.\d+)?$/u.test(retry)) return Number(retry) * 1_000;
+  const serverTime = Date.parse(headers.get("date") ?? "");
+  return (
+    Date.parse(retry) - (Number.isFinite(serverTime) ? serverTime : Date.now())
+  );
+}
+
+export function createGeckoTerminalPriceReader(now = elapsedTimeMs) {
   const cache = new Map<string, CacheEntry>();
   let queue: Promise<unknown> = Promise.resolve();
   let nextRequestAt = 0;
@@ -181,12 +225,12 @@ export function createGeckoTerminalPriceReader(now = () => Date.now()) {
     let oldest = Infinity;
     for (const address of addresses) {
       const key = `${network}:${address}`;
-      const attemptedAt = cache.get(key)?.attemptedAt ?? -1;
+      const attemptedAt = cache.get(key)?.attemptedAt;
       if (
-        (attemptedAt < 0 || at - attemptedAt >= QUOTE_REFRESH_MS) &&
+        (attemptedAt === undefined || at - attemptedAt >= QUOTE_REFRESH_MS) &&
         !hasFreshQuote(key, at)
       )
-        oldest = Math.min(oldest, attemptedAt);
+        oldest = Math.min(oldest, attemptedAt ?? -1);
     }
     return oldest;
   }
@@ -203,15 +247,17 @@ export function createGeckoTerminalPriceReader(now = () => Date.now()) {
     addresses: readonly string[],
     controller: AbortController,
     fetchImpl: typeof fetch,
+    observationTime: PriceObservationTime | undefined,
   ): Promise<void> {
     const signal = controller.signal;
     const result = queue.then(async () => {
+      const at = now();
       const tokens = addresses.filter(
-        (address) => !hasFreshQuote(`${network}:${address}`),
+        (address) => !hasFreshQuote(`${network}:${address}`, at),
       );
       if (tokens.length === 0) return;
-      if (signal.aborted || now() < blockedUntil) return;
-      await wait(nextRequestAt - now(), signal);
+      if (signal.aborted || at < blockedUntil) return;
+      await wait(nextRequestAt - at, signal);
       if (signal.aborted) return;
       const attemptedAt = now();
       nextRequestAt = attemptedAt + REQUEST_INTERVAL_MS;
@@ -243,13 +289,7 @@ export function createGeckoTerminalPriceReader(now = () => Date.now()) {
         response = await Promise.race([fetchPending, cancelled]);
         if (!response || signal.aborted || response.redirected) return;
         if (response.status === 429) {
-          const retry = response.headers.get("retry-after")?.trim();
-          const delay =
-            retry && /^\d+(?:\.\d+)?$/u.test(retry)
-              ? Number(retry) * 1_000
-              : retry
-                ? Date.parse(retry) - now()
-                : 0;
+          const delay = retryAfterMs(response.headers);
           blockedUntil =
             now() +
             Math.max(
@@ -258,7 +298,7 @@ export function createGeckoTerminalPriceReader(now = () => Date.now()) {
             );
           return;
         }
-        let payload: unknown;
+        let payload: Record<string, unknown> | undefined;
         if (response.status !== 404) {
           const type = response.headers.get("content-type") ?? "";
           const length = Number(response.headers.get("content-length"));
@@ -269,7 +309,7 @@ export function createGeckoTerminalPriceReader(now = () => Date.now()) {
           ) {
             return;
           }
-          payload = await readJsonBody(
+          const body = await readJsonBody(
             response,
             controller,
             MAX_BODY_BYTES,
@@ -278,24 +318,24 @@ export function createGeckoTerminalPriceReader(now = () => Date.now()) {
             },
           );
           consumed = true;
+          payload = record(body);
+          if (!payload || Object.hasOwn(payload, "errors")) return;
         }
         if (signal.aborted) return;
         const checkedAt = now();
         if (key && single) {
-          const price =
-            response.status === 404
-              ? undefined
-              : bestPoolQuote(record(payload)?.data, network, single);
-          remember(key, {
-            ...cache.get(key),
-            attemptedAt,
-            quote: { checkedAt, price },
-          });
+          const price = payload
+            ? bestPoolQuote(payload.data, network, single)
+            : null;
+          if (price !== undefined) {
+            remember(key, {
+              ...cache.get(key),
+              attemptedAt,
+              quote: { checkedAt, price: price ?? undefined, observationTime },
+            });
+          }
         } else {
-          const prices =
-            response.status === 404
-              ? undefined
-              : bulkPoolQuotes(payload, network, tokens);
+          const prices = payload && bulkPoolQuotes(payload, network, tokens);
           for (const address of tokens) {
             const key = `${network}:${address}`;
             const price = prices?.get(address);
@@ -304,8 +344,8 @@ export function createGeckoTerminalPriceReader(now = () => Date.now()) {
             remember(
               key,
               price === undefined
-                ? { attemptedAt: -1, ...prior, preferIndividual: true }
-                : { attemptedAt, quote: { checkedAt, price } },
+                ? { ...prior, preferIndividual: true }
+                : { attemptedAt, quote: { checkedAt, price, observationTime } },
             );
           }
           resolvedBulk = true;
@@ -326,16 +366,26 @@ export function createGeckoTerminalPriceReader(now = () => Date.now()) {
     return result;
   }
 
+  function retainedQuote(chain: Chain, address: string, at = now()) {
+    const quote = cache.get(
+      `${GECKO_TERMINAL_NETWORKS[chain]}:${address}`,
+    )?.quote;
+    return quote && at - quote.checkedAt < QUOTE_REUSE_MS ? quote : undefined;
+  }
+
   function retainedPrices(chain: Chain, addresses: readonly string[]) {
-    const network = GECKO_TERMINAL_NETWORKS[chain];
     const prices = new Map<string, bigint>();
     const at = now();
     for (const address of addresses) {
-      const quote = cache.get(`${network}:${address}`)?.quote;
-      if (quote?.price !== undefined && at - quote.checkedAt < QUOTE_REUSE_MS)
-        prices.set(address, quote.price);
+      const price = retainedQuote(chain, address, at)?.price;
+      if (price !== undefined) prices.set(address, price);
     }
     return prices;
+  }
+
+  function hasFreshMiss(chain: Chain, address: string): boolean {
+    const key = `${GECKO_TERMINAL_NETWORKS[chain]}:${address}`;
+    return hasFreshQuote(key) && cache.get(key)?.quote?.price === undefined;
   }
 
   async function readPrices(
@@ -343,15 +393,17 @@ export function createGeckoTerminalPriceReader(now = () => Date.now()) {
     addresses: readonly string[],
     signal: AbortSignal | undefined,
     fetchImpl: typeof fetch,
+    observationTime?: PriceObservationTime,
   ): Promise<ReadonlyMap<string, bigint>> {
     const network = GECKO_TERMINAL_NETWORKS[chain];
     const tokens = [...new Set(addresses)].filter((address) =>
       CONTRACT_ADDRESS.test(address),
     );
+    const at = now();
     const missing = tokens.filter(
-      (address) => !hasFreshQuote(`${network}:${address}`),
+      (address) => !hasFreshQuote(`${network}:${address}`, at),
     );
-    if (missing.length === 0 || signal?.aborted || now() < blockedUntil)
+    if (missing.length === 0 || signal?.aborted || at < blockedUntil)
       return retainedPrices(chain, tokens);
     const lastAttempt = (address: string) =>
       cache.get(`${network}:${address}`)?.attemptedAt ?? -1;
@@ -369,9 +421,13 @@ export function createGeckoTerminalPriceReader(now = () => Date.now()) {
     const timer = setTimeout(abort, READ_BUDGET_MS);
     const tryLookup = (addresses: readonly string[]) =>
       Promise.race([
-        lookup(network, addresses, controller, fetchImpl).catch(
-          () => undefined,
-        ),
+        lookup(
+          network,
+          addresses,
+          controller,
+          fetchImpl,
+          observationTime,
+        ).catch(() => undefined),
         cancelled,
       ]);
     try {
@@ -382,8 +438,9 @@ export function createGeckoTerminalPriceReader(now = () => Date.now()) {
         .slice(0, MAX_TOKENS_PER_REQUEST);
       const useBulk = bulk.length > 1;
       if (useBulk) await tryLookup(bulk);
+      const checkedAt = now();
       const unresolved = missing.filter(
-        (address) => !hasFreshQuote(`${network}:${address}`),
+        (address) => !hasFreshQuote(`${network}:${address}`, checkedAt),
       );
       const individualBudget = MAX_NEW_LOOKUPS_PER_READ - (useBulk ? 1 : 0);
       for (const address of unresolved.slice(0, individualBudget)) {
@@ -397,5 +454,11 @@ export function createGeckoTerminalPriceReader(now = () => Date.now()) {
     }
   }
 
-  return { oldestDueAttempt, readPrices, retainedPrices };
+  return {
+    hasFreshMiss,
+    oldestDueAttempt,
+    readPrices,
+    retainedPrices,
+    retainedQuote,
+  };
 }

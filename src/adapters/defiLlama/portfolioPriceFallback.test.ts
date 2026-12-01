@@ -128,7 +128,7 @@ test("publishes Robinhood native ETH first, then a current-only unverified quote
   assert.equal(called.length, 1);
   assert.deepEqual(
     current.entries.map((entry) => entry.phase),
-    ["priced", "missing"],
+    ["priced", "unobserved"],
   );
   assert.ok(enrich);
   const enriched = await enrich();
@@ -155,35 +155,47 @@ test("publishes Robinhood native ETH first, then a current-only unverified quote
   assert.deepEqual(nextCurrent.entries[1], enriched.entries[1]);
 });
 
-test("fallback applies shared Retry-After and returns promptly when an in-flight fetch ignores abort", async () => {
-  let clock = 30_000;
-  const { readPrices: read } = createGeckoTerminalPriceReader(() => clock);
-  let requests = 0;
-  const rateLimited = async () => {
-    requests += 1;
-    return new Response(null, {
-      status: 429,
-      headers: { "retry-after": "120" },
+test("fallback applies shared Retry-After and returns promptly when an in-flight fetch ignores abort", async (context) => {
+  const wallTime = 1_790_000_000_000;
+  context.mock.timers.enable({ apis: ["Date"], now: wallTime });
+  const serverDate = new Date(wallTime).toUTCString();
+  const retryDate = new Date(wallTime + 120_000).toUTCString();
+  for (const [retryAfter, date, deviceTime] of [
+    ["120", undefined, wallTime],
+    [retryDate, undefined, wallTime],
+    [retryDate, "invalid date", wallTime],
+    [retryDate, serverDate, wallTime - 60 * 60_000],
+  ] as const) {
+    context.mock.timers.setTime(deviceTime);
+    let clock = 30_000;
+    const { readPrices: read } = createGeckoTerminalPriceReader(() => clock);
+    let requests = 0;
+    const rateLimited = async () => {
+      requests += 1;
+      return new Response(null, {
+        status: 429,
+        headers: { "retry-after": retryAfter, ...(date ? { date } : {}) },
+      });
+    };
+    await read("bsc", [contract, missing], undefined, rateLimited);
+    clock += 119_000;
+    await read("avax", [missing], undefined, rateLimited);
+    assert.equal(requests, 1);
+    clock += 1_000;
+    const controller = new AbortController();
+    const readPending = read("bsc", [contract], controller.signal, async () => {
+      requests += 1;
+      controller.abort();
+      return new Promise(() => {});
     });
-  };
-  await read("bsc", [contract, missing], undefined, rateLimited);
-  clock += 119_000;
-  await read("avax", [missing], undefined, rateLimited);
-  assert.equal(requests, 1);
-  clock += 1_000;
-  const controller = new AbortController();
-  const readPending = read("bsc", [contract], controller.signal, async () => {
-    requests += 1;
-    controller.abort();
-    return new Promise(() => {});
-  });
-  assert.deepEqual(await readPending, new Map());
-  assert.equal(requests, 2);
+    assert.deepEqual(await readPending, new Map());
+    assert.equal(requests, 2);
+  }
 });
 
 test("an inconclusive bulk lookup yields to individual lookups on later refreshes", async (context) => {
   context.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
-  const { readPrices: read } = createGeckoTerminalPriceReader();
+  const { readPrices: read } = createGeckoTerminalPriceReader(() => Date.now());
   const third = `0x${"4".repeat(40)}`;
   const addresses = [contract, missing, third, `0x${"7".repeat(40)}`];
   const requests: string[] = [];
@@ -246,7 +258,9 @@ test("an inconclusive bulk lookup yields to individual lookups on later refreshe
 test("one bulk response covers a full fallback batch throughout regular refreshes", async (context) => {
   context.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
   for (const count of [5, 16]) {
-    const { readPrices: read } = createGeckoTerminalPriceReader();
+    const { readPrices: read } = createGeckoTerminalPriceReader(() =>
+      Date.now(),
+    );
     const addresses = Array.from(
       { length: count },
       (_, index) => `0x${(index + 1).toString(16).padStart(40, "0")}`,
@@ -298,7 +312,9 @@ test("one bulk response covers a full fallback batch throughout regular refreshe
 
 test("a failed fallback refresh keeps its eligible quote and a definitive miss clears it", async () => {
   let now = 0;
-  const { readPrices: read } = createGeckoTerminalPriceReader(() => now);
+  const { hasFreshMiss, readPrices: read } = createGeckoTerminalPriceReader(
+    () => now,
+  );
   const transport = async () =>
     Response.json({
       data: [pool("robinhood", `0x${"5".repeat(40)}`, contract, 40_000, "2.5")],
@@ -312,10 +328,67 @@ test("a failed fallback refresh keeps its eligible quote and a definitive miss c
   );
   assert.equal(temporaryFailure.get(contract), 2_500_000n);
   now += 6_500;
+  const lowLiquidity = pool(
+    "robinhood",
+    `0x${"6".repeat(40)}`,
+    contract,
+    5_000,
+    "2.5",
+  );
+  const invalidPrice = pool(
+    "robinhood",
+    `0x${"7".repeat(40)}`,
+    contract,
+    40_000,
+    "invalid",
+  );
+  const malformed = await quote(async () =>
+    Response.json({ data: [lowLiquidity, invalidPrice] }),
+  );
+  assert.equal(malformed.get(contract), 2_500_000n);
+  assert.equal(hasFreshMiss("robinhood", contract), false);
+  now += 6_500;
   assert.equal(
     (await quote(async () => new Response(null, { status: 404 }))).size,
     0,
   );
+  assert.equal(hasFreshMiss("robinhood", contract), true);
+});
+
+test("pool quotes age through sleep and stay expired through clock corrections", async (context) => {
+  const start = 1_790_000_000_000;
+  let elapsed = 0;
+  context.mock.timers.enable({ apis: ["Date"], now: start });
+  context.mock.method(performance, "now", () => elapsed);
+  const reader = createGeckoTerminalPriceReader();
+  const quote = await reader.readPrices(
+    "robinhood",
+    [contract],
+    undefined,
+    async () =>
+      Response.json({
+        data: [
+          pool("robinhood", `0x${"5".repeat(40)}`, contract, 40_000, "2.5"),
+        ],
+      }),
+  );
+  assert.equal(quote.get(contract), 2_500_000n);
+
+  context.mock.timers.setTime(start + 60 * 60_000);
+  assert.equal(
+    reader.retainedPrices("robinhood", [contract]).get(contract),
+    2_500_000n,
+  );
+
+  elapsed = 60 * 60_000;
+  context.mock.timers.setTime(start + 1_000);
+  assert.equal(reader.retainedPrices("robinhood", [contract]).size, 0);
+  context.mock.timers.setTime(start - 60 * 60_000);
+  assert.equal(reader.retainedPrices("robinhood", [contract]).size, 0);
+  await reader.readPrices("robinhood", [contract], undefined, async () =>
+    Response.json({ data: [] }),
+  );
+  assert.equal(reader.hasFreshMiss("robinhood", contract), true);
 });
 
 test("fills only a missing token quote on a DefiLlama-supported network", async () => {

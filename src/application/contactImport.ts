@@ -14,10 +14,6 @@ export interface ContactImportPreview {
   readonly wouldExceedCapacity: boolean;
 }
 
-function sameLabel(left: string, right: string): boolean {
-  return left.toLocaleLowerCase() === right.toLocaleLowerCase();
-}
-
 /**
  * Turns a fully parsed archive into new local contacts. Imported IDs and
  * attestations are intentionally not accepted; every inserted contact receives
@@ -89,15 +85,4 @@ export function contactImportSummary(preview: ContactImportPreview): string {
     return `${preview.candidates.length} new contacts will be added. ${preview.duplicateCount} duplicate${preview.duplicateCount === 1 ? "" : "s"} will be skipped.`;
   }
   return `${preview.candidates.length} new contact${preview.candidates.length === 1 ? "" : "s"} will be added.`;
-}
-
-export function importedContactConflicts(
-  contact: Contact,
-  others: readonly Contact[],
-): boolean {
-  return others.some(
-    (other) =>
-      contactAddressKey(other.address) === contactAddressKey(contact.address) ||
-      sameLabel(other.label, contact.label),
-  );
 }

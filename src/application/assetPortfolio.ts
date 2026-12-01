@@ -41,7 +41,7 @@ const TOKEN_READ_CONCURRENCY = 4;
 const TOKEN_REFRESH_BUDGET_MS = 30_000;
 export const ASSET_PORTFOLIO_MAX_TOKEN_READS_PER_CHAIN = 32;
 /** A viewport may promote only one bounded page of known local asset IDs. */
-export const ASSET_PORTFOLIO_MAX_REQUESTED_ASSET_IDS = 32;
+const ASSET_PORTFOLIO_MAX_REQUESTED_ASSET_IDS = 32;
 
 export type AssetBalanceState<Snapshot> =
   | Readonly<{ phase: "ready"; snapshot: Snapshot }>
@@ -160,6 +160,23 @@ function readTime(nowMs: () => number): number {
     fail("invalid-clock");
   }
   return value;
+}
+
+export function normalizeRequestedAssetIds(
+  assetIds: readonly string[],
+): readonly string[] {
+  const unique = new Set<string>();
+  for (const assetId of assetIds) {
+    if (
+      typeof assetId !== "string" ||
+      assetId.length === 0 ||
+      assetId.length > 256
+    )
+      continue;
+    unique.add(assetId);
+    if (unique.size === ASSET_PORTFOLIO_MAX_REQUESTED_ASSET_IDS) break;
+  }
+  return Object.freeze([...unique]);
 }
 
 /**

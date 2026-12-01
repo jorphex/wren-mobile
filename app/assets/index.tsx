@@ -30,7 +30,11 @@ import {
   filterAssetInventorySections,
   sortAssetInventoryRows,
 } from "../../src/application/assetInventoryPresentation";
-import { createAssetPricePresentation } from "../../src/application/assetPricePresentation";
+import {
+  createAssetPricePresentation,
+  indexAssetPortfolioPrices,
+} from "../../src/application/assetPricePresentation";
+import type { EnabledChainAssetPortfolio } from "../../src/application/enabledAssetPortfolios";
 import {
   assetPortfolioCachedEvidenceKind,
   useAssetPortfolio,
@@ -139,6 +143,7 @@ export default function AssetsScreen() {
   const allPortfolio =
     "portfolio" in allAssets ? allAssets.portfolio : undefined;
   const allPrices = useEnabledAssetPortfolioPrices(
+    database,
     allPortfolio?.account ? allPortfolio.chains : undefined,
     scope === "all",
   );
@@ -159,64 +164,34 @@ export default function AssetsScreen() {
     (prices.phase === "ready" || prices.phase === "loading") &&
       prices.refreshFailed === true,
   );
-  const priceSnapshot =
+  const priceChains =
     prices.phase === "ready" || prices.phase === "loading"
-      ? prices.snapshot
+      ? prices.snapshot?.chains
       : undefined;
-  const pricesByAssetId = useMemo(
-    () =>
-      new Map(
-        priceSnapshot?.chains.flatMap((chain) => [
-          ...(chain.nativeEntry
-            ? ([[chain.nativeEntry.assetId, chain.nativeEntry]] as const)
-            : []),
-          ...chain.assets.flatMap((asset) =>
-            asset.phase === "observed"
-              ? ([[asset.assetId, asset.entry]] as const)
-              : [],
-          ),
-        ]) ?? [],
-      ),
-    [priceSnapshot],
+  const allPriceChains =
+    allPrices.phase === "ready" || allPrices.phase === "loading"
+      ? allPrices.chains
+      : undefined;
+  const pricesByChain = useMemo(
+    () => indexAssetPortfolioPrices(priceChains),
+    [priceChains],
   );
+  const allPricesByChain = useMemo(
+    () => indexAssetPortfolioPrices(allPriceChains),
+    [allPriceChains],
+  );
+  const requestedPriceIds =
+    prices.phase === "loading" ? prices.requestedAssetIds : undefined;
+  const requestedAllPriceIds =
+    allPrices.phase === "loading" ? allPrices.requestedAssetIds : undefined;
   const requestedPriceAssetIds = useMemo(
-    () => new Set(prices.phase === "loading" ? prices.requestedAssetIds : []),
-    [prices],
+    () => new Set(requestedPriceIds),
+    [requestedPriceIds],
   );
   const requestedAllPriceAssetIds = useMemo(
-    () =>
-      new Set(allPrices.phase === "loading" ? allPrices.requestedAssetIds : []),
-    [allPrices],
+    () => new Set(requestedAllPriceIds),
+    [requestedAllPriceIds],
   );
-  const allPricesByChain = useMemo(() => {
-    const result = new Map<
-      string,
-      ReadonlyMap<string, AssetPortfolioPriceEntry>
-    >();
-    const chains =
-      allPrices.phase === "ready"
-        ? allPrices.chains
-        : allPrices.phase === "loading"
-          ? allPrices.chains
-          : undefined;
-    if (!chains) return result;
-    for (const chain of chains) {
-      result.set(
-        chain.chainId,
-        new Map([
-          ...(chain.nativeEntry
-            ? ([[chain.nativeEntry.assetId, chain.nativeEntry]] as const)
-            : []),
-          ...chain.assets.flatMap((asset) =>
-            asset.phase === "observed"
-              ? ([[asset.assetId, asset.entry]] as const)
-              : [],
-          ),
-        ]),
-      );
-    }
-    return result;
-  }, [allPrices]);
   const networkName = viewChain
     ? networkPresentationName(viewChain.id, viewChain.name)
     : assets.portfolio
@@ -310,199 +285,32 @@ export default function AssetsScreen() {
     [requestVisibleAssetIds],
   );
 
-  const quoteFor = useCallback(
-    (
-      assetId: string,
-      balanceBaseUnits: bigint | undefined,
-      decimals: number,
-    ): AssetInventoryQuote =>
-      quoteFromEntries(
-        pricesByAssetId,
-        requestedPriceAssetIds.has(assetId),
-        assetId,
-        balanceBaseUnits,
-        decimals,
+  const homeRows = useMemo(() => {
+    if (!portfolio?.account) return [];
+    return sortAssetInventoryRows(
+      assetInventoryRows(
+        portfolio,
+        networkName,
+        pricesByChain.get(portfolio.chain.id),
+        requestedPriceAssetIds,
       ),
-    [pricesByAssetId, requestedPriceAssetIds],
-  );
-
-  const homeRows = useMemo<readonly AssetInventoryRow[]>(() => {
-    if (assets.phase !== "ready" || !assets.portfolio.account) return [];
-    const chain = assets.portfolio.chain;
-    const nativeBalanceBaseUnits =
-      assets.portfolio.nativeBalance.phase === "ready"
-        ? assets.portfolio.nativeBalance.snapshot.balance.baseUnits
-        : undefined;
-    const nativeQuote = quoteFor(
-      `${chain.id}/native`,
-      nativeBalanceBaseUnits,
-      chain.nativeCurrency.decimals,
     );
-    const rows: AssetInventoryRow[] = [
-      Object.freeze({
-        key: `${chain.id}/native`,
-        amount:
-          assets.portfolio.nativeBalance.phase === "ready"
-            ? formatAssetAmount(
-                assets.portfolio.nativeBalance.snapshot.balance.baseUnits,
-                chain.nativeCurrency.decimals,
-                chain.nativeCurrency.symbol,
-                4,
-              )
-            : "Unavailable",
-        balanceBaseUnits: nativeBalanceBaseUnits,
-        chainId: chain.id,
-        decimals: chain.nativeCurrency.decimals,
-        name: chain.nativeCurrency.name,
-        native: true,
-        network: networkName,
-        quote: nativeQuote.quote,
-        searchTerms: Object.freeze([
-          chain.nativeCurrency.name,
-          chain.nativeCurrency.symbol,
-          networkName,
-        ]),
-        symbol: chain.nativeCurrency.symbol,
-        totalUsdMicros: nativeQuote.totalUsdMicros,
-        unverified: false,
-      }),
-      ...assets.portfolio.tokens.map((token) => {
-        const { balance } = token;
-        const definition = assetPortfolioTokenDefinition(token);
-        const balanceBaseUnits =
-          balance.phase === "ready" ? balance.snapshot.baseUnits : undefined;
-        const tokenQuote = quoteFor(
-          definition.assetId,
-          balanceBaseUnits,
-          definition.decimals,
-        );
-        return Object.freeze({
-          key: definition.assetId,
-          amount:
-            balance.phase === "ready"
-              ? formatAssetAmount(
-                  balance.snapshot.baseUnits,
-                  definition.decimals,
-                  definition.symbol,
-                  4,
-                )
-              : "Unavailable",
-          balanceBaseUnits,
-          chainId: definition.chainId,
-          contractAddress: definition.contractAddress,
-          decimals: definition.decimals,
-          name: definition.name,
-          native: false,
-          network: networkName,
-          quote: tokenQuote.quote,
-          searchTerms: Object.freeze([
-            definition.name,
-            definition.symbol,
-            networkName,
-          ]),
-          symbol: definition.symbol,
-          totalUsdMicros: tokenQuote.totalUsdMicros,
-          unverified: token.record !== undefined,
-        });
-      }),
-    ];
-    return sortAssetInventoryRows(rows);
-  }, [assets, networkName, quoteFor]);
+  }, [portfolio, networkName, pricesByChain, requestedPriceAssetIds]);
 
-  const allRows = useMemo<readonly AssetInventoryRow[]>(() => {
+  const allRows = useMemo(() => {
     if (!allPortfolio?.account) return [];
     return sortAssetInventoryRows(
-      allPortfolio.chains.flatMap((chainPortfolio) => {
-        const chain = chainPortfolio.chain;
-        const network = networkPresentationName(chain.id, chain.name);
-        const entries =
-          allPricesByChain.get(chain.id) ??
-          new Map<string, AssetPortfolioPriceEntry>();
-        const nativeBalanceBaseUnits =
-          chainPortfolio.nativeBalance.phase === "ready"
-            ? chainPortfolio.nativeBalance.snapshot.balance.baseUnits
-            : undefined;
-        const nativeQuote = quoteFromEntries(
-          entries,
-          requestedAllPriceAssetIds.has(`${chain.id}/native`),
-          `${chain.id}/native`,
-          nativeBalanceBaseUnits,
-          chain.nativeCurrency.decimals,
-        );
-        const rows: AssetInventoryRow[] = [
-          Object.freeze({
-            key: `${chain.id}/native`,
-            amount:
-              chainPortfolio.nativeBalance.phase === "ready"
-                ? formatAssetAmount(
-                    chainPortfolio.nativeBalance.snapshot.balance.baseUnits,
-                    chain.nativeCurrency.decimals,
-                    chain.nativeCurrency.symbol,
-                    4,
-                  )
-                : "Unavailable",
-            balanceBaseUnits: nativeBalanceBaseUnits,
-            chainId: chain.id,
-            decimals: chain.nativeCurrency.decimals,
-            name: chain.nativeCurrency.name,
-            native: true,
-            network,
-            quote: nativeQuote.quote,
-            searchTerms: Object.freeze([
-              chain.nativeCurrency.name,
-              chain.nativeCurrency.symbol,
-              network,
-            ]),
-            symbol: chain.nativeCurrency.symbol,
-            totalUsdMicros: nativeQuote.totalUsdMicros,
-            unverified: false,
-          }),
-          ...chainPortfolio.tokens.map((token) => {
-            const { balance } = token;
-            const definition = assetPortfolioTokenDefinition(token);
-            const balanceBaseUnits =
-              balance.phase === "ready"
-                ? balance.snapshot.baseUnits
-                : undefined;
-            const tokenQuote = quoteFromEntries(
-              entries,
-              requestedAllPriceAssetIds.has(definition.assetId),
-              definition.assetId,
-              balanceBaseUnits,
-              definition.decimals,
-            );
-            return Object.freeze({
-              key: definition.assetId,
-              amount:
-                balance.phase === "ready"
-                  ? formatAssetAmount(
-                      balance.snapshot.baseUnits,
-                      definition.decimals,
-                      definition.symbol,
-                      4,
-                    )
-                  : "Unavailable",
-              balanceBaseUnits,
-              chainId: definition.chainId,
-              contractAddress: definition.contractAddress,
-              decimals: definition.decimals,
-              name: definition.name,
-              native: false,
-              network,
-              quote: tokenQuote.quote,
-              searchTerms: Object.freeze([
-                definition.name,
-                definition.symbol,
-                network,
-              ]),
-              symbol: definition.symbol,
-              totalUsdMicros: tokenQuote.totalUsdMicros,
-              unverified: token.record !== undefined,
-            });
-          }),
-        ];
-        return rows;
-      }),
+      allPortfolio.chains.flatMap((chainPortfolio) =>
+        assetInventoryRows(
+          chainPortfolio,
+          networkPresentationName(
+            chainPortfolio.chain.id,
+            chainPortfolio.chain.name,
+          ),
+          allPricesByChain.get(chainPortfolio.chain.id),
+          requestedAllPriceAssetIds,
+        ),
+      ),
     );
   }, [allPortfolio, allPricesByChain, requestedAllPriceAssetIds]);
 
@@ -968,14 +776,104 @@ export default function AssetsScreen() {
   );
 }
 
+function assetInventoryRows(
+  { chain, nativeBalance, tokens }: EnabledChainAssetPortfolio,
+  network: string,
+  entries: ReadonlyMap<string, AssetPortfolioPriceEntry> | undefined,
+  requestedAssetIds: ReadonlySet<string>,
+): readonly AssetInventoryRow[] {
+  const nativeAssetId = `${chain.id}/native`;
+  const nativeBalanceBaseUnits =
+    nativeBalance.phase === "ready"
+      ? nativeBalance.snapshot.balance.baseUnits
+      : undefined;
+  const nativeQuote = quoteFromEntries(
+    entries,
+    requestedAssetIds.has(nativeAssetId),
+    nativeAssetId,
+    nativeBalanceBaseUnits,
+    chain.nativeCurrency.decimals,
+  );
+  return [
+    Object.freeze({
+      key: nativeAssetId,
+      amount:
+        nativeBalance.phase === "ready"
+          ? formatAssetAmount(
+              nativeBalance.snapshot.balance.baseUnits,
+              chain.nativeCurrency.decimals,
+              chain.nativeCurrency.symbol,
+              4,
+            )
+          : "Unavailable",
+      balanceBaseUnits: nativeBalanceBaseUnits,
+      chainId: chain.id,
+      decimals: chain.nativeCurrency.decimals,
+      name: chain.nativeCurrency.name,
+      native: true,
+      network,
+      quote: nativeQuote.quote,
+      searchTerms: Object.freeze([
+        chain.nativeCurrency.name,
+        chain.nativeCurrency.symbol,
+        network,
+      ]),
+      symbol: chain.nativeCurrency.symbol,
+      totalUsdMicros: nativeQuote.totalUsdMicros,
+      unverified: false,
+    }),
+    ...tokens.map((token) => {
+      const { balance } = token;
+      const definition = assetPortfolioTokenDefinition(token);
+      const balanceBaseUnits =
+        balance.phase === "ready" ? balance.snapshot.baseUnits : undefined;
+      const tokenQuote = quoteFromEntries(
+        entries,
+        requestedAssetIds.has(definition.assetId),
+        definition.assetId,
+        balanceBaseUnits,
+        definition.decimals,
+      );
+      return Object.freeze({
+        key: definition.assetId,
+        amount:
+          balance.phase === "ready"
+            ? formatAssetAmount(
+                balance.snapshot.baseUnits,
+                definition.decimals,
+                definition.symbol,
+                4,
+              )
+            : "Unavailable",
+        balanceBaseUnits,
+        chainId: definition.chainId,
+        contractAddress: definition.contractAddress,
+        decimals: definition.decimals,
+        name: definition.name,
+        native: false,
+        network,
+        quote: tokenQuote.quote,
+        searchTerms: Object.freeze([
+          definition.name,
+          definition.symbol,
+          network,
+        ]),
+        symbol: definition.symbol,
+        totalUsdMicros: tokenQuote.totalUsdMicros,
+        unverified: token.record !== undefined,
+      });
+    }),
+  ];
+}
+
 function quoteFromEntries(
-  entries: ReadonlyMap<string, AssetPortfolioPriceEntry>,
+  entries: ReadonlyMap<string, AssetPortfolioPriceEntry> | undefined,
   loading: boolean,
   assetId: string,
   balanceBaseUnits: bigint | undefined,
   decimals: number,
 ): AssetInventoryQuote {
-  const entry = entries.get(assetId);
+  const entry = entries?.get(assetId);
   if (entry?.phase === "priced" && balanceBaseUnits !== undefined) {
     const presentation = createAssetPricePresentation({
       balanceBaseUnits,

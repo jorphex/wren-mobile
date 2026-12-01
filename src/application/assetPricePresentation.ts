@@ -1,5 +1,27 @@
-const USD_MICROS = 1_000_000n;
+import type { AssetPortfolioPriceEntry } from "../domain/assetPortfolioPrice";
+import type { Eip155ChainId } from "../domain/chain";
+import type { BatchedAssetPortfolioPriceSnapshot } from "./assetPortfolioPriceBatches";
+
 const BASIS_POINTS_PER_ONE_HUNDRED_PERCENT = 10_000n;
+
+export function indexAssetPortfolioPrices(
+  chains: BatchedAssetPortfolioPriceSnapshot["chains"] | undefined,
+): ReadonlyMap<Eip155ChainId, ReadonlyMap<string, AssetPortfolioPriceEntry>> {
+  const byChain = new Map<
+    Eip155ChainId,
+    ReadonlyMap<string, AssetPortfolioPriceEntry>
+  >();
+  for (const chain of chains ?? []) {
+    const entries = new Map<string, AssetPortfolioPriceEntry>();
+    if (chain.nativeQuote)
+      entries.set(chain.nativeQuote.assetId, chain.nativeQuote.entry);
+    for (const asset of chain.assets) {
+      if (asset.phase === "observed") entries.set(asset.assetId, asset.entry);
+    }
+    byChain.set(chain.chainId, entries);
+  }
+  return byChain;
+}
 
 export interface NativeAssetPricePresentation {
   readonly unitPrice: string;
@@ -132,7 +154,3 @@ export function convertUsdMicrosToNativeBaseUnits(input: {
     input.nativePriceUsdMicros,
   );
 }
-
-export const createNativeAssetPricePresentation = createAssetPricePresentation;
-
-export { USD_MICROS };
