@@ -1,13 +1,14 @@
 import type { SQLiteDatabase } from "expo-sqlite";
 
 import { nativeVault } from "../adapters/nativeVault/vault";
-import { findReviewedTokenCatalogEntry } from "../domain/reviewedTokenCatalog";
 import {
   executeAndSubmitContractCall,
   type ProductionTransactionOptions,
 } from "./transactionExecutionRuntime.native";
 import {
   allowanceConfigFingerprint,
+  approvalRevocationCall,
+  canReviewTokenApproval,
   checkTokenAllowance,
   readObservedTokenApproval,
   type ObservedTokenApproval,
@@ -15,7 +16,7 @@ import {
 
 const activeAccounts = new Set<string>();
 
-/** Revoke only the exact locally observed spender, through ordinary protected contract review. */
+/** Revoke an observed permission through the existing protected contract review. */
 export async function revokeObservedTokenApproval(
   database: SQLiteDatabase,
   candidate: ObservedTokenApproval,
@@ -36,29 +37,29 @@ export async function revokeObservedTokenApproval(
         !current.chain.enabled ||
         current.selectedChainId !== candidate.chainId ||
         allowanceConfigFingerprint(current.chain) !== fingerprint ||
-        !["eip155:1", "eip155:8453", "eip155:11155111"].includes(
-          current.chain.id,
-        ) ||
         status.qualificationBuild !== true ||
         status.canSignContractCall !== true ||
-        !findReviewedTokenCatalogEntry(current.chain.id, current.entry.token)
+        !canReviewTokenApproval(current.entry)
       )
         throw new Error("Approval review unavailable");
     };
     await assertCurrent();
-    const checked = await checkTokenAllowance(
-      database,
-      candidate,
-      options.signal,
-    );
-    if (
-      checked.phase !== "current" ||
-      checked.amount === 0n ||
-      checked.configFingerprint !== fingerprint
-    )
-      throw new Error("Allowance unavailable or already zero");
-    await assertCurrent();
-    const data = `0x095ea7b3${candidate.spender.slice(2).toLowerCase().padStart(64, "0")}${"0".repeat(64)}`;
+    const assertPermission = async () => {
+      const checked = await checkTokenAllowance(
+        database,
+        candidate,
+        options.signal,
+      );
+      if (
+        checked.phase !== "current" ||
+        checked.amount === 0n ||
+        checked.configFingerprint !== fingerprint
+      )
+        throw new Error("Approval unavailable or already revoked");
+      await assertCurrent();
+    };
+    await assertPermission();
+    const call = approvalRevocationCall(initial.entry);
     return await executeAndSubmitContractCall(
       database,
       {
@@ -73,15 +74,14 @@ export async function revokeObservedTokenApproval(
           from: initial.account.address,
           chainId: `0x${BigInt(candidate.chainId.slice(7)).toString(16)}`,
           atomicRequired: false,
-          calls: [{ to: candidate.token, data, value: "0x0" }],
+          calls: [{ ...call, value: "0x0" }],
         },
       ],
       {
         ...options,
         beforeNativeSigning: async () => {
-          await assertCurrent();
           await options.beforeNativeSigning?.();
-          await assertCurrent();
+          await assertPermission();
         },
       },
     );

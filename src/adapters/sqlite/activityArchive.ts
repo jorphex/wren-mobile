@@ -217,21 +217,18 @@ export async function clearCompletedActivityHistory(
       }
     }
     await transaction.runAsync("DELETE FROM outbound_target_memory");
-    // These are local presentation records, not signed-recovery or network
-    // authority. Keep incoming cursors so an explicit privacy clear does not
-    // immediately repopulate the same historical log range.
-    // Both supplemental projections are settled, local presentation rows.
-    // Count them with transaction rows so confirmation/result copy never
-    // suggests that only transaction-operation records were removed. Keep
-    // incoming cursors: a privacy clear must not immediately rediscover the
-    // exact range it just removed.
+    // Count settled presentation rows in the privacy clear. Retain incoming
+    // cursors so automatic refresh does not immediately repopulate them.
     const walletConnect = await transaction.runAsync(
       "DELETE FROM wallet_connect_request_events",
     );
     const incoming = await transaction.runAsync(
       "DELETE FROM incoming_erc20_activity",
     );
+    const onchain = await transaction.runAsync("DELETE FROM onchain_activity");
     if (
+      !Number.isSafeInteger(onchain.changes) ||
+      onchain.changes < 0 ||
       !Number.isSafeInteger(walletConnect.changes) ||
       walletConnect.changes < 0 ||
       !Number.isSafeInteger(incoming.changes) ||
@@ -239,7 +236,7 @@ export async function clearCompletedActivityHistory(
     ) {
       throw new Error("Activity presentation clear count is unavailable");
     }
-    cleared += walletConnect.changes + incoming.changes;
+    cleared += walletConnect.changes + incoming.changes + onchain.changes;
     await clearRecentRecipientsInTransaction(transaction);
   });
   notifyRecentRecipientsChanged();

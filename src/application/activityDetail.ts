@@ -1,4 +1,9 @@
 import type { SQLiteDatabase } from "expo-sqlite";
+import { Transaction } from "ethers";
+import {
+  namedActivityCall,
+  type OnchainAction,
+} from "../domain/onchainActivity";
 
 import { computeRpcConfigFingerprint, RpcRouter } from "../adapters/rpc/router";
 import {
@@ -54,6 +59,7 @@ export type ActivityDetailChainAvailability =
 /** Public detail combines local transaction facts with separately labeled RPC evidence. */
 export interface ActivityDetail {
   readonly local: TransactionInspectorLocalFacts;
+  readonly action?: OnchainAction;
   readonly chain: Readonly<{
     readonly id: `eip155:${string}`;
     readonly name: string;
@@ -234,8 +240,18 @@ function detail(
   activity: TransactionActivity | null,
   balanceChanges?: ReceiptBalanceChanges,
 ): ActivityDetail {
+  const action =
+    local.kind === "contract-call"
+      ? namedActivityCall(
+          operation.chainId,
+          local.to,
+          Transaction.from(operation.unsignedTransaction).data,
+          local.nativeValueBaseUnits,
+        )
+      : undefined;
   return Object.freeze({
     local,
+    ...(action && { action }),
     chain: Object.freeze({
       id: operation.chainId,
       name: chain?.name ?? operation.chainId,

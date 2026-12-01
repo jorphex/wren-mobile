@@ -15,6 +15,8 @@ import { useAccountProfiles } from "../../src/application/useAccountProfiles";
 import { useActivityTimeline } from "../../src/application/useActivityTimeline";
 import { refreshConfiguredIncomingErc20Activity } from "../../src/application/incomingErc20Activity";
 import { createIncomingActivityRefresh } from "../../src/application/incomingActivityRefresh";
+import { useOnchainHistorySearch } from "../../src/application/useOnchainHistorySearch";
+import { OnchainHistorySearch } from "../../src/components/activity/OnchainHistorySearch";
 import { ActivityScreen } from "../../src/components/activity/ActivityScreen";
 import { useWrenFocusEffect } from "../../src/components/useWrenFocusEffect";
 import { useBalancePrivacyPresentation } from "../../src/components/assets/useBalancePrivacyPresentation";
@@ -74,6 +76,13 @@ export default function ActivityRoute() {
     NO_BALANCE_PRIVACY_SCOPES,
   );
   const refreshTimeline = timeline.refresh;
+  const selectedChain = chains.snapshot?.selected;
+  const history = useOnchainHistorySearch(
+    database,
+    selectedAccount ?? undefined,
+    selectedChain,
+    refreshTimeline,
+  );
   const mountedRef = useRef(true);
   const focusedRef = useRef(false);
   const appActiveRef = useRef(AppState.currentState === "active");
@@ -199,6 +208,7 @@ export default function ActivityRoute() {
     const candidates = clearCandidates;
     clearAction.run(async () => {
       if (!isInteractive()) return;
+      history.reset();
       setClearing(true);
       try {
         const result = await clearCompletedActivityHistory(
@@ -207,7 +217,8 @@ export default function ActivityRoute() {
             .filter(
               (entry) =>
                 entry.kind !== "walletconnect-request" &&
-                entry.kind !== "incoming-erc20",
+                entry.kind !== "incoming-erc20" &&
+                entry.kind !== "onchain",
             )
             .map((entry) => ({
               operationId: entry.operationId,
@@ -243,6 +254,7 @@ export default function ActivityRoute() {
     clearing,
     database,
     isInteractive,
+    history,
     refreshTimeline,
   ]);
 
@@ -262,6 +274,18 @@ export default function ActivityRoute() {
             }
           : {})}
         networkHistory={networkHistory}
+        historySearch={
+          selectedAccount && selectedChain?.enabled ? (
+            <OnchainHistorySearch
+              history={history}
+              networkName={networkPresentationName(
+                selectedChain.id,
+                selectedChain.name,
+              )}
+              disabled={clearing}
+            />
+          ) : undefined
+        }
         incomingUnavailable={incomingUnavailable}
         onOpenNetworkHistory={(url) => {
           if (
@@ -280,15 +304,24 @@ export default function ActivityRoute() {
         onClear={clear}
         onOpen={(operationId) =>
           void navigateOnce(
-            operationId.startsWith("inc20:")
+            operationId.startsWith("onchain:")
               ? {
-                  pathname: "/activity/received/[receiptId]" as const,
-                  params: { receiptId: operationId },
+                  pathname: "/activity/outside/[observationId]" as const,
+                  params: {
+                    observationId: operationId
+                      .slice("onchain:".length)
+                      .replace("/", "-"),
+                  },
                 }
-              : {
-                  pathname: "/activity/[operationId]" as const,
-                  params: { operationId },
-                },
+              : operationId.startsWith("inc20:")
+                ? {
+                    pathname: "/activity/received/[receiptId]" as const,
+                    params: { receiptId: operationId },
+                  }
+                : {
+                    pathname: "/activity/[operationId]" as const,
+                    params: { operationId },
+                  },
           )
         }
         onRefresh={() => void refresh()}
@@ -299,7 +332,7 @@ export default function ActivityRoute() {
       />
       <WrenReviewOverlay
         confirmLabel="Clear local records"
-        consequence="Deletes eligible local transfer or review records for this account, including records hidden by filters. Also clears received-token records, app-request records, and recent-recipient memory for every account on this device. Pending work and on-chain history stay unchanged."
+        consequence="Deletes eligible local transfer or review records for this account, including records hidden by filters. Also clears received-token, app-request and onchain search records, plus recent-recipient memory for every account on this device. Pending work and on-chain history stay unchanged."
         kind="destructive"
         onCancel={() => setClearCandidates(undefined)}
         onConfirm={confirmClear}

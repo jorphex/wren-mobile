@@ -15,7 +15,7 @@ export interface ActivityListFilters {
   readonly chainId: "all" | `eip155:${string}`;
   /** Archive is a local visibility state, never a network-history assertion. */
   readonly visibility: "current" | "archived";
-  /** Searches only durable identifier/address fields, never rendered copy. */
+  /** Searches identifiers, addresses and recognized action names. */
   readonly query: string;
 }
 
@@ -126,6 +126,17 @@ function searchableFields(entry: ActivityTimelineEntry): readonly string[] {
       entry.accountAddress,
     ]);
   }
+  if (entry.kind === "onchain") {
+    return [
+      entry.chainId,
+      entry.accountAddress,
+      entry.transactionHash,
+      entry.from,
+      entry.to ?? "",
+      entry.action,
+      "Outside Wren",
+    ];
+  }
   if (entry.kind === "incoming-erc20") {
     return Object.freeze([
       entry.operationId,
@@ -146,15 +157,12 @@ function searchableFields(entry: ActivityTimelineEntry): readonly string[] {
     entry.chainId,
     entry.from,
     recipient,
+    ...(entry.kind === "contract-call" && entry.action ? [entry.action] : []),
     ...(entry.transactionHash === null ? [] : [entry.transactionHash]),
   ]);
 }
 
-/**
- * A deliberately small local-only filter. Query matching is constrained to
- * persisted identifier/address fields so user-entered text is never
- * matched against descriptive network copy or RPC-derived content.
- */
+/** Search the entries already loaded by the timeline. */
 export function filterActivityEntries(
   entries: readonly ActivityTimelineEntry[],
   archivedOperationIds: ReadonlySet<string>,
@@ -189,7 +197,8 @@ export function filterActivityEntries(
 export function canClearActivityEntry(entry: ActivityTimelineEntry): boolean {
   if (
     entry.kind === "walletconnect-request" ||
-    entry.kind === "incoming-erc20"
+    entry.kind === "incoming-erc20" ||
+    entry.kind === "onchain"
   ) {
     return true;
   }

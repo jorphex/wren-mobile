@@ -114,6 +114,7 @@ function valueLabel(
   entry: ActivityTimelineEntry,
   valuesHidden: boolean,
 ): string {
+  if (entry.kind === "onchain" && entry.valueBaseUnits === 0n) return "";
   if (valuesHidden) return "Amount hidden";
   if (entry.kind === "incoming-erc20") {
     return activityTokenAmountLabel({
@@ -160,12 +161,13 @@ function identityLabel(entry: ActivityTimelineEntry): string {
               : "WalletConnect account";
   }
   if (entry.kind === "incoming-erc20") return "Token received";
+  if (entry.kind === "onchain") return entry.action;
   if (entry.kind === "native-transfer") return "Send";
   if (entry.kind === "erc20-transfer") return "Send";
   if (entry.kind === "eip7702-revocation") return "Delegation revocation";
   if (entry.kind === "earn-workflow-step") return "Earn step";
   if (entry.kind === "contract-deployment") return "Contract deployment";
-  return "Contract call";
+  return entry.action ?? "Contract call";
 }
 
 function recipient(entry: ActivityTimelineEntry): string {
@@ -173,13 +175,12 @@ function recipient(entry: ActivityTimelineEntry): string {
   if (entry.kind === "incoming-erc20") return entry.contractAddress;
   if (entry.kind === "erc20-transfer") return entry.token.recipient;
   if (entry.kind === "eip7702-revocation") return entry.authority;
-  return entry.to;
+  return entry.to ?? entry.from;
 }
 
 function contextLabel(entry: ActivityTimelineEntry): string {
-  if (entry.kind === "incoming-erc20") {
-    return `${activityNetworkLabel(entry.chainId)} · token contract ${compactAddress(entry.contractAddress)}`;
-  }
+  if (entry.kind === "onchain" || entry.kind === "incoming-erc20")
+    return `Outside Wren · ${activityNetworkLabel(entry.chainId)}`;
   if (entry.kind === "walletconnect-request") {
     return `${activityNetworkLabel(entry.chainId)} · account ${compactAddress(entry.accountAddress)}`;
   }
@@ -187,8 +188,9 @@ function contextLabel(entry: ActivityTimelineEntry): string {
 }
 
 function accessibilityContextLabel(entry: ActivityTimelineEntry): string {
+  if (entry.kind === "onchain") return contextLabel(entry);
   if (entry.kind === "incoming-erc20") {
-    return `${activityNetworkLabel(entry.chainId)} · full token contract ${entry.contractAddress}`;
+    return `${contextLabel(entry)} · full token contract ${entry.contractAddress}`;
   }
   if (entry.kind === "walletconnect-request") {
     return `${activityNetworkLabel(entry.chainId)} · full account ${entry.accountAddress}`;
@@ -226,7 +228,9 @@ export function ActivityTimelineRow({
   const identity = identityLabel(entry);
   const value = valueLabel(entry, valuesHidden);
   const transactionEntry =
-    entry.kind !== "walletconnect-request" && entry.kind !== "incoming-erc20";
+    entry.kind !== "walletconnect-request" &&
+    entry.kind !== "incoming-erc20" &&
+    entry.kind !== "onchain";
   const canOpen = entry.kind !== "walletconnect-request";
   const stale = entry.freshness === "stale";
   const unrefreshed = entry.freshness === "durable-only";
@@ -247,7 +251,9 @@ export function ActivityTimelineRow({
   const evidenceIdentity = !transactionEntry
     ? entry.kind === "incoming-erc20"
       ? " Confirmed log facts were read from the configured RPC."
-      : " Stored without request contents or app identity."
+      : entry.kind === "onchain"
+        ? " This transaction was observed onchain."
+        : " Stored without request contents or app identity."
     : entry.transactionHash
       ? " A transaction hash is recorded."
       : " Local review; no transaction hash.";

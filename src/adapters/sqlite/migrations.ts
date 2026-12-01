@@ -71,6 +71,7 @@ import {
   TRANSACTION_REPLACEMENT_SCHEMA_SQL,
   validateTransactionReplacementPersistenceInTransaction,
 } from "./transactionReplacement";
+import { CREATE_ONCHAIN_ACTIVITY_SCHEMA } from "./onchainActivity";
 
 // v24 adds the bounded, receipt-only handoff between the two independently
 // quoted legs of a locked yvUSD exit. It contains no quote, amount, calldata,
@@ -99,7 +100,8 @@ import {
 // v32 refreshes the built-in network list while retaining retired chain rows.
 // v34 retains the approved RPC reference block alongside exact signed bytes.
 // v35 remembers signing compatibility for an exact RPC configuration.
-export const PUBLIC_DATABASE_SCHEMA_VERSION = 36;
+// v37 retains bounded onchain Activity and approval discovery evidence.
+export const PUBLIC_DATABASE_SCHEMA_VERSION = 37;
 const DATABASE_VERSION = PUBLIC_DATABASE_SCHEMA_VERSION;
 
 interface UserVersionRow {
@@ -158,6 +160,23 @@ export async function migratePublicDatabase(database: SQLiteDatabase) {
       migrateTransactionOperationsToV36,
     );
   }
+  await database.withExclusiveTransactionAsync(async (transaction) => {
+    const version = await transaction.getFirstAsync<UserVersionRow>(
+      "PRAGMA user_version",
+    );
+    if (version?.user_version === 36) {
+      await transaction.execAsync(CREATE_ONCHAIN_ACTIVITY_SCHEMA);
+      await transaction.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);
+    }
+    if (
+      (await tableSql(transaction, "onchain_activity")) !==
+        normalizeOwnedTableSql(CREATE_ONCHAIN_ACTIVITY_SCHEMA) ||
+      (await transaction.getFirstAsync(
+        "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'onchain_activity' COLLATE NOCASE LIMIT 1",
+      ))
+    )
+      throw new Error("Public onchain Activity schema is missing or corrupt");
+  });
 }
 
 /** Validate current storage, or advance older schemas to the outbox rebuild boundary. */
@@ -326,7 +345,7 @@ export async function migratePublicDatabaseThroughV35(
     await rejectTransactionOperationMigrationArtifact(transaction);
     await validateTransactionOperationPersistence(
       transaction,
-      currentVersion === DATABASE_VERSION
+      currentVersion >= 36
         ? CREATE_TRANSACTION_OPERATION_SCHEMA_V36
         : CREATE_TRANSACTION_OPERATION_SCHEMA_V34,
     );
@@ -574,7 +593,7 @@ export async function migratePublicDatabaseThroughV35(
         "Public RPC signing qualification schema is missing or corrupt",
       );
 
-    rebuildOutbox = currentVersion < DATABASE_VERSION;
+    rebuildOutbox = currentVersion < 36;
     if (currentVersion < 35)
       await transaction.execAsync("PRAGMA user_version = 35");
   });
@@ -1192,7 +1211,7 @@ async function migrateTransactionOperationsToV36(database: SQLiteDatabase) {
   const version = await database.getFirstAsync<UserVersionRow>(
     "PRAGMA user_version",
   );
-  if (version?.user_version === DATABASE_VERSION) return;
+  if (version && version.user_version >= 36) return;
   if (version?.user_version !== 35)
     throw new Error("The transaction outbox schema version changed");
   await validateTransactionOperationPersistence(
@@ -1211,7 +1230,7 @@ async function migrateTransactionOperationsToV36(database: SQLiteDatabase) {
       FROM transaction_operations;
     DROP TABLE transaction_operations;
     ALTER TABLE transaction_operations_v36 RENAME TO transaction_operations;
-    PRAGMA user_version = ${DATABASE_VERSION};
+    PRAGMA user_version = 36;
   `);
   await validateTransactionOperationPersistence(
     database,

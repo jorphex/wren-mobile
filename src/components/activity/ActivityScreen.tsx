@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentRef,
+  type ReactNode,
+} from "react";
 import {
   FlatList,
   Pressable,
@@ -60,10 +67,12 @@ export function ActivityScreen({
   refreshing = false,
   valuesHidden = true,
   networkHistory = [],
+  historySearch,
   onOpenNetworkHistory,
   incomingUnavailable = false,
 }: {
   readonly accountScope?: Readonly<{ label: string; address: string }>;
+  readonly historySearch?: ReactNode;
   readonly networkHistory?: readonly { label: string; url: string }[];
   readonly onOpenNetworkHistory?: (url: string) => void;
   readonly incomingUnavailable?: boolean;
@@ -194,7 +203,7 @@ export function ActivityScreen({
                     <Text style={styles.timelineLabel}>
                       {showCanceledReviews
                         ? "Canceled reviews"
-                        : "Local activity"}
+                        : "Activity history"}
                     </Text>
                     {showCanceledReviews ||
                     snapshot.entries.some(
@@ -215,8 +224,8 @@ export function ActivityScreen({
                     ) : null}
                     <WrenHeaderAction
                       ref={historyLauncherRef}
-                      accessibilityLabel="History coverage and network explorers"
-                      icon="info"
+                      accessibilityLabel="Search network history and view explorers"
+                      label="History"
                       onPress={() => setHistoryOpen(true)}
                     />
                   </View>
@@ -268,16 +277,16 @@ export function ActivityScreen({
         </View>
       </WrenScreen>
       <WrenSheet
-        title="History coverage"
+        title="Network history"
         visible={historyOpen}
         onClose={() => setHistoryOpen(false)}
         restoreFocusRef={historyLauncherRef}
       >
         <Text style={wrenTextStyles.body}>
-          Wren stores transfers and app requests made on this device, plus
-          recent receipts for tracked tokens. Native deposits and older or
-          untracked token receipts may appear only in the network explorer.
+          Search the selected network for direct transactions and token events
+          involving this account. The explorer may have more history.
         </Text>
+        {historySearch}
         {incomingUnavailable ? (
           <WrenNotice
             title="Token receipts unavailable"
@@ -356,7 +365,7 @@ function EmptyState({
       <WrenStateView
         actionLabel="Clear filters"
         kind="empty"
-        message="No local activity matches these filters."
+        message="No activity matches these filters."
         onAction={onClearFilters}
         title="No matching activity"
       />
@@ -573,6 +582,7 @@ function kindLabel(kind: ActivityListFilters["kind"]): string {
   if (kind === "eip7702-revocation") return "Delegation";
   if (kind === "walletconnect-request") return "App activity";
   if (kind === "incoming-erc20") return "Received tokens";
+  if (kind === "onchain") return "Outside Wren";
   return "All";
 }
 

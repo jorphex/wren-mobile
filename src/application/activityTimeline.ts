@@ -8,6 +8,7 @@ import {
 } from "../adapters/sqlite/activityEvents";
 import { listEvmChainConfigs } from "../adapters/sqlite/chains";
 import { readAccountRegistry } from "../adapters/sqlite/accountRegistry";
+import { listOnchainObservations } from "../adapters/sqlite/onchainActivity";
 import {
   listTransactionOperations,
   type TransactionOperation,
@@ -18,6 +19,10 @@ import {
   type TransactionActivity,
   type TransactionActivitySource,
 } from "../domain/transactionActivity";
+import {
+  namedActivityCall,
+  type OnchainAction,
+} from "../domain/onchainActivity";
 import { decodeErc20TransferCalldata } from "../domain/erc20TransferPreflight";
 import { listIncomingErc20Activity } from "./incomingErc20Activity";
 import type { RpcPort } from "../ports/rpc";
@@ -71,6 +76,7 @@ export interface NativeTransferActivityTimelineEntry extends ActivityTimelineEnt
 
 export interface ContractCallActivityTimelineEntry extends ActivityTimelineEntryBase {
   readonly kind: "contract-call" | "contract-deployment";
+  readonly action?: OnchainAction;
   readonly to: string;
   readonly valueBaseUnits: bigint;
 }
@@ -150,10 +156,30 @@ export interface IncomingErc20ActivityTimelineEntry {
   readonly networkSubmission?: never;
 }
 
+export interface OnchainActivityTimelineEntry {
+  readonly kind: "onchain";
+  readonly operationId: `onchain:${string}`;
+  readonly accountAddress: string;
+  readonly chainId: `eip155:${string}`;
+  readonly transactionHash: string;
+  readonly from: string;
+  readonly to: string | null;
+  readonly action: OnchainAction;
+  readonly valueBaseUnits: bigint;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly status: "confirmed" | "failed";
+  readonly freshness: "local";
+  readonly confirmations?: never;
+  readonly recordedSubmissionAt?: never;
+  readonly networkSubmission?: never;
+}
+
 export type ActivityTimelineEntry =
   | TransactionActivityTimelineEntry
   | WalletConnectActivityTimelineEntry
-  | IncomingErc20ActivityTimelineEntry;
+  | IncomingErc20ActivityTimelineEntry
+  | OnchainActivityTimelineEntry;
 
 export type ActivityTimelinePhase =
   "loading" | "ready" | "stale" | "error" | "private";
@@ -232,7 +258,8 @@ export function scopeActivityTimelineToAccount(
       snapshot.entries.filter(
         (entry) =>
           (entry.kind === "walletconnect-request" ||
-          entry.kind === "incoming-erc20"
+          entry.kind === "incoming-erc20" ||
+          entry.kind === "onchain"
             ? entry.accountAddress
             : entry.from
           ).toLowerCase() === selectedAddress,
@@ -377,6 +404,12 @@ function interruptedEntry(
       authority: operation.signerAddress,
     });
   }
+  const action = namedActivityCall(
+    operation.chainId,
+    transaction.to,
+    transaction.data,
+    transaction.value,
+  );
   return Object.freeze({
     ...base,
     kind:
@@ -392,6 +425,7 @@ function interruptedEntry(
         nonce: transaction.nonce,
       }),
     valueBaseUnits: transaction.value,
+    ...(action && { action }),
   });
 }
 
@@ -513,11 +547,21 @@ function transactionEntry(
       authority: activity.from,
     });
   }
+  const action =
+    activity.kind === "contract-call"
+      ? namedActivityCall(
+          operation.chainId,
+          activity.to,
+          Transaction.from(operation.unsignedTransaction).data,
+          activity.valueBaseUnits,
+        )
+      : undefined;
   return Object.freeze({
     ...base,
     kind: activity.kind,
     to: activity.to,
     valueBaseUnits: activity.valueBaseUnits,
+    ...(action && { action }),
   });
 }
 
@@ -565,9 +609,14 @@ function capTimelineEntries(
   truncated: boolean;
 }> {
   const ordered = [...entries].sort(compareEntries);
+  let localCount = 0;
+  const visible = ordered.filter(
+    (entry) =>
+      entry.kind === "onchain" || ++localCount <= MAX_ACTIVITY_TIMELINE_ENTRIES,
+  );
   return Object.freeze({
-    entries: Object.freeze(ordered.slice(0, MAX_ACTIVITY_TIMELINE_ENTRIES)),
-    truncated: ordered.length > MAX_ACTIVITY_TIMELINE_ENTRIES,
+    entries: Object.freeze(visible),
+    truncated: localCount > MAX_ACTIVITY_TIMELINE_ENTRIES,
   });
 }
 
@@ -755,7 +804,55 @@ export async function readActivityTimeline(
         }),
       ]),
   );
+  const localHashes = new Set(
+    operations.flatMap((operation) =>
+      operation.hash ? [`${operation.chainId}/${operation.hash}`] : [],
+    ),
+  );
+  const externalHashes = new Set<string>();
+  const selected = accountRegistry.selected;
+  if (includeSupplemental && selected) {
+    try {
+      const observations = await listOnchainObservations(
+        database,
+        selected.id,
+        chains,
+      );
+      for (const observation of observations) {
+        const hashKey = `${observation.chainId}/${observation.transactionHash}`;
+        if (localHashes.has(hashKey)) continue;
+        externalHashes.add(hashKey);
+        const operationId = `onchain:${hashKey}` as const;
+        entries.set(
+          operationId,
+          Object.freeze({
+            kind: "onchain",
+            operationId,
+            accountAddress: selected.address,
+            chainId: observation.chainId,
+            transactionHash: observation.transactionHash,
+            from: observation.from,
+            to: observation.to,
+            action: observation.action,
+            valueBaseUnits: BigInt(observation.value),
+            createdAt: observation.timestampMs,
+            updatedAt: observation.timestampMs,
+            status: observation.success ? "confirmed" : "failed",
+            freshness: "local",
+          }),
+        );
+      }
+    } catch {
+      // Retained outside activity must not hide the local timeline.
+    }
+  }
   for (const entry of incomingErc20) {
+    const hashKey = `${entry.chainId}/${entry.transactionHash}`;
+    if (
+      localHashes.has(hashKey) ||
+      (entry.accountId === selected?.id && externalHashes.has(hashKey))
+    )
+      continue;
     if (
       currentIncomingFingerprints.get(entry.chainId) !==
         entry.configFingerprint ||

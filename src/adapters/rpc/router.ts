@@ -24,6 +24,7 @@ import {
 const DEFAULT_TIMEOUT_MS = 5_000;
 const DEFAULT_READ_SESSION_TIMEOUT_MS = 30_000;
 const MAX_BODY_BYTES = 64 * 1024;
+const MAX_ACTIVITY_RESPONSE_BYTES = 4 * 1024 * 1024;
 const MAX_REQUEST_BYTES = 64 * 1024;
 const MAX_TRANSACTION_REQUEST_BYTES = 128 * 1024;
 const MAX_ENDPOINTS = 5;
@@ -430,19 +431,22 @@ function responseIsOk(response: Response): boolean {
   return response.status >= 200 && response.status < 300;
 }
 
-function contentLength(response: Response): number | null {
+function contentLength(response: Response, limit: number): number | null {
   const value = response.headers?.get("content-length");
   if (value === null || value === undefined || value === "") return null;
   if (!/^[0-9]+$/.test(value)) throw new RpcAdapterError("body-too-large");
   const parsed = Number(value);
-  if (!Number.isSafeInteger(parsed) || parsed > MAX_BODY_BYTES) {
+  if (!Number.isSafeInteger(parsed) || parsed > limit) {
     throw new RpcAdapterError("body-too-large");
   }
   return parsed;
 }
 
-async function readBoundedBody(response: Response): Promise<string> {
-  contentLength(response);
+async function readBoundedBody(
+  response: Response,
+  limit: number,
+): Promise<string> {
+  contentLength(response, limit);
   const body = response.body;
   // Content-Length is only a precheck. It is not trusted as a bound for text(),
   // so environments without a readable stream fail closed.
@@ -461,10 +465,7 @@ async function readBoundedBody(response: Response): Promise<string> {
       const next = await reader.read();
       if (next.done) break;
       const chunk = next.value;
-      if (
-        !(chunk instanceof Uint8Array) ||
-        total + chunk.byteLength > MAX_BODY_BYTES
-      ) {
+      if (!(chunk instanceof Uint8Array) || total + chunk.byteLength > limit) {
         throw new RpcAdapterError("body-too-large");
       }
       total += chunk.byteLength;
@@ -522,7 +523,12 @@ export class RpcRouter implements RpcPort {
   private readonly activeControllers = new Set<AbortController>();
   private readonly activeReadSessions = new Set<ReadSessionState>();
 
-  constructor(options: RpcRouterOptions) {
+  private readonly activityHistoryReads: boolean;
+
+  constructor(
+    options: RpcRouterOptions & { readonly activityHistoryReads?: boolean },
+  ) {
+    this.activityHistoryReads = options.activityHistoryReads === true;
     const canonicalConfig = canonicalizeRpcConfig(options);
     this.chainId = canonicalConfig.chainId;
     this.expectedChainId = canonicalConfig.expectedChainId;
@@ -853,9 +859,19 @@ export class RpcRouter implements RpcPort {
 
   async request(method: string, params?: unknown): Promise<unknown> {
     const generation = this.cancellationGeneration;
-    if (!UNPRIVILEGED_RPC_METHODS.has(method)) {
+    const blockReceipts =
+      this.activityHistoryReads && method === "eth_getBlockReceipts";
+    if (!UNPRIVILEGED_RPC_METHODS.has(method) && !blockReceipts) {
       throw new RpcAdapterError("configuration");
     }
+    const responseLimit =
+      blockReceipts ||
+      (this.activityHistoryReads &&
+        method === "eth_getBlockByNumber" &&
+        Array.isArray(params) &&
+        params[1] === true)
+        ? MAX_ACTIVITY_RESPONSE_BYTES
+        : MAX_BODY_BYTES;
     validateParams(method, params);
     const requestId = this.nextRequestId();
     const body = encodeRequest(method, params, requestId);
@@ -881,7 +897,14 @@ export class RpcRouter implements RpcPort {
       }
       const startedAt = Date.now();
       try {
-        const decoded = await this.sendAndDecode(state, body, requestId);
+        const decoded = await this.sendAndDecode(
+          state,
+          body,
+          requestId,
+          undefined,
+          this.timeoutMs,
+          responseLimit,
+        );
         if ("error" in decoded) {
           // A valid JSON-RPC application error proves the endpoint is usable.
           this.markHealthy(state, startedAt);
@@ -1010,6 +1033,7 @@ export class RpcRouter implements RpcPort {
     requestId: JsonRpcId,
     readSession?: ReadSessionState,
     timeoutMs = this.timeoutMs,
+    responseLimit = MAX_BODY_BYTES,
   ): Promise<JsonRpcResponse> {
     if (typeof AbortController !== "function") {
       throw new RpcAdapterError("unavailable");
@@ -1032,7 +1056,7 @@ export class RpcRouter implements RpcPort {
       .fetch(state.endpoint.url, init)
       .then(async (response) => {
         if (!responseIsOk(response)) throw new RpcAdapterError("http");
-        return this.decodeResponse(response, requestId);
+        return this.decodeResponse(response, requestId, responseLimit);
       });
     const timeoutPromise = new Promise<JsonRpcResponse>((_, reject) => {
       timer = setTimeout(
@@ -1067,8 +1091,9 @@ export class RpcRouter implements RpcPort {
   private async decodeResponse(
     response: Response,
     id: JsonRpcId,
+    limit: number,
   ): Promise<JsonRpcResponse> {
-    const text = await readBoundedBody(response);
+    const text = await readBoundedBody(response, limit);
     let value: unknown;
     try {
       value = JSON.parse(text);

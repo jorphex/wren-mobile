@@ -475,7 +475,7 @@ function DetailContent({
       </WrenLedgerSection>
 
       <DetailSection title="Transaction">
-        <Fact label="Type" value={kindLabel(local.kind)} />
+        <Fact label="Type" value={detail.action ?? kindLabel(local.kind)} />
         <CopyFact
           copied={copyFeedback === "From"}
           label="From"

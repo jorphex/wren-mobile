@@ -26,6 +26,10 @@ const WETH9_CONTRACTS = new Map([
   ["eip155:1", "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"],
   ["eip155:8453", "0x4200000000000000000000000000000000000006"],
 ]);
+export function isWeth9Contract(chainId: string, address: string): boolean {
+  return WETH9_CONTRACTS.get(chainId) === address.toLowerCase();
+}
+
 const WETH_WITHDRAW_CALL = /^0x2e1a7d4d[0-9a-f]{64}$/u;
 
 export interface SimulatedTokenChange {

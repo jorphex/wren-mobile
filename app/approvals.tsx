@@ -26,11 +26,14 @@ import { revokeObservedTokenApproval } from "../src/application/tokenApprovalsRu
 import {
   checkTokenAllowance,
   allowanceConfigFingerprint,
+  canReviewTokenApproval,
   listObservedTokenApprovals,
   TOKEN_APPROVAL_PAGE_SIZE,
   type ObservedTokenApproval,
   type TokenAllowance,
 } from "../src/application/tokenApprovals";
+import { useOnchainHistorySearch } from "../src/application/useOnchainHistorySearch";
+import { OnchainHistorySearch } from "../src/components/activity/OnchainHistorySearch";
 import { findReviewedTokenCatalogEntry } from "../src/domain/reviewedTokenCatalog";
 import { formatBaseUnits } from "../src/domain/balance";
 import { wrenCopyFeedback } from "../src/components/WrenHaptics";
@@ -55,6 +58,14 @@ type PageReads = {
 };
 const NO_SCOPES = Object.freeze([]);
 const MAXIMUM = (1n << 256n) - 1n;
+const PERMIT2_MAXIMUM = (1n << 160n) - 1n;
+
+function permissionLabel(entry: ObservedTokenApproval): string {
+  if (entry.kind === "nft-token") return `NFT #${BigInt(entry.tokenId)}`;
+  if (entry.kind === "nft-operator") return "NFT operator";
+  if (entry.kind === "permit2") return "Permit2 standing allowance";
+  return "ERC-20 allowance";
+}
 
 export default function TokenApprovalsScreen() {
   const database = usePublicDatabase();
@@ -130,7 +141,11 @@ export default function TokenApprovalsScreen() {
         next.account?.id,
         next.selectedChainId,
         page,
-        visible.map((entry) => [entry.id, entry.operationId]),
+        visible.map((entry) => [
+          entry.id,
+          entry.transactionHash,
+          entry.operationId,
+        ]),
         next.chains.map((chain) => [
           chain.id,
           chain.enabled,
@@ -246,8 +261,19 @@ export default function TokenApprovalsScreen() {
     }, [load]),
   );
 
+  const selectedChain = snapshot?.chains.find(
+    (chain) => chain.id === snapshot.selectedChainId,
+  );
+  const history = useOnchainHistorySearch(
+    database,
+    snapshot?.account,
+    selectedChain,
+    load,
+    "approvals",
+  );
+
   const revoke = async (entry: ObservedTokenApproval) => {
-    if (attempt.current) return;
+    if (attempt.current || history.busy) return;
     const next = { controller: new AbortController(), durable: false };
     let signedOperationId: string | undefined;
     const openActivity = (operationId: string) => {
@@ -278,14 +304,14 @@ export default function TokenApprovalsScreen() {
         result.outcome !== "interrupted"
       ) {
         setMessage(
-          "The review ended. Check the allowance before trying again.",
+          "The review ended. Check the permission before trying again.",
         );
       }
     } catch {
       if (signedOperationId) openActivity(signedOperationId);
       else if (focused.current && !next.controller.signal.aborted)
         setMessage(
-          "The revocation review could not open. Refresh the allowance and check the Wallet network.",
+          "The revocation review could not open. Refresh the permission and check the Wallet network.",
         );
     } finally {
       attempt.current = undefined;
@@ -327,7 +353,7 @@ export default function TokenApprovalsScreen() {
           label="Refresh"
           busy={loading}
           busyLabel="Checking…"
-          disabled={working !== undefined}
+          disabled={working !== undefined || history.busy}
           variant="secondary"
           onPress={() => {
             setMessage(undefined);
@@ -338,6 +364,18 @@ export default function TokenApprovalsScreen() {
     >
       {message ? (
         <WrenNotice title="Check approvals" message={message} tone="warning" />
+      ) : null}
+      {snapshot?.account && selectedChain?.enabled ? (
+        <WrenLedgerSection title="Find onchain approvals">
+          <OnchainHistorySearch
+            history={history}
+            networkName={networkPresentationName(
+              selectedChain.id,
+              selectedChain.name,
+            )}
+            disabled={working !== undefined}
+          />
+        </WrenLedgerSection>
       ) : null}
       {!snapshot ? (
         <WrenStateView
@@ -359,7 +397,7 @@ export default function TokenApprovalsScreen() {
       ) : snapshot.entries.length === 0 ? (
         <WrenStateView
           title="No observed approvals"
-          message="Approvals sent through Wren appear here while their transaction records are retained. Earlier approvals, NFT approvals and signed permits are not included."
+          message="Search the Wallet network for earlier ERC-20, Permit2 and NFT approvals."
         />
       ) : (
         <>
@@ -376,13 +414,11 @@ export default function TokenApprovalsScreen() {
             <Text style={styles.hint}>Watch-only account</Text>
           ) : null}
           <WrenLedgerSection
-            title="Observed allowances"
+            title="Observed permissions"
             footer={
               <Text style={styles.hint}>
-                Checked through your configured RPC. Only approvals in retained
-                Wren transaction records are listed; earlier approvals, NFTs and
-                signed permits are not included. Revocation is available for
-                supported catalog tokens.
+                Current permissions are checked through your configured RPC.
+                Permit2 covers standing allowances recorded onchain.
               </Text>
             }
           >
@@ -393,48 +429,66 @@ export default function TokenApprovalsScreen() {
               const networkName = chain
                 ? networkPresentationName(chain.id, chain.name)
                 : entry.chainId;
-              const catalogDefinition = findReviewedTokenCatalogEntry(
-                entry.chainId,
-                entry.token,
-              )?.definition;
+              const nft =
+                entry.kind === "nft-token" || entry.kind === "nft-operator";
+              const catalogDefinition = nft
+                ? undefined
+                : findReviewedTokenCatalogEntry(entry.chainId, entry.token)
+                    ?.definition;
               const definition =
                 catalogDefinition ??
-                snapshot.customTokens.get(
-                  `${entry.chainId}/${entry.token.toLowerCase()}`,
-                );
+                (nft
+                  ? undefined
+                  : snapshot.customTokens.get(
+                      `${entry.chainId}/${entry.token.toLowerCase()}`,
+                    ));
               const savedSpender = snapshot.spenderLabels.get(
                 entry.spender.toLowerCase(),
               );
               const allowance = allowances.get(entry.id);
               const current = allowance?.phase === "current";
+              const maximum =
+                entry.kind === "permit2" ? PERMIT2_MAXIMUM : MAXIMUM;
               const value = current
-                ? privacy.accountValuesHidden
-                  ? "••••"
-                  : catalogDefinition && allowance.amount === MAXIMUM
-                    ? "Unlimited"
-                    : definition && !baseUnits.has(entry.id)
-                      ? `${formatBaseUnits(allowance.amount, definition.decimals)} ${definition.symbol}`
-                      : `${allowance.amount} base units`
+                ? nft
+                  ? allowance.amount === 0n
+                    ? "No permission"
+                    : entry.kind === "nft-operator"
+                      ? "All NFTs in this contract"
+                      : "Token approved"
+                  : privacy.accountValuesHidden
+                    ? "••••"
+                    : allowance.permit2?.expired
+                      ? "Expired"
+                      : allowance.amount === maximum
+                        ? catalogDefinition || entry.kind === "permit2"
+                          ? "Unlimited"
+                          : "Maximum"
+                        : definition && !baseUnits.has(entry.id)
+                          ? `${formatBaseUnits(allowance.amount, definition.decimals)} ${definition.symbol}`
+                          : `${allowance.amount} base units`
                 : allowance?.phase === "network-off"
                   ? "Network disabled"
                   : allowance?.phase === "unavailable"
-                    ? "Allowance unavailable"
+                    ? "Permission unavailable"
                     : loading
-                      ? "Checking allowance…"
+                      ? "Checking permission…"
                       : "Not checked";
+              const readOnlyToken =
+                entry.operationId !== null && !catalogDefinition;
               const signing =
-                catalogDefinition !== undefined &&
                 capable &&
                 snapshot.account?.type !== "watch" &&
-                ["eip155:1", "eip155:8453", "eip155:11155111"].includes(
-                  entry.chainId,
-                );
+                canReviewTokenApproval(entry);
               const sameNetwork = snapshot.selectedChainId === entry.chainId;
               return (
                 <View key={entry.id} style={styles.row}>
                   <Text style={styles.token}>
-                    {definition?.name ?? "Token"}
+                    {definition?.name ?? permissionLabel(entry)}
                   </Text>
+                  {definition ? (
+                    <Text style={styles.hint}>{permissionLabel(entry)}</Text>
+                  ) : null}
                   {!catalogDefinition && definition ? (
                     <Text style={styles.hint}>
                       RPC token metadata · Unverified
@@ -447,6 +501,8 @@ export default function TokenApprovalsScreen() {
                   {current &&
                   !catalogDefinition &&
                   definition &&
+                  !allowance.permit2?.expired &&
+                  allowance.amount !== maximum &&
                   !privacy.accountValuesHidden ? (
                     <Pressable
                       accessibilityRole="button"
@@ -474,6 +530,16 @@ export default function TokenApprovalsScreen() {
                   ) : (
                     <Text style={styles.value}>{value}</Text>
                   )}
+                  {current &&
+                  allowance.permit2 &&
+                  allowance.amount > 0n &&
+                  allowance.permit2.availableAmount === 0n &&
+                  !allowance.permit2.expired &&
+                  !privacy.accountValuesHidden ? (
+                    <Text style={styles.hint}>
+                      Permit2 has no token allowance to spend
+                    </Text>
+                  ) : null}
                   {current ? (
                     <Text style={styles.hint}>
                       Checked{" "}
@@ -521,9 +587,9 @@ export default function TokenApprovalsScreen() {
                       }}
                       label={`Use ${networkName} in Wallet`}
                       variant="secondary"
-                      disabled={working !== undefined}
+                      disabled={working !== undefined || history.busy}
                       onPress={() => {
-                        if (attempt.current) return;
+                        if (attempt.current || history.busy) return;
                         attempt.current = {
                           controller: new AbortController(),
                           durable: false,
@@ -565,14 +631,14 @@ export default function TokenApprovalsScreen() {
                         launchers.current.set(entry.id, target);
                       }}
                       label={
-                        !catalogDefinition
+                        readOnlyToken
                           ? "Read-only token"
                           : !signing
                             ? snapshot.account?.type === "watch"
                               ? "Watch-only account"
                               : "Review unavailable"
                             : current && allowance.amount === 0n
-                              ? "No allowance"
+                              ? "No permission"
                               : "Revoke"
                       }
                       variant="secondary"
@@ -580,6 +646,7 @@ export default function TokenApprovalsScreen() {
                       busyLabel={submitting ? "Submitting…" : "Opening review…"}
                       disabled={
                         working !== undefined ||
+                        history.busy ||
                         !signing ||
                         !sameNetwork ||
                         !current ||

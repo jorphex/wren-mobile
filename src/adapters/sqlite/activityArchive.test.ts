@@ -20,7 +20,15 @@ import {
   recordSignedTransaction,
 } from "./transactionOperations";
 
+import { createWatchOnlyAccount } from "../../domain/account";
+import { readActivityTimeline } from "../../application/activityTimeline";
+import { listObservedTokenApprovals } from "../../application/tokenApprovals";
+import { readEvmChainRegistry } from "./chains";
+import { saveWatchOnlyAccount } from "./watchOnlyAccounts";
+import { storeOnchainHistoryPage } from "./onchainActivity";
+
 function sqliteAdapter(database: DatabaseSync): SQLiteDatabase {
+  let transactionTail = Promise.resolve();
   const adapter = {
     async execAsync(sql: string) {
       database.exec(sql);
@@ -46,14 +54,18 @@ function sqliteAdapter(database: DatabaseSync): SQLiteDatabase {
     async withExclusiveTransactionAsync(
       operation: (transaction: SQLiteDatabase) => Promise<void>,
     ) {
-      database.exec("BEGIN EXCLUSIVE");
-      try {
-        await operation(adapter as unknown as SQLiteDatabase);
-        database.exec("COMMIT");
-      } catch (error) {
-        database.exec("ROLLBACK");
-        throw error;
-      }
+      const run = transactionTail.then(async () => {
+        database.exec("BEGIN EXCLUSIVE");
+        try {
+          await operation(adapter as unknown as SQLiteDatabase);
+          database.exec("COMMIT");
+        } catch (error) {
+          database.exec("ROLLBACK");
+          throw error;
+        }
+      });
+      transactionTail = run.catch(() => undefined);
+      await run;
     },
   };
   return adapter as unknown as SQLiteDatabase;
@@ -379,4 +391,69 @@ describe("SQLite Activity archives", () => {
     );
     raw.close();
   });
+});
+
+test("upgrades v36 and shares scoped onchain evidence between Activity and Approvals until a privacy clear", async () => {
+  const { raw, database } = await setup();
+  raw.exec("DROP TABLE onchain_activity; PRAGMA user_version = 36;");
+  await migratePublicDatabase(database);
+  const chain = (await readEvmChainRegistry(database)).selected;
+  const account = createWatchOnlyAccount(signer.address);
+  await saveWatchOnlyAccount(database, account);
+  const other = createWatchOnlyAccount("0x" + "2".repeat(40));
+  const transactionHash = `0x${"a".repeat(64)}`;
+  const spender = "0x" + "3".repeat(40);
+  const token = "0x" + "4".repeat(40);
+  const page = {
+    from: 1,
+    to: 20,
+    mode: "activity",
+    partial: false,
+    observations: [
+      {
+        transactionHash,
+        blockHash: `0x${"b".repeat(64)}`,
+        blockNumber: 20,
+        timestampMs: 12345,
+        from: account.address.toLowerCase(),
+        to: token,
+        value: "0x0",
+        success: true,
+        action: "Approve token",
+        approvals: [{ kind: "erc20", token, spender }],
+      },
+    ],
+  } as const;
+  const signal = new AbortController().signal;
+  const mutablePage = {
+    ...page,
+    observations: page.observations.map((entry) => ({
+      ...entry,
+      approvals: [...entry.approvals],
+    })),
+  };
+  await assert.rejects(
+    storeOnchainHistoryPage(database, other, chain, mutablePage, signal),
+    /scope changed/,
+  );
+  await storeOnchainHistoryPage(database, account, chain, mutablePage, signal);
+  await storeOnchainHistoryPage(database, account, chain, mutablePage, signal);
+  const { snapshot } = await readActivityTimeline(database);
+  assert.deepEqual(
+    snapshot.entries.map((entry) => [entry.kind, entry.operationId]),
+    [["onchain", `onchain:${chain.id}/${transactionHash}`]],
+  );
+  const approvals = await listObservedTokenApprovals(database);
+  assert.deepEqual(
+    approvals.entries.map((entry) => [
+      entry.kind,
+      entry.spender,
+      entry.transactionHash,
+    ]),
+    [["erc20", spender, transactionHash]],
+  );
+  assert.equal((await clearCompletedActivityHistory(database, [])).cleared, 1);
+  assert.equal((await listObservedTokenApprovals(database)).entries.length, 0);
+  assert.deepEqual(raw.prepare("PRAGMA foreign_key_check").all(), []);
+  raw.close();
 });

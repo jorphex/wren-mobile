@@ -1518,6 +1518,7 @@ describe("public database migrations", () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
     await migratePublicDatabase(adapter);
+    database.exec("DROP TABLE onchain_activity");
     dropV26PhaseOnePersistenceFixture(database);
     database.exec(
       "DROP TABLE asset_price_observations; DROP TABLE asset_balance_observations; DROP TABLE account_profiles; DROP TABLE account_settings; DROP TABLE custom_erc20_definitions; DROP TABLE transaction_operations; DROP TABLE contacts; ALTER TABLE vaults DROP COLUMN deletion_requested_at; PRAGMA user_version = 4;",
@@ -1588,6 +1589,7 @@ describe("public database migrations", () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
     await migratePublicDatabase(adapter);
+    database.exec("DROP TABLE onchain_activity");
     dropV26PhaseOnePersistenceFixture(database);
     database.exec(
       `DROP TABLE asset_price_observations;
@@ -1620,6 +1622,7 @@ describe("public database migrations", () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
     await migratePublicDatabase(adapter);
+    database.exec("DROP TABLE onchain_activity");
     dropV26PhaseOnePersistenceFixture(database);
     database.exec(
       "DROP TABLE asset_price_observations; DROP TABLE asset_balance_observations; DROP TABLE account_profiles; DROP TABLE account_settings; DROP TABLE custom_erc20_definitions; DROP TABLE transaction_operations; PRAGMA user_version = 6;",
@@ -1649,6 +1652,7 @@ describe("public database migrations", () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
     await migratePublicDatabase(adapter);
+    database.exec("DROP TABLE onchain_activity");
     dropV26PhaseOnePersistenceFixture(database);
     downgradeTransactionOperationsToV8(database);
     database.exec(
@@ -1678,6 +1682,7 @@ describe("public database migrations", () => {
     const database = new DatabaseSync(":memory:");
     const adapter = sqliteAdapter(database);
     await migratePublicDatabase(adapter);
+    database.exec("DROP TABLE onchain_activity");
     dropV26PhaseOnePersistenceFixture(database);
     database
       .prepare(
