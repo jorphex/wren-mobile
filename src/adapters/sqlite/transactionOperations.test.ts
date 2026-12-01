@@ -38,6 +38,7 @@ import {
   beginTransactionSubmission,
   beginTransactionSubmissionInTransaction,
   consumeTransactionReviewForFeeEdit,
+  discardUnsubmittedTransactionInTransaction,
   interruptTransactionReview,
   listTransactionOperations,
   markTransactionSubmissionUncertain,
@@ -861,7 +862,7 @@ describe("SQLite transaction operation outbox", () => {
     }
   });
 
-  test("performs a submission CAS inside a caller-owned exclusive transaction", async () => {
+  test("a committed submission CAS rejects a competing discard", async () => {
     const { database, adapter } = await setup();
     const initial = await beginTransactionReview(adapter, reviewInput(30, 200));
     const signed = await recordSignedTransaction(adapter, {
@@ -881,9 +882,19 @@ describe("SQLite transaction operation outbox", () => {
       });
     });
     assert.equal(submitting?.state, "submitting");
-    assert.equal(
-      (await readTransactionOperation(adapter, signed.operationId))?.state,
-      "submitting",
+    await assert.rejects(
+      adapter.withExclusiveTransactionAsync(async (transaction) => {
+        await discardUnsubmittedTransactionInTransaction(transaction, {
+          operationId: signed.operationId,
+          expectedUpdatedAt: signed.updatedAt,
+          updatedAt: 203,
+        });
+      }),
+      /changed since it was loaded/u,
+    );
+    assert.deepEqual(
+      await readTransactionOperation(adapter, signed.operationId),
+      submitting,
     );
     database.close();
   });

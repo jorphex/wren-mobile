@@ -202,10 +202,11 @@ scans or authorize signing. Serialized verification checks source and normalized
 no runtime service or Desktop dependency. See [source and licenses](../src/domain/tokenDiscoveryCatalog.SOURCE.md).
 
 Find held tokens checks groups of up to 24 untracked candidates through the configured RPC for
-the selected account and enabled network. It checks unique contracts from retained incoming
-observations first, then the bundled catalog. A candidate appears only after a positive current
-balance read. Failed reads are reported separately from completed checks. The route carries the
-network and contract into Add token for fresh metadata and explicit admission.
+the selected account and enabled network. It checks incoming ERC-20 contracts from retained
+receipts, including those found through Activity's **Network history**, before the bundled
+catalog. A candidate appears only after a positive current balance read. Failed reads are
+reported separately from completed checks. The route carries the network and contract into
+Add token for fresh metadata and explicit admission.
 
 ### Balance privacy
 
@@ -228,21 +229,28 @@ stop portfolio pricing after 30 seconds.
 
 Robinhood ERC-20s use GeckoTerminal directly. Other supported ERC-20s use it when DefiLlama
 has no quote. GeckoTerminal supplies a current USD quote from the eligible pool with the
-most liquidity on the first page. Eligible pools must identify the contract, have at least
-$10,000 in liquidity, and show trading volume and transactions over the past day.
+most liquidity in the response. Request quoted pools for multiple tokens in one read.
+If the batch lacks an eligible pool for a token, check the first page of its individual
+pool list and use that endpoint for later lookups of the token. Eligible pools must
+identify the contract, have at least $10,000 in liquidity, and show trading volume and
+transactions over the past day.
 Fallback requests share one queue with at least 6.5 seconds between starts and backoff on
-HTTP 429. Each batch has up to 12 seconds for fallback, with one MiB per response and short
-in-memory caching for quotes and empty results.
+HTTP 429. Each batch has up to 12 seconds for fallback, with one MiB per response.
+Prioritize networks and tokens with the oldest outstanding attempts. Refresh cached
+results after five minutes. If the read budget leaves fallback work outstanding, check again
+after one minute while the portfolio is in the foreground. Reuse successful pool quotes
+up to ten minutes old and check eligibility again when publishing prices.
 
 Requests omit wallet addresses and amounts. Together, batches can still reveal the complete
 nonzero token set and infer interests. Both providers see the network address and timing.
 
 SQLite can retain account-free `third-party-unverified` DefiLlama prices as `last-known` until
 refreshed. GeckoTerminal quotes remain in memory and have the same unverified treatment.
-Validated batches may fill rows progressively. Run DefiLlama current quotes before optional history and fallback
-within the same portfolio deadline. A confirmed zero native balance can still show a
+Validated batches may fill rows progressively. Keep eligible prices visible for pending
+batches of the same portfolio request. Run DefiLlama current quotes before optional
+history and fallback within the same portfolio deadline. A confirmed zero native balance can still show a
 unit price. If a historical request fails and the current quote is available, show that price
-without a daily change. Failed or unfinished current reads stay unavailable.
+without a daily change. Assets with no current or eligible cached quote stay unavailable.
 Use integer microdollars for unit price, daily change, per-asset value, and the portfolio total.
 Show a total only when the priced set is complete. See [price safety](SAFETY.md#prices).
 
@@ -429,7 +437,7 @@ Choose one recipient address and up to four assets. The quote shows exact transf
 and the maximum native fee reserve. ERC-20 calls run first, followed by the optional native
 transfer.
 
-Each explicit call action runs fresh checks and opens native review for that call. Sweep is
+Before signing each call, Wren runs fresh checks and opens native review. Sweep is
 non-atomic. Completed transfers remain if the user stops or a later call reverts. Wren
 waits for a confirmed receipt before offering the next call.
 Sweep calls keep their original submission hash, so Activity omits **Speed Up** and
@@ -438,7 +446,16 @@ Sweep calls keep their original submission hash, so Activity omits **Speed Up** 
 The native continuation is process-local. After restart or quote expiry, Sweep shows the
 confirmed prefix and waits for the user to check the remaining assets and review a fresh
 quote with the same recipient. Receipt recovery records outcomes. A previously signed call
-waiting for submission requires its own explicit submission action.
+waiting for submission requires its own explicit submission action on the recorded RPC
+configuration. If submission never started, the user can discard the signed bytes and
+review a fresh quote. Discard preserves the confirmed calls.
+At capacity, Wren can release a finished Sweep group with an interrupted final call.
+Previously submitted calls must have exact receipts. Its outbox records remain in Activity.
+
+If the receipt is missing or the saved RPC has changed, a canonical safe block can show
+that the call's nonce has been used. Offer a new sweep from current balances in that case.
+After an RPC edit, pin the nonce check to the original chain reference. Receipt recovery
+keeps using the original RPC configuration.
 
 ## Allowances and revocation
 
@@ -473,7 +490,9 @@ The selected amount goes through guardrails, fresh preflight, and protected sign
 Re-admit the selected signing account, enabled active network, unchanged configured RPC, and
 exact qualification capability. Recheck the current permission before preparing the exact
 revoke call and again before native review. For an ERC-20 allowance use
-`approve(observedSpender,0)`. Permit2 revocation uses the generic contract-call presentation.
+`approve(observedSpender,0)`. For ERC-721 token revocation, native review shows the token ID
+from the call and the previously approved address reported by the configured RPC.
+Permit2 revocation uses the generic contract-call presentation.
 Reuse contract-call preflight, native review, the outbox, one-shot submission, and receipt
 recovery. Cached screen evidence cannot authorize signing.
 

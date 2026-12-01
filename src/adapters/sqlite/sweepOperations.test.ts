@@ -23,8 +23,10 @@ import {
   ERC20_TRANSFER_TRANSACTION_PROFILE,
   NATIVE_TRANSFER_TRANSACTION_PROFILE,
   beginTransactionSubmission,
+  discardUnsubmittedTransactionInTransaction,
   markTransactionSubmissionUncertain,
   markTransactionSubmitted,
+  readTransactionOperation,
   recordSignedTransaction,
 } from "./transactionOperations";
 import {
@@ -234,7 +236,7 @@ async function settleSecond(
   });
 }
 
-function cloneCompletedSweep(
+function cloneSweepWithTwoCalls(
   sqlite: DatabaseSync,
   sourceSweepId: string,
   sourceOperationIds: readonly [string, string],
@@ -466,7 +468,7 @@ test("an under-cap outbox review preserves every terminal Sweep grouping", async
   });
   await settleSecond(database, value);
   const newerSweepId = `sweep:${(1_000).toString(16).padStart(32, "0")}`;
-  cloneCompletedSweep(
+  cloneSweepWithTwoCalls(
     sqlite,
     SWEEP_ID,
     [firstOperationId, secondOperationId],
@@ -521,7 +523,7 @@ test("an outbox-capacity retry releases only the oldest terminal Sweep grouping"
   });
   await settleSecond(database, value);
   const newerSweepId = `sweep:${(1_000).toString(16).padStart(32, "0")}`;
-  cloneCompletedSweep(
+  cloneSweepWithTwoCalls(
     sqlite,
     SWEEP_ID,
     [firstOperationId, secondOperationId],
@@ -666,7 +668,7 @@ test("capacity retention removes the oldest receipt-proven terminal Sweep and pr
     index < 1_000 + MAX_SWEEP_OPERATIONS - 2;
     index += 1
   ) {
-    cloneCompletedSweep(
+    cloneSweepWithTwoCalls(
       sqlite,
       SWEEP_ID,
       [firstOperationId, secondOperationId],
@@ -712,4 +714,62 @@ test("capacity retention removes the oldest receipt-proven terminal Sweep and pr
   );
   assert.ok(await readSweepOperation(database, newSweepId));
   sqlite.close();
+});
+
+test("discarded Sweep groups release capacity and preserve the settled prefix in Activity", async () => {
+  const { sqlite, database } = await fixture();
+  try {
+    const value = evidence();
+    const firstId = `txop:${"2".repeat(32)}` as const;
+    const secondId = `txop:${"3".repeat(32)}` as const;
+    await admitSweepReviewAndCall(database, {
+      operation: admission(value),
+      review: review(value, 0, firstId, 20),
+      callIndex: 0,
+    });
+    await settleFirst(database, value);
+    await admitSweepReviewAndCall(database, {
+      operation: admission(value),
+      review: review(value, 1, secondId, 25),
+      callIndex: 1,
+    });
+    const raw = Transaction.from(unsigned(value.calls[1]!, 1));
+    raw.signature = SIGNER.signingKey.sign(raw.unsignedHash);
+    const signed = await recordSignedTransaction(database, {
+      operationId: secondId,
+      expectedUpdatedAt: 25,
+      rawTransaction: raw.serialized,
+      hash: raw.hash!,
+      updatedAt: 26,
+    });
+    await database.withExclusiveTransactionAsync(async (transaction) => {
+      await discardUnsubmittedTransactionInTransaction(transaction, {
+        operationId: secondId,
+        expectedUpdatedAt: signed.updatedAt,
+        updatedAt: 27,
+      });
+    });
+    for (let i = 1; i < MAX_SWEEP_OPERATIONS; i++) {
+      cloneSweepWithTwoCalls(sqlite, SWEEP_ID, [firstId, secondId], i);
+    }
+    const oldestId = `sweep:${"1".padStart(32, "0")}`;
+    const newId = `sweep:${"f".repeat(32)}` as const;
+    assert.equal(
+      (await readSweepOperation(database, oldestId))?.recovery.confirmedCount,
+      1,
+    );
+    await admitSweepOperation(database, {
+      ...admission(value),
+      sweepId: newId,
+    });
+    assert.equal(await readSweepOperation(database, oldestId), null);
+    assert.ok(await readSweepOperation(database, newId));
+    const oldestConfirmedId = `txop:${"2".padStart(32, "0")}`;
+    assert.equal(
+      (await readTransactionOperation(database, oldestConfirmedId))?.state,
+      "submitted",
+    );
+  } finally {
+    sqlite.close();
+  }
 });

@@ -10,7 +10,11 @@ import {
   permit2,
   ZERO_ADDRESS,
 } from "../domain/onchainActivity";
-import { approvalRevocationCall, readCurrentApproval } from "./tokenApprovals";
+import {
+  approvalRevocationCall,
+  approvalRevocationIntentIdentity,
+  readCurrentApproval,
+} from "./tokenApprovals";
 
 const owner = "0x" + "1".repeat(40);
 const spender = "0x" + "2".repeat(40);
@@ -75,6 +79,10 @@ test("uses the canonical live NFT owner and exact spender, and encodes the scope
     ZERO_ADDRESS,
     4660n,
   ]);
+  assert.equal(
+    approvalRevocationIntentIdentity({ ...entry, id: hash }),
+    `token-approval-revoke:erc721:${spender.slice(2)}:${hash.slice(2)}`,
+  );
 
   const operator = approvalRevocationCall({
     kind: "nft-operator",

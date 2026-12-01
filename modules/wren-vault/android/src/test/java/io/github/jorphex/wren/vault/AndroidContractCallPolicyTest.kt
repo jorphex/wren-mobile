@@ -2,6 +2,7 @@ package io.github.jorphex.wren.vault
 
 import java.math.BigInteger
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -388,6 +389,31 @@ class AndroidContractCallPolicyTest {
   }
 
   @Test
+  fun `review does not call the maximum ERC721 token ID an unlimited approval`() {
+    val original = requireNotNull(AndroidContractCallRequestParser.parse(request(), NOW))
+    val decoded = requireNotNull(AndroidContractCallAnalyzer.decode(analysis(original), original))
+    val approved = "0x${"12".repeat(20)}"
+    val identity = "token-approval-revoke:erc721:${approved.drop(2)}:${"ab".repeat(32)}"
+    val parsed = original.copy(intentIdentity = identity)
+    assertFalse(AndroidContractCallFingerprint.matches(parsed, decoded))
+    val revoke = decoded.copy(
+      calldata = bytes("095ea7b3${"00".repeat(32)}${"ff".repeat(32)}"),
+      riskFlags = decoded.riskFlags or 32,
+    )
+    val review = requireNotNull(AndroidContractCallReviewPolicy.review(parsed, revoke, false))
+    assertEquals(approved, review.nftApprovalRevocation?.approvedAddress)
+    assertEquals(BigInteger.ONE.shiftLeft(256).subtract(BigInteger.ONE), review.nftApprovalRevocation?.tokenId)
+    assertFalse(review.warnings.any { it.contains("unlimited allowance") })
+
+    val grant = revoke.copy(calldata = bytes("095ea7b3${"00".repeat(12)}${approved.drop(2)}${"ff".repeat(32)}"))
+    for ((request, call) in listOf(original to revoke, parsed to grant)) {
+      val ordinary = requireNotNull(AndroidContractCallReviewPolicy.review(request, call, false))
+      assertNull(ordinary.nftApprovalRevocation)
+      assertTrue(ordinary.warnings.any { it.contains("unlimited allowance") })
+    }
+  }
+
+  @Test
   fun `review previews exact WETH deposits and withdrawals with a matching wrapper code hash`() {
     val request = requireNotNull(AndroidContractCallRequestParser.parse(request(), NOW))
     val decoded = requireNotNull(AndroidContractCallAnalyzer.decode(analysis(request), request))
@@ -395,7 +421,6 @@ class AndroidContractCallPolicyTest {
       Triple("eip155:1", "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2", "d0a06b12ac47863b5c7be4185c2deaad1c61557033f56c7d4ea74429cbb25e23"),
       Triple("eip155:8453", "0x4200000000000000000000000000000000000006", "8a3a1f6a9f9dce633117adee5b458245835a8645a8c8726a26382a4622508b1c"),
     )
-    fun bytes(hex: String) = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
     val amount = BigInteger.TEN.pow(16)
     for ((chainId, address, hash) in wrappers) {
       val wrap = request.copy(chain = request.chain.copy(id = chainId), destinationAddress = address)
@@ -614,6 +639,8 @@ class AndroidContractCallPolicyTest {
   )
 
   private fun addressWord(value: String) = value.substring(2).lowercase().padStart(64, '0')
+  private fun bytes(hex: String) = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+
   private fun word(value: BigInteger) = value.toString(16).padStart(64, '0')
 
   private companion object {

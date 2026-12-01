@@ -1,6 +1,7 @@
 import type { SQLiteDatabase } from "expo-sqlite";
 
 import { RpcRouter, computeRpcConfigFingerprint } from "../adapters/rpc/router";
+import { listOnchainObservations } from "../adapters/sqlite/onchainActivity";
 import { parseErc20BalanceOfResult } from "../domain/asset";
 import type { Eip155ChainId } from "../domain/chain";
 import { tokenDiscoveryCandidatesForChain } from "../domain/tokenDiscovery";
@@ -27,6 +28,7 @@ export interface HeldTokenCandidate {
 export function heldTokenCandidates(
   { account, chain, catalog, records }: AssetPortfolioAuthority,
   incoming: readonly IncomingErc20ActivityEntry[],
+  onchainIncoming: readonly string[] = [],
 ): readonly HeldTokenCandidate[] {
   if (!account) return [];
   const bundled = tokenDiscoveryCandidatesForChain(chain.id);
@@ -52,6 +54,7 @@ export function heldTokenCandidates(
       observedIncoming,
     });
   };
+  for (const contract of onchainIncoming) add(contract, true);
   for (const entry of incoming) {
     if (
       entry.chainId === chain.id &&
@@ -71,13 +74,24 @@ export async function readHeldTokenDiscoveryScope(
   chainId: Eip155ChainId,
 ) {
   const authority = await readAssetPortfolioAuthority(database, chainId);
-  const incoming = await listIncomingErc20Activity(database).catch(
-    () => undefined,
-  );
+  if (!authority.account)
+    return { authority, candidates: [], incomingUnavailable: false };
+  const [incoming, history] = await Promise.all([
+    listIncomingErc20Activity(database).catch(() => undefined),
+    listOnchainObservations(database, authority.account.id, [
+      authority.chain,
+    ]).catch(() => undefined),
+  ]);
   return {
     authority,
-    candidates: heldTokenCandidates(authority, incoming ?? []),
-    incomingUnavailable: incoming === undefined,
+    candidates: heldTokenCandidates(
+      authority,
+      incoming ?? [],
+      (history ?? []).flatMap(({ success, incomingErc20Contracts }) =>
+        success ? (incomingErc20Contracts ?? []) : [],
+      ),
+    ),
+    incomingUnavailable: incoming === undefined || history === undefined,
   };
 }
 

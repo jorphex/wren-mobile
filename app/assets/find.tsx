@@ -176,7 +176,7 @@ export default function FindHeldTokensScreen() {
         router.canGoBack() ? router.back() : router.replace("/assets")
       }
       title="Find held tokens"
-      subtitle="Check bundled candidates and retained incoming tokens for this account."
+      subtitle="Use Activity → Network history to include more incoming tokens."
     >
       {chain ? (
         <WrenListRow
@@ -192,8 +192,7 @@ export default function FindHeldTokensScreen() {
       ) : null}
       {scope?.incomingUnavailable ? (
         <Text style={styles.copy}>
-          Incoming token history is unavailable. Bundled candidates are still
-          available.
+          Some incoming token history could not be loaded.
         </Text>
       ) : null}
       {loading ? (

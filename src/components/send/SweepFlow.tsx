@@ -13,6 +13,7 @@ import {
 
 import { isProtectedNativePresentationActive } from "../../adapters/nativeVault/nativePresentation";
 import { nativeVault } from "../../adapters/nativeVault/vault";
+import { computeRpcConfigFingerprint } from "../../adapters/rpc/router";
 import {
   readLatestSweepOperation,
   type SweepOperationRecord,
@@ -55,6 +56,7 @@ import { WrenIcon } from "../WrenIcon";
 import { WrenInput } from "../WrenInput";
 import { WrenFactRow, WrenFormSection, WrenLedgerSection } from "../WrenLedger";
 import { WrenNotice } from "../WrenNotice";
+import { WrenReviewOverlay } from "../WrenReviewOverlay";
 import { WrenScreen } from "../WrenScreen";
 import { WrenStateView } from "../WrenStateView";
 
@@ -65,7 +67,7 @@ type QuotedPlan = Readonly<{
   quote: SweepRuntimeQuote;
   started: boolean;
 }>;
-type Work = "quote" | "review" | "submit";
+type Work = "quote" | "review" | "submit" | "discard";
 type Currency = Readonly<{ decimals: number; symbol: string }>;
 
 function formatAmount(value: bigint, currency: Currency): string {
@@ -126,6 +128,7 @@ export function SweepFlow({
   );
   const [operation, setOperation] = useState<SweepOperationRecord | null>();
   const [dismissed, setDismissed] = useState<SweepId>();
+  const [discardTarget, setDiscardTarget] = useState<SweepOperationRecord>();
   const [plan, setPlan] = useState<QuotedPlan>();
   const [selection, setSelection] = useState<readonly string[]>([]);
   const [recipientText, setRecipientText] = useState("");
@@ -135,6 +138,9 @@ export function SweepFlow({
   const [readRevision, setReadRevision] = useState(0);
   const [receiptRevision, setReceiptRevision] = useState(0);
   const [checking, setChecking] = useState(false);
+  const [nonceConsumedOperationId, setNonceConsumedOperationId] = useState<
+    `txop:${string}` | null
+  >(null);
   const [foreground, setForeground] = useState(false);
   const inFlight = useRef<AbortController | undefined>(undefined);
   const focused = useRef(false);
@@ -158,16 +164,18 @@ export function SweepFlow({
         if (state !== "active" && !isProtectedNativePresentationActive()) {
           cancel();
           setPlan(undefined);
+          setDiscardTarget(undefined);
         }
       });
       return () => {
         focused.current = false;
         setForeground(false);
         setPlan(undefined);
+        setDiscardTarget(undefined);
         subscription.remove();
         cancel();
       };
-    }, [cancel, setPlan]),
+    }, [cancel, setDiscardTarget, setPlan]),
   );
 
   useEffect(() => {
@@ -195,6 +203,9 @@ export function SweepFlow({
     persisted?.recovery.status === "receipt-reconciliation-required"
       ? persisted.sweepId
       : undefined;
+  const canLeavePending =
+    persisted?.recovery.status === "receipt-reconciliation-required" &&
+    persisted.recovery.operationId === nonceConsumedOperationId;
 
   useEffect(() => {
     if (!foreground || !pendingId) return;
@@ -203,14 +214,16 @@ export function SweepFlow({
     const check = async () => {
       setChecking(true);
       try {
-        const refreshed = await runtime.checkReceipt(
-          pendingId,
-          controller.signal,
-        );
+        const { operation: refreshed, nonceConsumedOperationId } =
+          await runtime.checkReceipt(pendingId, controller.signal);
         if (controller.signal.aborted) return;
+        setNonceConsumedOperationId(nonceConsumedOperationId);
         if (refreshed) {
           setOperation(refreshed);
-          if (refreshed.recovery.status !== "receipt-reconciliation-required")
+          if (
+            refreshed.recovery.status !== "receipt-reconciliation-required" ||
+            refreshed.recovery.operationId === nonceConsumedOperationId
+          )
             return;
         }
       } catch {
@@ -225,6 +238,7 @@ export function SweepFlow({
       controller.abort();
       clearTimeout(timer);
       setChecking(false);
+      setNonceConsumedOperationId(null);
     };
   }, [foreground, pendingId, receiptRevision, runtime]);
 
@@ -317,6 +331,13 @@ export function SweepFlow({
   const canShowReview =
     !privacy.accountValuesHidden &&
     !displayedEvidence?.tokens.some(({ address }) => tokenHidden(address));
+  const signedRpcChanged =
+    persisted?.recovery.status === "await-explicit-exact-submission" &&
+    persisted.configFingerprint !==
+      computeRpcConfigFingerprint({
+        chainId: chain.id,
+        endpoints: chain.rpcEndpoints,
+      });
   const remaining = persisted ? sweepRemainingSelection(persisted) : null;
   const canReviewRemaining =
     remaining !== null &&
@@ -430,7 +451,9 @@ export function SweepFlow({
               ? "Checking balances and fees…"
               : work === "submit"
                 ? "Submitting signed call…"
-                : "Preparing call review…"
+                : work === "discard"
+                  ? "Discarding signed call…"
+                  : "Preparing call review…"
           }
           label="Sweep"
           onPress={() => undefined}
@@ -460,26 +483,47 @@ export function SweepFlow({
     const { recovery } = persisted;
     if (pendingId) {
       action = (
-        <WrenButton
-          busy={checking}
-          busyLabel="Checking receipt…"
-          disabled={!canChoose}
-          label="Check status"
-          onPress={() => setReceiptRevision((value) => value + 1)}
-        />
+        <>
+          {canLeavePending ? (
+            <WrenButton
+              disabled={!canChoose}
+              label="Start a new sweep"
+              onPress={startNew}
+            />
+          ) : null}
+          <WrenButton
+            busy={checking}
+            busyLabel="Checking receipt…"
+            disabled={!canChoose}
+            label="Check status"
+            onPress={() => setReceiptRevision((value) => value + 1)}
+            variant={canLeavePending ? "secondary" : "primary"}
+          />
+        </>
       );
     } else if (recovery.status === "await-explicit-exact-submission") {
       action = (
-        <WrenButton
-          disabled={!canChoose || !canShowReview}
-          label="Submit signed call"
-          onPress={() =>
-            void runWork("submit", async (signal) => {
-              const result = await runtime.submitSignedCall(persisted, signal);
-              if (!signal.aborted) setMessage(recoveryMessage(result));
-            })
-          }
-        />
+        <>
+          <WrenButton
+            disabled={!canChoose || !canShowReview || signedRpcChanged}
+            label="Submit signed call"
+            onPress={() =>
+              void runWork("submit", async (signal) => {
+                const result = await runtime.submitSignedCall(
+                  persisted,
+                  signal,
+                );
+                if (!signal.aborted) setMessage(recoveryMessage(result));
+              })
+            }
+          />
+          <WrenButton
+            disabled={!canChoose}
+            label="Discard signed call"
+            onPress={() => setDiscardTarget(persisted)}
+            variant="secondary"
+          />
+        </>
       );
     } else if (recovery.status === "completed" || remaining) {
       action = (
@@ -575,7 +619,13 @@ export function SweepFlow({
           />
         ) : displayedEvidence ? (
           <>
-            {persisted ? <SweepProgress operation={persisted} /> : null}
+            {persisted ? (
+              <SweepProgress
+                operation={persisted}
+                nonceConsumed={canLeavePending}
+                signedRpcChanged={signedRpcChanged}
+              />
+            ) : null}
             <WrenLedgerSection
               title={displayedQuote ? "Review plan" : "Sweep plan"}
             >
@@ -721,14 +771,34 @@ export function SweepFlow({
           </>
         )}
       </View>
+      <WrenReviewOverlay
+        confirmLabel="Discard signed call"
+        consequence="You will need a fresh review and signature to continue. Confirmed transfers remain complete."
+        kind="destructive"
+        onCancel={() => setDiscardTarget(undefined)}
+        onConfirm={() => {
+          if (!discardTarget) return;
+          setDiscardTarget(undefined);
+          void runWork("discard", async (signal) => {
+            await runtime.discardSignedCall(discardTarget, signal);
+            if (!signal.aborted) setPlan(undefined);
+          });
+        }}
+        title="Discard this signed call?"
+        visible={discardTarget !== undefined}
+      />
     </WrenScreen>
   );
 }
 
 function SweepProgress({
   operation,
+  nonceConsumed,
+  signedRpcChanged,
 }: {
   readonly operation: SweepOperationRecord;
+  readonly nonceConsumed: boolean;
+  readonly signedRpcChanged: boolean;
 }) {
   const { recovery, evidence } = operation;
   const count = `${recovery.confirmedCount} of ${evidence.calls.length} calls confirmed.`;
@@ -738,6 +808,14 @@ function SweepProgress({
         <WrenNotice title="Sweep complete" message={count} tone="success" />
       );
     case "receipt-reconciliation-required": {
+      if (nonceConsumed)
+        return (
+          <WrenNotice
+            title="Sweep call could not be confirmed"
+            message={`${count} The network has used this call's nonce. Start a new sweep with current balances or check the original call in Activity.`}
+            tone="uncertain"
+          />
+        );
       const submitted =
         operation.calls[recovery.nextIndex]?.state === "submitted";
       return (
@@ -756,7 +834,7 @@ function SweepProgress({
       return (
         <WrenNotice
           title="Signed call is waiting"
-          message={`${count} Submit the previously reviewed call to continue.`}
+          message={`${count} ${signedRpcChanged ? "The RPC changed. Discard the signed call to review a fresh quote, or restore the original RPC to submit it." : "Submit the previously reviewed call or discard it to review a fresh quote."}`}
           tone="uncertain"
         />
       );

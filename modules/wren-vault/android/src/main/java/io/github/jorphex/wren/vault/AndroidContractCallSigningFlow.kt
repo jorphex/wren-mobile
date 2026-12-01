@@ -160,6 +160,7 @@ internal class AndroidContractCallSigningFlowController(
     acknowledgments.clear()
     val destination = request.destinationAddress
     val authorization = destination?.let { AndroidTokenAuthorization.parse(initialAnalysis.calldata) }
+    val nftRevocation = review.nftApprovalRevocation
     val movement = review.wrappedEther
     val preview = request.simulatedBalanceChanges
     val nativeDelta = preview?.nativeDelta
@@ -197,8 +198,11 @@ internal class AndroidContractCallSigningFlowController(
         if (nativeDelta?.signum() == 1) nativeChange?.let(::add)
       }
     }
-    val title = if (destination == null) "Review contract deployment" else
-      movement?.title ?: authorization?.title(request.chain.id, destination) ?: "Review contract call"
+    val title = when {
+      destination == null -> "Review contract deployment"
+      nftRevocation != null -> "Revoke NFT approval"
+      else -> movement?.title ?: authorization?.title(request.chain.id, destination) ?: "Review contract call"
+    }
     val destinationFacts = buildList {
       if (destination == null) {
         add(AndroidTransactionReviewFact("Initialization code", "${initialAnalysis.calldata.size} bytes"))
@@ -210,7 +214,11 @@ internal class AndroidContractCallSigningFlowController(
           }
         }
         add(AndroidTransactionReviewFact("Contract", destination, monospace = true))
-        if (authorization != null) {
+        if (nftRevocation != null) {
+          add(AndroidTransactionReviewFact("Approved address", nftRevocation.approvedAddress,
+            monospace = true, note = "Reported by your configured RPC"))
+          add(AndroidTransactionReviewFact("Token ID", nftRevocation.tokenId.toString(), monospace = true))
+        } else if (authorization != null) {
           add(AndroidTransactionReviewFact(if (authorization.operator) "Operator" else "Spender",
             authorization.spender, monospace = true))
           val amount = authorization.amountLabel(request.chain.id, destination)
@@ -250,7 +258,11 @@ internal class AndroidContractCallSigningFlowController(
           note = review.gasAdjustment,
         ),
         warnings = review.warnings,
-        signLabel = if (destination == null) "Sign deployment" else "Sign contract call",
+        signLabel = when {
+          destination == null -> "Sign deployment"
+          nftRevocation != null -> "Sign revocation"
+          else -> "Sign contract call"
+        },
       ),
       disclose = { revealDetails(context, it) },
       acknowledge = { body ->
@@ -258,7 +270,10 @@ internal class AndroidContractCallSigningFlowController(
           "I reviewed the deployment, initialization code, value, and fees."
         } else "I reviewed the contract, value, data, and fees."
         body.addView(acknowledgment(context, acknowledgmentText))
-        authorization?.acknowledgement?.let { body.addView(acknowledgment(context, it)) }
+        authorization?.acknowledgement?.let {
+          val text = if (nftRevocation != null) "I reviewed the NFT token ID and the approval being revoked." else it
+          body.addView(acknowledgment(context, text))
+        }
         body.addView(AndroidWrenSigningUi.divider(context))
       },
       onCancel = ::rejectByUser,

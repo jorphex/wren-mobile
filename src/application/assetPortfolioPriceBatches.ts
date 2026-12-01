@@ -1,6 +1,8 @@
 import {
   ASSET_PORTFOLIO_PRICE_MAX_TOKENS,
+  canRetainPortfolioPrice,
   readAssetPortfolioPrices,
+  type AssetPortfolioPriceReadOptions,
 } from "../adapters/defiLlama/assetPortfolioPrice";
 import type { Erc20AssetDefinition } from "../domain/asset";
 import {
@@ -62,6 +64,71 @@ export interface BatchedAssetPortfolioPriceSnapshot {
   readonly chains: readonly BatchedAssetPortfolioPriceChain[];
   readonly coverage: "loading" | "complete" | "partial" | "unavailable";
   readonly refreshedAtMs: number;
+  readonly fallbackPending?: true;
+}
+
+export function assetPortfolioPriceRefreshDelay(
+  snapshot?: BatchedAssetPortfolioPriceSnapshot,
+): number {
+  return (snapshot?.fallbackPending ? 1 : 5) * 60_000;
+}
+
+/** Keeps expired pool prices out of the previous presentation at refresh start. */
+export function retainEligiblePriceChains(
+  chains: readonly BatchedAssetPortfolioPriceChain[],
+): readonly BatchedAssetPortfolioPriceChain[] {
+  return chains.map((chain) => ({
+    ...chain,
+    assets: chain.assets.map((asset) =>
+      asset.phase === "observed" &&
+      !canRetainPortfolioPrice(chain.chainId, asset.entry)
+        ? { assetId: asset.assetId, kind: asset.kind, phase: "unavailable" }
+        : asset,
+    ),
+  }));
+}
+
+/** Use earlier prices only for unresolved rows of the same refresh identity. */
+export function retainPendingPriceQuotes(
+  chains: readonly BatchedAssetPortfolioPriceChain[],
+  previous: readonly BatchedAssetPortfolioPriceChain[] | undefined,
+): readonly BatchedAssetPortfolioPriceChain[] {
+  if (!previous) return chains;
+  const earlierChains = new Map(
+    previous.map((chain) => [chain.chainId, chain]),
+  );
+  let retained = false;
+  const merged = chains.map((chain) => {
+    const earlier = earlierChains.get(chain.chainId);
+    if (!earlier) return chain;
+    const earlierAssets = new Map(
+      earlier.assets.map((asset) => [asset.assetId, asset]),
+    );
+    const assets = chain.assets.map((asset) => {
+      if (asset.phase !== "pending") return asset;
+      const prior = earlierAssets.get(asset.assetId);
+      if (
+        prior?.phase !== "observed" ||
+        prior.entry.phase !== "priced" ||
+        !canRetainPortfolioPrice(chain.chainId, prior.entry)
+      )
+        return asset;
+      retained = true;
+      return prior;
+    });
+    const nativeEntry =
+      chain.nativeEntry ??
+      (earlier.nativeEntry?.phase === "priced" &&
+      ((chain.completedBatches === 0 && chain.failedBatches === 0) ||
+        chain.assets.some(
+          (asset) => asset.kind === "native" && asset.phase === "pending",
+        ))
+        ? earlier.nativeEntry
+        : undefined);
+    if (nativeEntry !== chain.nativeEntry) retained = true;
+    return { ...chain, assets, ...(nativeEntry ? { nativeEntry } : {}) };
+  });
+  return retained ? merged : chains;
 }
 
 export type BatchedAssetPortfolioPricesErrorCode =
@@ -86,7 +153,7 @@ export type AssetPortfolioPriceBatchReader = (
   options: Readonly<{
     signal: AbortSignal;
     nowMs: () => number;
-    deferHistory: (load: () => Promise<AssetPortfolioPriceObservation>) => void;
+    deferHistory: NonNullable<AssetPortfolioPriceReadOptions["deferHistory"]>;
   }>,
 ) => Promise<AssetPortfolioPriceObservation>;
 
@@ -289,6 +356,7 @@ function validateObservation(
 function snapshotFrom(
   results: readonly MutableChainResult[],
   refreshedAtMs: number,
+  fallbackPending = false,
 ): BatchedAssetPortfolioPriceSnapshot {
   let observed = 0;
   let pending = 0;
@@ -297,8 +365,13 @@ function snapshotFrom(
     const assets = result.canonical.requestedAssets.map((asset) => {
       requested += 1;
       const evidence = result.evidence.get(asset.assetId);
-      if (evidence?.phase === "observed") observed += 1;
-      if (evidence) return evidence;
+      if (
+        evidence?.phase === "observed" &&
+        canRetainPortfolioPrice(result.canonical.chain.id, evidence.entry)
+      ) {
+        observed += 1;
+        return evidence;
+      }
       const terminal =
         asset.kind === "erc20"
           ? result.terminalAssetIds.has(asset.assetId)
@@ -331,6 +404,7 @@ function snapshotFrom(
     chains: Object.freeze(chains),
     coverage,
     refreshedAtMs,
+    ...(fallbackPending ? { fallbackPending: true as const } : {}),
   });
 }
 
@@ -382,7 +456,10 @@ export function createBatchedAssetPortfolioPricesReader(
     const onCallerAbort = () => deadline.abort();
     bindCallerAbort(options.signal, onCallerAbort);
     const timer = setTimeout(() => deadline.abort(), deadlineMs);
-    const enrichments: (() => Promise<void>)[] = [];
+    const enrichments: {
+      load: () => Promise<void>;
+      oldestDueFallbackAttempt: () => number;
+    }[] = [];
     const runWorkers = async <Item>(
       queue: readonly Item[],
       work: (item: Item) => Promise<void>,
@@ -457,12 +534,14 @@ export function createBatchedAssetPortfolioPricesReader(
       };
       let loadHistory:
         (() => Promise<AssetPortfolioPriceObservation>) | undefined;
+      let oldestDueFallbackAttempt = () => Infinity;
       try {
         const current = await readBatch(chain.chain, job.tokens, {
           signal: deadline.signal,
           nowMs: () => sampledAtMs,
-          deferHistory: (load) => {
+          deferHistory: (load, oldestDueAttempt) => {
             loadHistory = load;
+            if (oldestDueAttempt) oldestDueFallbackAttempt = oldestDueAttempt;
           },
         });
         if (deadline.signal.aborted) {
@@ -479,15 +558,18 @@ export function createBatchedAssetPortfolioPricesReader(
       publish();
       const load = loadHistory;
       if (load) {
-        enrichments.push(async () => {
-          try {
-            const enriched = await load();
-            if (deadline.signal.aborted) return;
-            commit(enriched);
-            publish();
-          } catch {
-            // Keep validated current quotes when optional enrichment fails.
-          }
+        enrichments.push({
+          oldestDueFallbackAttempt,
+          async load() {
+            try {
+              const enriched = await load();
+              if (deadline.signal.aborted) return;
+              commit(enriched);
+              publish();
+            } catch {
+              // Keep validated current quotes when optional enrichment fails.
+            }
+          },
         });
       }
     };
@@ -497,9 +579,17 @@ export function createBatchedAssetPortfolioPricesReader(
       const started = await runWorkers(jobs, readCurrent);
       assertCallerActive(options.signal);
       for (const job of jobs.slice(started)) markFailed(job);
-      await runWorkers(enrichments, (load) => load());
+      const queue = enrichments
+        .map((job) => ({ ...job, priority: job.oldestDueFallbackAttempt() }))
+        .sort((a, b) =>
+          a.priority === b.priority ? 0 : a.priority - b.priority,
+        );
+      await runWorkers(queue, ({ load }) => load());
       assertCallerActive(options.signal);
-      return snapshotFrom(results, sampledAtMs);
+      const fallbackPending = queue.some(({ oldestDueFallbackAttempt }) =>
+        Number.isFinite(oldestDueFallbackAttempt()),
+      );
+      return snapshotFrom(results, sampledAtMs, fallbackPending);
     } finally {
       clearTimeout(timer);
       unbindCallerAbort(options.signal, onCallerAbort);

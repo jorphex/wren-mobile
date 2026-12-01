@@ -583,22 +583,10 @@ function isTransactionOperationCapacityError(error: unknown): boolean {
   );
 }
 
-function compareRetentionAge(
-  left: SweepOperationRecord,
-  right: SweepOperationRecord,
-): number {
-  return (
-    left.updatedAt - right.updatedAt ||
-    left.createdAt - right.createdAt ||
-    (left.sweepId < right.sweepId ? -1 : left.sweepId > right.sweepId ? 1 : 0)
-  );
-}
-
 /**
- * Releases only receipt-proven terminal Sweep associations. The shared
- * transaction outbox remains Activity history and owns its own later pruning.
- * Active reviews, signed bytes, uncertain submissions, and submitted hashes
- * without exact receipt evidence are never candidates.
+ * Releases terminal Sweep associations under capacity pressure. Each call
+ * must have an exact receipt or be interrupted before submission. The
+ * transaction outbox retains Activity history under its own pruning policy.
  */
 async function pruneTerminalSweepOperationsInTransaction(
   database: SQLiteDatabase,
@@ -629,37 +617,25 @@ async function pruneTerminalSweepOperationsInTransaction(
   const candidateRows = await database.getAllAsync<{
     readonly sweep_id: unknown;
   }>(
-    `SELECT operation.sweep_id
-       FROM sweep_operations AS operation
-      WHERE EXISTS (
-              SELECT 1 FROM sweep_operation_calls AS call
-               WHERE call.sweep_id = operation.sweep_id
-            )
-        AND NOT EXISTS (
-              SELECT 1 FROM sweep_operation_calls AS call
-               WHERE call.sweep_id = operation.sweep_id
-                 AND (call.receipt_transaction_hash IS NULL OR
-                      call.receipt_status IS NULL OR
-                      call.receipt_block_number IS NULL OR
-                      call.receipt_block_hash IS NULL)
-            )
-        AND (
-              EXISTS (
-                SELECT 1 FROM sweep_operation_calls AS call
-                 WHERE call.sweep_id = operation.sweep_id
-                   AND call.receipt_status = '0x0'
-              ) OR (
-                (SELECT count(*) FROM sweep_operation_calls AS call
-                  WHERE call.sweep_id = operation.sweep_id) = operation.call_count
-                AND NOT EXISTS (
-                  SELECT 1 FROM sweep_operation_calls AS call
-                   WHERE call.sweep_id = operation.sweep_id
-                     AND call.receipt_status <> '0x1'
-                )
-              )
-            )
-      ORDER BY operation.updated_at ASC, operation.created_at ASC,
-               operation.sweep_id ASC
+    `SELECT sweep.sweep_id
+       FROM sweep_operations AS sweep
+       JOIN sweep_operation_calls AS call ON call.sweep_id = sweep.sweep_id
+       LEFT JOIN transaction_operations AS operation
+         ON operation.operation_id = call.transaction_operation_id
+      GROUP BY sweep.sweep_id
+     HAVING count(*) = sum(CASE
+              WHEN operation.state = 'interrupted' THEN 1
+              WHEN operation.state = 'submitted'
+               AND call.receipt_transaction_hash IS NOT NULL
+               AND call.receipt_status IS NOT NULL
+               AND call.receipt_block_number IS NOT NULL
+               AND call.receipt_block_hash IS NOT NULL THEN 1
+              ELSE 0 END)
+        AND (count(*) = sweep.call_count
+             OR max(CASE WHEN operation.state = 'interrupted'
+                              OR call.receipt_status = '0x0'
+                         THEN 1 ELSE 0 END) = 1)
+      ORDER BY sweep.updated_at ASC, sweep.created_at ASC, sweep.sweep_id ASC
       LIMIT ${removalCount}`,
   );
   const candidates: SweepOperationRecord[] = [];
@@ -673,15 +649,19 @@ async function pruneTerminalSweepOperationsInTransaction(
       calls: associations,
       recovery: recoveryOf(parent.evidence, associations),
     });
+    const { recovery } = operation;
+    const interrupted =
+      recovery.status === "stopped-requires-fresh-review" &&
+      associations[recovery.nextIndex]?.state === "interrupted";
     if (
-      operation.recovery.status !== "completed" &&
-      operation.recovery.status !== "confirmed-reverted"
+      recovery.status !== "completed" &&
+      recovery.status !== "confirmed-reverted" &&
+      !interrupted
     ) {
       fail("invalid");
     }
     candidates.push(operation);
   }
-  candidates.sort(compareRetentionAge);
   for (const operation of candidates) {
     const associations = await database.runAsync(
       "DELETE FROM sweep_operation_calls WHERE sweep_id = $sweepId",
@@ -885,7 +865,7 @@ export async function admitSweepReviewAndCall(
     } catch (error) {
       if (!isTransactionOperationCapacityError(error)) throw error;
       // The shared outbox has already pruned every unprotected row it safely
-      // can. Release exactly one oldest receipt-proven Sweep grouping, then
+      // can. Release exactly one oldest terminal Sweep grouping, then
       // retry once in this same exclusive transaction. Every other error and
       // a second capacity failure propagate without weakening authority.
       await pruneTerminalSweepOperationsInTransaction(transaction, {

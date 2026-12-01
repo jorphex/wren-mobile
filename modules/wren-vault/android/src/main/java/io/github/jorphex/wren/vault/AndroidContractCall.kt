@@ -795,6 +795,7 @@ internal data class AndroidContractCallReview(
   val balanceAfter: String,
   val feeEdit: AndroidEip1559FeeEditReview?,
   val wrappedEther: AndroidWrappedEtherMovement?,
+  val nftApprovalRevocation: AndroidNftApprovalRevocation?,
   val gasAdjustment: String?,
   val warnings: List<String>,
 )
@@ -823,6 +824,9 @@ internal object AndroidContractCallReviewPolicy {
       analysis.calldata,
       analysis.value,
     )
+    val nftApprovalRevocation = request.destinationAddress?.let {
+      AndroidNftApprovalRevocation.fromCall(request.intentIdentity, analysis.calldata, analysis.value)
+    }
     val warnings = buildList {
       if (request.feeEdit != null) {
         add("Custom fees can delay confirmation.")
@@ -835,7 +839,9 @@ internal object AndroidContractCallReviewPolicy {
       } else if (wrappedEther == null) {
         add("This is an opaque contract call. The simulation can miss changes and approvals.")
       }
-      if (analysis.riskFlags and 32 != 0) add("This request encodes the maximum approval argument. For ERC-20 tokens this is an unlimited allowance.")
+      if (analysis.riskFlags and 32 != 0 && nftApprovalRevocation == null) {
+        add("This request encodes the maximum approval argument. For ERC-20 tokens this is an unlimited allowance.")
+      }
       if (analysis.riskFlags and 64 != 0) add("This request encodes operator access to all assets in this contract.")
       if (wrappedEther == null && request.destinationAddress != null && analysis.riskFlags and 2 != 0) add("This call also transfers native currency.")
       if (analysis.riskFlags and 4 != 0) add("This call has empty calldata.")
@@ -864,6 +870,7 @@ internal object AndroidContractCallReviewPolicy {
         )
       },
       wrappedEther,
+      nftApprovalRevocation,
       request.requestedGasLimit?.takeIf { it != analysis.gasLimit }?.let {
         "The app suggested $it gas. Wren will use ${analysis.gasLimit} gas."
       },

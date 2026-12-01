@@ -101,6 +101,7 @@ const action = z.enum([
 
 export type OnchainAction = z.infer<typeof action>;
 export const MAX_HISTORY_PERMISSIONS = 64;
+export const MAX_HISTORY_INCOMING_ERC20_CONTRACTS = 32;
 export const onchainObservationSchema = z.object({
   transactionHash: hash,
   blockHash: hash,
@@ -112,6 +113,10 @@ export const onchainObservationSchema = z.object({
   success: z.boolean(),
   action,
   approvals: z.array(approvalPermissionSchema).max(MAX_HISTORY_PERMISSIONS),
+  incomingErc20Contracts: z
+    .array(address)
+    .max(MAX_HISTORY_INCOMING_ERC20_CONTRACTS)
+    .optional(),
 });
 
 export type OnchainObservation = z.infer<typeof onchainObservationSchema>;

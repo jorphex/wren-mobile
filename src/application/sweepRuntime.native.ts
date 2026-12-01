@@ -16,6 +16,7 @@ import {
 import {
   ERC20_TRANSFER_TRANSACTION_PROFILE,
   NATIVE_TRANSFER_TRANSACTION_PROFILE,
+  discardUnsubmittedTransactionInTransaction,
   readTransactionOperation,
   transactionRpcReference,
   type BeginTransactionReviewInput,
@@ -141,11 +142,20 @@ export interface SweepRuntime {
   checkReceipt(
     sweepId: SweepOperationRecord["sweepId"],
     signal: AbortSignal,
-  ): Promise<SweepOperationRecord | null>;
+  ): Promise<
+    Readonly<{
+      operation: SweepOperationRecord | null;
+      nonceConsumedOperationId: `txop:${string}` | null;
+    }>
+  >;
   submitSignedCall(
     sweep: SweepOperationRecord,
     signal: AbortSignal,
   ): Promise<SweepExecutionResult>;
+  discardSignedCall(
+    sweep: SweepOperationRecord,
+    signal: AbortSignal,
+  ): Promise<void>;
   cancel(): void;
 }
 
@@ -1647,6 +1657,42 @@ export function createAdmittedSweepRuntime(
     return Object.freeze(execution);
   };
 
+  const loadSignedCall = async (
+    shown: SweepOperationRecord,
+    signal: AbortSignal,
+  ) => {
+    await requireNativeCapability(dependencies, signal);
+    const sweep = await readSweepOperation(
+      dependencies.database,
+      shown.sweepId,
+    );
+    if (
+      sweep?.recovery.status !== "await-explicit-exact-submission" ||
+      shown.recovery.status !== "await-explicit-exact-submission" ||
+      sweep.recovery.operationId !== shown.recovery.operationId ||
+      sweep.recovery.transactionHash !== shown.recovery.transactionHash
+    )
+      fail("changed");
+    const authority = await selectedAuthority(dependencies, undefined, signal);
+    const operation = await readTransactionOperation(
+      dependencies.database,
+      sweep.recovery.operationId,
+    );
+    active(signal);
+    if (
+      sweep.evidence.account !== authority.account.address ||
+      sweep.evidence.chainId !== authority.chain.id ||
+      operation?.signerId !== authority.account.id
+    )
+      fail("authority-changed");
+    if (
+      operation.state !== "signed" ||
+      operation.hash !== sweep.recovery.transactionHash
+    )
+      fail("changed");
+    return { authority, operation, sweep, callIndex: sweep.recovery.nextIndex };
+  };
+
   return Object.freeze<SweepRuntime>({
     quote,
     async executeCall(quote, sweepId, callIndex, options = {}) {
@@ -1682,50 +1728,50 @@ export function createAdmittedSweepRuntime(
     },
     async checkReceipt(sweepId, signal) {
       await requireNativeCapability(dependencies, signal);
-      await recoverAdmittedSweepOperations({
-        database: dependencies.database,
-        createRpc: dependencies.createRpc ?? defaultRpc,
-        nowMs: clock,
-        signal,
+      const { nonceConsumedOperationId } = await recoverAdmittedSweepOperations(
+        {
+          database: dependencies.database,
+          createRpc: dependencies.createRpc ?? defaultRpc,
+          nowMs: clock,
+          signal,
+          sweepId,
+        },
+      );
+      const operation = await readSweepOperation(
+        dependencies.database,
         sweepId,
-      });
-      active(signal);
-      return readSweepOperation(dependencies.database, sweepId);
-    },
-    async submitSignedCall(sweep, signal) {
-      await requireNativeCapability(dependencies, signal);
-      const persisted = await readSweepOperation(
-        dependencies.database,
-        sweep.sweepId,
       );
-      if (persisted?.recovery.status !== "await-explicit-exact-submission")
-        fail("changed");
-      const authority = await selectedAuthority(
-        dependencies,
-        undefined,
+      active(signal);
+      return { operation, nonceConsumedOperationId };
+    },
+    async submitSignedCall(shown, signal) {
+      const { authority, sweep, callIndex } = await loadSignedCall(
+        shown,
         signal,
       );
-      const operation = await readTransactionOperation(
-        dependencies.database,
-        persisted.recovery.operationId,
-      );
-      active(signal);
-      if (
-        persisted.evidence.account !== authority.account.address ||
-        persisted.evidence.chainId !== authority.chain.id ||
-        persisted.configFingerprint !== authority.configFingerprint ||
-        operation?.signerId !== authority.account.id
-      )
+      if (sweep.configFingerprint !== authority.configFingerprint)
         fail("authority-changed");
       return submitAdmittedSweepCall(
         dependencies.database,
-        { sweepId: persisted.sweepId, callIndex: persisted.recovery.nextIndex },
+        { sweepId: sweep.sweepId, callIndex },
         {
           nowMs: clock,
           signal,
           submission: createSubmission(dependencies, authority.chain),
         },
       );
+    },
+    async discardSignedCall(sweep, signal) {
+      const { operation } = await loadSignedCall(sweep, signal);
+      await dependencies.database.withExclusiveTransactionAsync(async (tx) => {
+        active(signal);
+        await discardUnsubmittedTransactionInTransaction(tx, {
+          operationId: operation.operationId,
+          expectedUpdatedAt: operation.updatedAt,
+          updatedAt: Math.max(time(clock), operation.updatedAt + 1),
+        });
+      });
+      dropAllNativeContinuations();
     },
     cancel,
   });

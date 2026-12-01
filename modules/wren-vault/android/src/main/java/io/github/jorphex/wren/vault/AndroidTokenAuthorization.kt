@@ -52,3 +52,24 @@ internal data class AndroidTokenAuthorization(
     }
   }
 }
+
+internal data class AndroidNftApprovalRevocation(
+  val approvedAddress: String,
+  val tokenId: BigInteger,
+) {
+  companion object {
+    // The preflight fingerprint binds the RPC-observed address to the exact call.
+    private val IDENTITY = Regex("token-approval-revoke:erc721:([0-9a-f]{40}):[0-9a-f]{64}")
+    private val ZERO_ADDRESS = "0x" + "0".repeat(40)
+
+    fun fromCall(identity: String, calldata: ByteArray, value: BigInteger): AndroidNftApprovalRevocation? {
+      val match = IDENTITY.matchEntire(identity) ?: return null
+      val approval = AndroidTokenAuthorization.parse(calldata) ?: return null
+      val approvedAddress = "0x" + match.groupValues[1]
+      if (value.signum() != 0 || approval.operator || approval.spender != ZERO_ADDRESS ||
+        approvedAddress == ZERO_ADDRESS
+      ) return null
+      return AndroidNftApprovalRevocation(approvedAddress, approval.amount)
+    }
+  }
+}

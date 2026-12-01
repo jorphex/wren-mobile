@@ -6,6 +6,7 @@ import {
   addressTopic,
   approvalEvent,
   APPROVAL_TOPIC,
+  MAX_HISTORY_INCOMING_ERC20_CONTRACTS,
   MAX_HISTORY_PERMISSIONS,
   MULTI_TRANSFER_TOPICS,
   namedActivityCall,
@@ -14,7 +15,9 @@ import {
   PERMIT2_TOPICS,
   permissionKey,
   permit2CodeHash,
+  topicAddress,
   TRANSFER_TOPIC,
+  ZERO_ADDRESS,
   type HistoryEvent,
   type OnchainAction,
   type OnchainObservation,
@@ -27,6 +30,7 @@ export type HistorySearchMode = keyof typeof HISTORY_BLOCKS;
 const CONFIRMATION_DEPTH = 2;
 const MAX_MATCHES = 100;
 const MAX_BLOCK_TRANSACTIONS = 5_000;
+const ZERO_WORD = `0x${"0".repeat(64)}`;
 const hash = z.string().regex(/^0x[0-9a-f]{64}$/u);
 const address = z.string().regex(/^0x[0-9a-f]{40}$/u);
 const quantity = z.string().regex(/^0x(?:0|[1-9a-f][0-9a-f]{0,63})$/u);
@@ -475,6 +479,7 @@ export async function readOnchainHistoryPage(
             string,
             OnchainObservation["approvals"][number]
           >();
+          const incomingErc20Contracts = new Set<string>();
           let effectAction: OnchainAction | undefined;
           let tokenAction: OnchainAction | undefined;
           for (const log of receipt.logs) {
@@ -515,6 +520,16 @@ export async function readOnchainHistoryPage(
                 );
             }
             tokenAction ??= transferAction(log, ownerTopic);
+            if (
+              log.topics[0] === TRANSFER_TOPIC &&
+              log.topics.length === 3 &&
+              log.topics[2] === ownerTopic &&
+              topicAddress(log.topics[1]) &&
+              log.data.length === 66 &&
+              log.data !== ZERO_WORD &&
+              log.address !== ZERO_ADDRESS
+            )
+              incomingErc20Contracts.add(log.address);
           }
           const direct = tx.from === owner || tx.to === owner;
           if (
@@ -539,7 +554,11 @@ export async function readOnchainHistoryPage(
           const timestampMs = height(block.timestamp) * 1_000;
           if (timestampMs > 8_640_000_000_000_000)
             throw new Error("Invalid history timestamp");
-          if (approvals.size > MAX_HISTORY_PERMISSIONS) partial = true;
+          if (
+            approvals.size > MAX_HISTORY_PERMISSIONS ||
+            incomingErc20Contracts.size > MAX_HISTORY_INCOMING_ERC20_CONTRACTS
+          )
+            partial = true;
           observations.push({
             transactionHash: tx.hash,
             blockHash: block.hash,
@@ -554,6 +573,12 @@ export async function readOnchainHistoryPage(
               0,
               MAX_HISTORY_PERMISSIONS,
             ),
+            ...(incomingErc20Contracts.size > 0 && {
+              incomingErc20Contracts: [...incomingErc20Contracts].slice(
+                0,
+                MAX_HISTORY_INCOMING_ERC20_CONTRACTS,
+              ),
+            }),
           });
         } catch {
           assertActive();

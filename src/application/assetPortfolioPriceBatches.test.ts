@@ -15,13 +15,16 @@ import { createEvmChain, DEFAULT_EVM_CHAINS } from "../domain/chain";
 import type { EvmChainConfig } from "../domain/chain";
 import {
   ASSET_PRICE_BATCH_DEADLINE_MS,
+  assetPortfolioPriceRefreshDelay,
   batchedAssetPortfolioPriceIdentity,
   batchedAssetPortfolioRequestedAssetIds,
   BatchedAssetPortfolioPricesError,
   createBatchedAssetPortfolioPricesReader,
+  retainPendingPriceQuotes,
   type BatchedAssetPortfolioPriceSnapshot,
   type PriceableAssetPortfolio,
 } from "./assetPortfolioPriceBatches";
+import { createEnabledAssetPortfolioPricesReader } from "./enabledAssetPortfolioPrices";
 
 const NOW = 1_787_116_000_000;
 const HASH = `0x${"ab".repeat(32)}` as const;
@@ -135,6 +138,39 @@ function observation(
   });
 }
 
+function poolResponse(url: URL): Response {
+  const path = url.pathname.split("/");
+  const network = path[4]!;
+  const bulk = path.at(-2) === "multi";
+  const addresses = bulk ? path.at(-1)!.split(",") : [path.at(-2)!];
+  const pools = addresses.map((address, index) => {
+    const id = getAddress(toBeHex(index + 100, 20)).toLowerCase();
+    return {
+      id: `${network}_${id}`,
+      type: "pool",
+      attributes: {
+        address: id,
+        reserve_in_usd: "40000",
+        volume_usd: { h24: "2000" },
+        transactions: { h24: { buys: 1 } },
+        base_token_price_usd: "2.5",
+      },
+      relationships: { base_token: { data: { id: `${network}_${address}` } } },
+    };
+  });
+  if (!bulk) return Response.json({ data: pools });
+  return Response.json({
+    data: addresses.map((address, index) => ({
+      id: `${network}_${address}`,
+      type: "token",
+      relationships: {
+        top_pools: { data: [{ id: pools[index]!.id, type: "pool" }] },
+      },
+    })),
+    included: pools,
+  });
+}
+
 describe("batched asset portfolio prices", () => {
   test("prices 33 holdings in strict 16-token batches with one clock and bounded concurrency", async () => {
     const selected = portfolio(
@@ -223,12 +259,16 @@ describe("batched asset portfolio prices", () => {
       release = resolve;
     });
     const progress: BatchedAssetPortfolioPriceSnapshot[] = [];
-    const pending = createBatchedAssetPortfolioPricesReader(
+    let refreshing = false;
+    const read = createBatchedAssetPortfolioPricesReader(
       async (selectedChain, tokens) => {
-        if (tokens.length === 1) await gate;
+        if (refreshing && tokens.length === 1) await gate;
         return observation(selectedChain, tokens);
       },
-    )([selected], {
+    );
+    const before = await read([selected], { nowMs: () => NOW });
+    refreshing = true;
+    const pending = read([selected], {
       nowMs: () => NOW,
       onProgress: (snapshot) => progress.push(snapshot),
     });
@@ -246,8 +286,191 @@ describe("batched asset portfolio prices", () => {
         .length,
       16,
     );
+    assert.deepEqual(
+      retainPendingPriceQuotes(first.chains, before.chains)[0]?.assets,
+      before.chains[0]?.assets,
+    );
     release?.();
     assert.equal((await pending).coverage, "complete");
+  });
+
+  test("keeps quotes on a pending network until its current result replaces them", async () => {
+    const first = portfolio(chain(0), [1n]);
+    const second = portfolio(chain(1), [1n], 100);
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let refreshing = false;
+    const progress: BatchedAssetPortfolioPriceSnapshot[] = [];
+    const read = createBatchedAssetPortfolioPricesReader(
+      async (selected, tokens) => {
+        const result = observation(selected, tokens);
+        if (!refreshing || selected.id !== second.chain.id) return result;
+        await gate;
+        return createAssetPortfolioPriceObservation({
+          chainId: result.chainId,
+          observedAtMs: NOW,
+          entries: result.entries.map(({ assetId, kind }) => ({
+            assetId,
+            kind,
+            phase: "missing",
+          })),
+        });
+      },
+    );
+    const before = await read([first, second], { nowMs: () => NOW });
+    refreshing = true;
+    const pending = read([first, second], {
+      nowMs: () => NOW,
+      onProgress: (snapshot) => progress.push(snapshot),
+    });
+    await setImmediate();
+    const secondChain = (
+      chains: BatchedAssetPortfolioPriceSnapshot["chains"],
+    ) => chains.find(({ chainId }) => chainId === second.chain.id);
+    try {
+      const update = progress[0];
+      assert.ok(update);
+      assert.equal(secondChain(update.chains)?.assets[0]?.phase, "pending");
+      const retained = retainPendingPriceQuotes(update.chains, before.chains);
+      assert.deepEqual(
+        secondChain(retained)?.assets,
+        secondChain(before.chains)?.assets,
+      );
+      assert.deepEqual(
+        secondChain(retained)?.nativeEntry,
+        secondChain(before.chains)?.nativeEntry,
+      );
+    } finally {
+      release?.();
+    }
+    const final = await pending;
+    assert.equal(
+      retainPendingPriceQuotes(final.chains, before.chains),
+      final.chains,
+    );
+    assert.equal(secondChain(final.chains)?.nativeEntry?.phase, "missing");
+    const asset = secondChain(final.chains)?.assets[0];
+    assert.equal(asset?.phase === "observed" && asset.entry.phase, "missing");
+  });
+
+  test("the all-network reader revisits deferred quotes before cached quotes expire", async (context) => {
+    context.mock.timers.enable({ apis: ["Date", "setTimeout"], now: NOW });
+    const ids = new Set(
+      ["1", "10", "56", "137", "4663", "8453", "42161", "43114"].map(
+        (id) => `eip155:${id}`,
+      ),
+    );
+    const selected = DEFAULT_EVM_CHAINS.filter(({ id }) => ids.has(id)).map(
+      (config, index) => ({
+        ...portfolio(
+          createEvmChain({ ...config, enabled: true }),
+          [1n, 1n],
+          4_000 + index * 10,
+        ),
+        balanceCoverage: { native: false, scheduledAssetIds: [], assetIds: [] },
+      }),
+    );
+    assert.equal(selected.length, 8);
+    const requests: number[] = [];
+    const read = createEnabledAssetPortfolioPricesReader(
+      (selectedChain, tokens, options) =>
+        readAssetPortfolioPrices(selectedChain, tokens, {
+          ...options,
+          fetch: async (input) => {
+            const url = new URL(String(input));
+            if (url.hostname === "coins.llama.fi") {
+              const native = url.pathname.split("/").at(-1)!.split(",")[0]!;
+              return Response.json({ coins: { [native]: { price: 1000 } } });
+            }
+            requests.push(Date.now());
+            return poolResponse(url);
+          },
+        }),
+    );
+    const coverage: number[] = [];
+    for (let iteration = 0; iteration < 6; iteration++) {
+      let completed = false;
+      const pending = read(selected).finally(() => {
+        completed = true;
+      });
+      for (let tick = 0; !completed && tick < 65; tick++) {
+        await setImmediate();
+        if (!completed) context.mock.timers.tick(500);
+      }
+      assert.equal(completed, true);
+      const snapshot = await pending;
+      coverage.push(
+        snapshot.chains.filter(({ assets }) =>
+          assets.every(
+            (asset) =>
+              asset.phase === "observed" && asset.entry.phase === "priced",
+          ),
+        ).length,
+      );
+      if (iteration < 3)
+        assert.equal(
+          assetPortfolioPriceRefreshDelay(snapshot),
+          (iteration < 2 ? 1 : 5) * 60_000,
+        );
+      context.mock.timers.tick(assetPortfolioPriceRefreshDelay(snapshot));
+    }
+    assert.deepEqual(coverage, [5, 7, 8, 8, 8, 8]);
+    assert.ok(
+      requests.every((at, i) => i === 0 || at - requests[i - 1]! >= 6_500),
+    );
+  });
+
+  test("a pool quote that expires while history loads is removed from the final snapshot", async (context) => {
+    context.mock.timers.enable({
+      apis: ["Date", "setTimeout"],
+      now: NOW + 3_600_000,
+    });
+    const selected = portfolio(chain(0), [1n], 8_000);
+    let stallHistory = false;
+    const read = createBatchedAssetPortfolioPricesReader(
+      (selectedChain, tokens, options) =>
+        readAssetPortfolioPrices(selectedChain, tokens, {
+          ...options,
+          fetch: async (input, init) => {
+            const url = new URL(String(input));
+            if (url.hostname === "coins.llama.fi") {
+              if (stallHistory && url.pathname.includes("/historical/"))
+                return new Promise((_, reject) => {
+                  init?.signal?.addEventListener(
+                    "abort",
+                    () => reject(new Error("cancelled")),
+                    { once: true },
+                  );
+                });
+              return Response.json({
+                coins: { "coingecko:ethereum": { price: 1000 } },
+              });
+            }
+            return stallHistory
+              ? new Response(null, { status: 503 })
+              : poolResponse(url);
+          },
+        }),
+    );
+    const token = (snapshot: BatchedAssetPortfolioPriceSnapshot) =>
+      snapshot.chains[0]?.assets[0];
+    const before = token(await read([selected]));
+    assert.equal(before?.phase === "observed" && before.entry.phase, "priced");
+    stallHistory = true;
+    context.mock.timers.tick(599_000);
+    const pending = read([selected]);
+    await setImmediate();
+    context.mock.timers.tick(10_000);
+    const expired = token(await pending);
+    assert.equal(
+      expired?.phase === "observed" && expired.entry.phase,
+      "missing",
+    );
+    stallHistory = false;
+    const after = token(await read([selected]));
+    assert.equal(after?.phase === "observed" && after.entry.phase, "priced");
   });
 
   test("round-robins chains and isolates one failed middle batch", async () => {

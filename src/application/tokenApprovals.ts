@@ -126,6 +126,15 @@ export function approvalRevocationCall(entry: ApprovalPermission) {
   return { to: entry.token, data: erc20.encodeFunctionData("approve", args) };
 }
 
+export function approvalRevocationIntentIdentity(
+  entry: Pick<ObservedTokenApproval, "kind" | "spender" | "id">,
+): string {
+  const observation = entry.id.slice(2);
+  return entry.kind === "nft-token"
+    ? `token-approval-revoke:erc721:${entry.spender.slice(2)}:${observation}`
+    : `token-approval-revoke:${observation}`;
+}
+
 export function observedTokenApproval(
   account: Account,
   operation: TransactionOperation,

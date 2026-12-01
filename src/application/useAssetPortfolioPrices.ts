@@ -8,11 +8,14 @@ import {
 } from "../adapters/sqlite/assetPriceObservations";
 
 import {
+  assetPortfolioPriceRefreshDelay,
   batchedAssetPortfolioPriceIdentity,
   batchedAssetPortfolioPendingAssetIds,
   batchedAssetPortfolioRequestedAssetIds,
   BatchedAssetPortfolioPricesError,
   readBatchedAssetPortfolioPrices,
+  retainEligiblePriceChains,
+  retainPendingPriceQuotes,
   type BatchedAssetPortfolioPriceSnapshot,
 } from "./assetPortfolioPriceBatches";
 import { installAssetPortfolioLifecycle } from "./assetPortfolioLifecycle";
@@ -23,8 +26,6 @@ import {
   useAssetPortfolioPresentationStore,
 } from "./assetPortfolioPresentation";
 import { useWrenFocusEffect } from "../components/useWrenFocusEffect";
-
-export const ASSET_PORTFOLIO_PRICE_REFRESH_MS = 5 * 60 * 1_000;
 
 export type AssetPortfolioPriceViewState =
   AssetPortfolioPricesPresentationState;
@@ -120,6 +121,16 @@ export function useAssetPortfolioPrices(
     } catch {
       // Corrupt or mismatched price cache is presentation-only and ignored.
     }
+    if (nextController.signal.aborted) return;
+    if (retained) {
+      retained = {
+        ...retained,
+        snapshot: {
+          ...retained.snapshot,
+          chains: retainEligiblePriceChains(retained.snapshot.chains),
+        },
+      };
+    }
     presentation.publishSelectedPrices(requestIdentity, {
       phase: "loading",
       requestedAssetIds,
@@ -134,20 +145,26 @@ export function useAssetPortfolioPrices(
         AppState.currentState === "active" &&
         !nextController.signal.aborted
       ) {
+        const chains = retainPendingPriceQuotes(
+          snapshot.chains,
+          retained?.snapshot.chains,
+        );
         presentation.publishSelectedPrices(requestIdentity, {
           phase: "loading",
           requestedAssetIds: batchedAssetPortfolioPendingAssetIds(snapshot),
-          snapshot,
-          cached: false,
+          snapshot: { ...snapshot, chains },
+          cached: retained?.cached === true && chains !== snapshot.chains,
           refreshFailed: false,
         });
       }
     };
+    let refreshDelay = assetPortfolioPriceRefreshDelay();
     try {
       const snapshot = await readBatchedAssetPortfolioPrices(selected, {
         signal: nextController.signal,
         onProgress: publishProgress,
       });
+      refreshDelay = assetPortfolioPriceRefreshDelay(snapshot);
       if (
         requestGeneration === generation.current &&
         active &&
@@ -167,7 +184,10 @@ export function useAssetPortfolioPrices(
         ) {
           presentation.publishSelectedPrices(requestIdentity, {
             phase: "ready",
-            snapshot,
+            snapshot: {
+              ...snapshot,
+              chains: retainEligiblePriceChains(snapshot.chains),
+            },
             cached: false,
             refreshFailed: false,
           });
@@ -194,7 +214,10 @@ export function useAssetPortfolioPrices(
       ) {
         presentation.publishSelectedPrices(requestIdentity, {
           phase: "ready",
-          snapshot: current.snapshot,
+          snapshot: {
+            ...current.snapshot,
+            chains: retainEligiblePriceChains(current.snapshot.chains),
+          },
           cached: true,
           refreshFailed: true,
         });
@@ -210,7 +233,7 @@ export function useAssetPortfolioPrices(
         if (active && focused.current && AppState.currentState === "active") {
           timer.current = setTimeout(
             () => setRevision((current) => current + 1),
-            ASSET_PORTFOLIO_PRICE_REFRESH_MS,
+            refreshDelay,
           );
         }
       }

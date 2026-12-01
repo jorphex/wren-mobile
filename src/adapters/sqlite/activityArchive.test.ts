@@ -22,7 +22,14 @@ import {
 
 import { createWatchOnlyAccount } from "../../domain/account";
 import { readActivityTimeline } from "../../application/activityTimeline";
+import {
+  checkHeldTokenPage,
+  readHeldTokenDiscoveryScope,
+} from "../../application/heldTokenDiscovery";
 import { listObservedTokenApprovals } from "../../application/tokenApprovals";
+import { RpcRouter } from "../rpc/router";
+import { setSelectedAccount } from "./accountRegistry";
+import { clearPendingAccountActivation } from "./pendingAccountActivation";
 import { readEvmChainRegistry } from "./chains";
 import { saveWatchOnlyAccount } from "./watchOnlyAccounts";
 import {
@@ -519,6 +526,94 @@ test("searching onchain history preserves the amount and detail of an existing t
     assert.equal(entry?.kind, "incoming-erc20");
     assert.equal(entry.operationId, activityId);
     assert.equal(entry.amountBaseUnits, 7n);
+  } finally {
+    raw.close();
+  }
+});
+
+test("retained Activity receipts let the same account discover an unlisted held token", async () => {
+  const { raw, database } = await setup();
+  try {
+    const chain = (await readEvmChainRegistry(database)).selected;
+    const account = createWatchOnlyAccount(signer.address);
+    const other = createWatchOnlyAccount(`0x${"2".repeat(40)}`);
+    await saveWatchOnlyAccount(database, account);
+    await clearPendingAccountActivation(database, account.id);
+    const contract = `0x${"4".repeat(40)}`;
+    const signal = new AbortController().signal;
+    const observation = {
+      transactionHash: `0x${"5".repeat(64)}`,
+      blockHash: `0x${"6".repeat(64)}`,
+      blockNumber: 20,
+      timestampMs: 12345,
+      from: other.address.toLowerCase(),
+      to: contract,
+      value: "0x0",
+      success: true,
+      action: "Receive tokens" as const,
+      approvals: [],
+      incomingErc20Contracts: [contract],
+    };
+    await storeOnchainHistoryPage(
+      database,
+      account,
+      chain,
+      {
+        from: 1,
+        to: 20,
+        mode: "activity",
+        partial: false,
+        observations: [observation],
+      },
+      signal,
+    );
+    const scope = await readHeldTokenDiscoveryScope(database, chain.id);
+    const candidate = scope.candidates[0];
+    assert.deepEqual(candidate, {
+      contractAddress: contract,
+      observedIncoming: true,
+    });
+    const router = new RpcRouter({
+      chainId: chain.id,
+      endpoints: chain.rpcEndpoints,
+      transport: async (_, init) => {
+        const request = JSON.parse(String(init.body));
+        if (request.method !== "eth_chainId") {
+          assert.equal(request.method, "eth_call");
+          assert.deepEqual(request.params, [
+            {
+              to: contract,
+              data: `0x70a08231${account.address.slice(2).toLowerCase().padStart(64, "0")}`,
+            },
+            "latest",
+          ]);
+        }
+        return Response.json({
+          id: request.id,
+          jsonrpc: "2.0",
+          result:
+            request.method === "eth_chainId"
+              ? "0x1"
+              : `0x${"1".padStart(64, "0")}`,
+        });
+      },
+    });
+    assert.deepEqual(
+      await checkHeldTokenPage(scope.authority, [candidate], signal, router),
+      { held: [candidate], checked: 1 },
+    );
+    const hasCandidate = async () =>
+      (await readHeldTokenDiscoveryScope(database, chain.id)).candidates.some(
+        ({ contractAddress }) => contractAddress === contract,
+      );
+    await saveWatchOnlyAccount(database, other);
+    await setSelectedAccount(database, other.id);
+    await clearPendingAccountActivation(database, other.id);
+    assert.equal(await hasCandidate(), false);
+    await setSelectedAccount(database, account.id);
+    assert.equal(await hasCandidate(), true);
+    await clearCompletedActivityHistory(database, []);
+    assert.equal(await hasCandidate(), false);
   } finally {
     raw.close();
   }

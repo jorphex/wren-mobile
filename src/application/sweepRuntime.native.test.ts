@@ -15,6 +15,7 @@ import {
 import { admitSecretAccount } from "../adapters/sqlite/secretAccounts";
 import { migratePublicDatabase } from "../adapters/sqlite/migrations";
 import { readLatestSweepOperation } from "../adapters/sqlite/sweepOperations";
+import { readTransactionOperation } from "../adapters/sqlite/transactionOperations";
 import { createSecretAccount } from "../domain/account";
 import type { EvmChainConfig } from "../domain/chain";
 import type {
@@ -738,7 +739,7 @@ test("the qualification flow recovers a partial Sweep after restart and waits fo
       ...dependencies,
       database: restoredDatabase,
     });
-    const recovered = await restarted.checkReceipt(
+    const { operation: recovered } = await restarted.checkReceipt(
       SWEEP_ID,
       new AbortController().signal,
     );
@@ -784,7 +785,7 @@ test("the qualification flow recovers a partial Sweep after restart and waits fo
       database: restoredDatabase,
     });
     const signal = new AbortController().signal;
-    const waiting = await afterSigningRestart.checkReceipt(
+    const { operation: waiting } = await afterSigningRestart.checkReceipt(
       resumedSweepId,
       signal,
     );
@@ -793,6 +794,10 @@ test("the qualification flow recovers a partial Sweep after restart and waits fo
     assert.equal(submitted.count, 1);
     const next = await afterSigningRestart.submitSignedCall(waiting, signal);
     assert.equal(next.outcome, "submitted");
+    await assert.rejects(
+      afterSigningRestart.discardSignedCall(waiting, signal),
+      { code: "changed" },
+    );
     assert.equal(counters.reviews, 2);
     assert.equal(submitted.count, 2);
     assert.equal(
@@ -808,6 +813,80 @@ test("the qualification flow recovers a partial Sweep after restart and waits fo
   } finally {
     if (sqlite.isOpen) sqlite.close();
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("a never-submitted Sweep call can be discarded after an RPC edit and freshly quoted", async () => {
+  const { sqlite, database, account, chain } = await fixture();
+  try {
+    const counters = { reviews: 0, cancellations: 0 };
+    const submitted = { count: 0 };
+    const runtime = createAdmittedSweepRuntime({
+      database,
+      nativeAuthority: authority(),
+      nativeReview: native(counters),
+      nowMs: () => 1_000,
+      randomBytes: async () => new Uint8Array(16).fill(5),
+      createRpc: (selected) => new FakeRpc(selected),
+      createSubmission: (selected) => submission(selected, submitted),
+    });
+    const quote = await runtime.quote(selection(account.address));
+    sqlite.exec(`CREATE TEMP TRIGGER stop_before_submission
+      BEFORE UPDATE OF state ON transaction_operations
+      WHEN NEW.state = 'submitting'
+      BEGIN SELECT RAISE(ABORT, 'submission interrupted'); END;`);
+    await runtime.executeCall(quote, SWEEP_ID, 0);
+    sqlite.exec("DROP TRIGGER stop_before_submission");
+    const waiting = await readLatestSweepOperation(
+      database,
+      account.address,
+      chain.id,
+    );
+    assert.equal(waiting?.recovery.status, "await-explicit-exact-submission");
+    if (waiting?.recovery.status !== "await-explicit-exact-submission")
+      assert.fail();
+    const { operationId } = waiting.recovery;
+    const signal = new AbortController().signal;
+    const updateRpc =
+      "UPDATE rpc_endpoints SET url = $url WHERE chain_id = $chain AND position = 0";
+    await database.runAsync(updateRpc, {
+      $url: "https://rpc.example.com",
+      $chain: chain.id,
+    });
+    await assert.rejects(runtime.submitSignedCall(waiting, signal), {
+      code: "authority-changed",
+    });
+
+    await runtime.discardSignedCall(waiting, signal);
+    const stopped = await readLatestSweepOperation(
+      database,
+      account.address,
+      chain.id,
+    );
+    assert.equal(stopped?.recovery.status, "stopped-requires-fresh-review");
+    assert.ok(stopped);
+    assert.equal(runtime.canContinue(stopped), false);
+    const remaining = sweepRemainingSelection(stopped);
+    assert.ok(remaining);
+    const fresh = await runtime.quote(remaining);
+    assert.notEqual(fresh.configFingerprint, quote.configFingerprint);
+    assert.equal(fresh.evidence.recipient, quote.evidence.recipient);
+
+    await database.runAsync(updateRpc, {
+      $url: chain.rpcEndpoints[0]!.url,
+      $chain: chain.id,
+    });
+    await assert.rejects(runtime.submitSignedCall(waiting, signal), {
+      code: "changed",
+    });
+    const outbox = await readTransactionOperation(database, operationId);
+    assert.equal(outbox?.state, "interrupted");
+    assert.equal(outbox.rawTransaction, null);
+    assert.equal(outbox.hash, null);
+    assert.equal(counters.reviews, 1);
+    assert.equal(submitted.count, 0);
+  } finally {
+    sqlite.close();
   }
 });
 

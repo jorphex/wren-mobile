@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 
 import { createUnverifiedErc20AssetDefinition } from "../../domain/asset";
 import { createEvmChain, DEFAULT_EVM_CHAINS } from "../../domain/chain";
@@ -47,6 +47,17 @@ function pool(
       quote_token: { data: { id: `${network}_${tokenAddress}` } },
     },
   };
+}
+
+async function finishFallbackRead<T>(
+  context: TestContext,
+  reading: Promise<T>,
+) {
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  context.mock.timers.tick(6_500);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  context.mock.timers.tick(5_500);
+  return reading;
 }
 
 test("uses observed native and contract identifiers for BSC and Avalanche with primary quote precedence", async () => {
@@ -132,11 +143,21 @@ test("publishes Robinhood native ETH first, then a current-only unverified quote
     currentUsdMicrodollars: 13_750_000n,
     previousUsdMicrodollars: null,
   });
+  const nextCurrent = await readAssetPortfolioPrices(chain(id), [admitted], {
+    fetch: async (input) => {
+      assert.match(String(input), /^https:\/\/coins\.llama\.fi\//u);
+      return Response.json({
+        coins: { "coingecko:ethereum": { price: 3500 } },
+      });
+    },
+    deferHistory: () => undefined,
+  });
+  assert.deepEqual(nextCurrent.entries[1], enriched.entries[1]);
 });
 
 test("fallback applies shared Retry-After and returns promptly when an in-flight fetch ignores abort", async () => {
   let clock = 30_000;
-  const read = createGeckoTerminalPriceReader(() => clock);
+  const { readPrices: read } = createGeckoTerminalPriceReader(() => clock);
   let requests = 0;
   const rateLimited = async () => {
     requests += 1;
@@ -158,6 +179,143 @@ test("fallback applies shared Retry-After and returns promptly when an in-flight
   });
   assert.deepEqual(await readPending, new Map());
   assert.equal(requests, 2);
+});
+
+test("an inconclusive bulk lookup yields to individual lookups on later refreshes", async (context) => {
+  context.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
+  const { readPrices: read } = createGeckoTerminalPriceReader();
+  const third = `0x${"4".repeat(40)}`;
+  const addresses = [contract, missing, third, `0x${"7".repeat(40)}`];
+  const requests: string[] = [];
+  let bulkRequests = 0;
+  const transport = async (input: RequestInfo | URL) => {
+    const path = new URL(String(input)).pathname;
+    if (path.includes("/tokens/multi/")) {
+      bulkRequests++;
+      const linked = pool(
+        "robinhood",
+        `0x${"5".repeat(40)}`,
+        contract,
+        40_000,
+        "2.5",
+      );
+      const unlinked = pool(
+        "robinhood",
+        `0x${"6".repeat(40)}`,
+        third,
+        40_000,
+        "99",
+      );
+      return Response.json({
+        data: [
+          {
+            id: `robinhood_${third}`,
+            type: "token",
+            relationships: {
+              top_pools: { data: [{ id: linked.id, type: "pool" }] },
+            },
+          },
+        ],
+        included: [linked, unlinked].map((entry) => ({
+          ...entry,
+          type: "pool",
+        })),
+      });
+    }
+    const address = path.split("/").at(-2)!;
+    requests.push(address);
+    return Response.json({
+      data: [pool("robinhood", `0x${"5".repeat(40)}`, address, 40_000, "2.5")],
+    });
+  };
+  const refresh = () =>
+    finishFallbackRead(
+      context,
+      read("robinhood", addresses, undefined, transport),
+    );
+  for (const expected of [1, 3, 4, 4, 4, 4]) {
+    const prices = await refresh();
+    assert.equal(prices.size, expected);
+    assert.ok([...prices.values()].every((quote) => quote === 2_500_000n));
+    context.mock.timers.tick(5 * 60_000);
+  }
+  assert.equal(bulkRequests, 1);
+  assert.deepEqual(requests.slice(0, addresses.length), addresses);
+});
+
+test("one bulk response covers a full fallback batch throughout regular refreshes", async (context) => {
+  context.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
+  for (const count of [5, 16]) {
+    const { readPrices: read } = createGeckoTerminalPriceReader();
+    const addresses = Array.from(
+      { length: count },
+      (_, index) => `0x${(index + 1).toString(16).padStart(40, "0")}`,
+    );
+    let requests = 0;
+    const transport = async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      requests += 1;
+      assert.equal(
+        url.pathname,
+        `/api/v2/networks/robinhood/tokens/multi/${addresses.join(",")}`,
+      );
+      assert.equal(url.searchParams.get("include"), "top_pools");
+      const included = addresses.map((address, index) => ({
+        type: "pool",
+        ...pool(
+          "robinhood",
+          `0x${(100 + index).toString(16).padStart(40, "0")}`,
+          address,
+          40_000,
+          "2.5",
+        ),
+      }));
+      return Response.json({
+        data: addresses.map((address, index) => ({
+          id: `robinhood_${address}`,
+          type: "token",
+          relationships: {
+            top_pools: { data: [{ id: included[index]!.id, type: "pool" }] },
+          },
+        })),
+        included,
+      });
+    };
+    for (let cycle = 0; cycle < 6; cycle += 1) {
+      const quotes = await read("robinhood", addresses, undefined, transport);
+      assert.deepEqual([...quotes.keys()], addresses);
+      assert.ok([...quotes.values()].every((quote) => quote === 2_500_000n));
+      assert.equal(requests, cycle + 1);
+      context.mock.timers.tick(5 * 60_000);
+    }
+    context.mock.timers.tick(5 * 60_000);
+    assert.equal(
+      (await read("robinhood", addresses, AbortSignal.abort(), transport)).size,
+      0,
+    );
+  }
+});
+
+test("a failed fallback refresh keeps its eligible quote and a definitive miss clears it", async () => {
+  let now = 0;
+  const { readPrices: read } = createGeckoTerminalPriceReader(() => now);
+  const transport = async () =>
+    Response.json({
+      data: [pool("robinhood", `0x${"5".repeat(40)}`, contract, 40_000, "2.5")],
+    });
+  const quote = (fetch: typeof transport) =>
+    read("robinhood", [contract], undefined, fetch);
+  assert.equal((await quote(transport)).get(contract), 2_500_000n);
+  now = 5 * 60_000;
+  const temporaryFailure = await quote(
+    async () => new Response(null, { status: 503 }),
+  );
+  assert.equal(temporaryFailure.get(contract), 2_500_000n);
+  now += 6_500;
+  assert.equal(
+    (await quote(async () => new Response(null, { status: 404 }))).size,
+    0,
+  );
 });
 
 test("fills only a missing token quote on a DefiLlama-supported network", async () => {

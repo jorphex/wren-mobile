@@ -8,6 +8,7 @@ import {
 import {
   allowanceConfigFingerprint,
   approvalRevocationCall,
+  approvalRevocationIntentIdentity,
   canReviewTokenApproval,
   checkTokenAllowance,
   readObservedTokenApproval,
@@ -63,7 +64,7 @@ export async function revokeObservedTokenApproval(
     return await executeAndSubmitContractCall(
       database,
       {
-        requestIdentity: `token-approval-revoke:${candidate.id.slice(2)}`,
+        requestIdentity: approvalRevocationIntentIdentity(initial.entry),
         approvedChainId: candidate.chainId,
         approvedAccount: initial.account.address,
         expiresAt: Math.floor(Date.now() / 1_000) + 60,

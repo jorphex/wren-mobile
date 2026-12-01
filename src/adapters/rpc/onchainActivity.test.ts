@@ -167,6 +167,24 @@ test("uses complete block receipts when an RPC requires an emitter and names an 
     [TRANSFER_TOPIC, addressTopic(relayer), addressTopic(owner)],
     word(5),
   );
+  const logs = [
+    transfer,
+    { ...transfer, logIndex: hex(1) },
+    {
+      ...transfer,
+      logIndex: hex(2),
+      address: spender,
+      topics: [...transfer.topics, word(5)],
+      data: "0x",
+    },
+    { ...transfer, logIndex: hex(3), address: relayer, data: word(0) },
+    {
+      ...transfer,
+      logIndex: hex(4),
+      address: relayer,
+      topics: [TRANSFER_TOPIC, addressTopic(owner), addressTopic(relayer)],
+    },
+  ];
   const blocks = new Map([
     [1, received],
     [2, wrapped],
@@ -193,8 +211,7 @@ test("uses complete block receipts when an RPC requires an emitter and names an 
           if (method === "eth_getBlockReceipts") {
             const tx = blocks.get(Number(args[0]));
             assert.ok(tx);
-            if (tx === received)
-              return incomplete ? [] : [receipt(tx, [transfer])];
+            if (tx === received) return incomplete ? [] : [receipt(tx, logs)];
             return [receipt(tx, [])];
           }
           assert.fail(method);
@@ -210,6 +227,10 @@ test("uses complete block receipts when an RPC requires an emitter and names an 
     assert.deepEqual(
       page.observations.map((entry) => entry.action),
       incomplete ? ["Wrap ETH"] : ["Wrap ETH", "Receive tokens"],
+    );
+    assert.deepEqual(
+      page.observations.flatMap((entry) => entry.incomingErc20Contracts ?? []),
+      incomplete ? [] : [token],
     );
   }
 });

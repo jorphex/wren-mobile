@@ -5,6 +5,7 @@ import {
 } from "../../domain/asset";
 import {
   createAssetPortfolioPriceObservation,
+  type AssetPortfolioPriceEntry,
   type AssetPortfolioPriceEntryInput,
   type AssetPortfolioPriceObservation,
   type AssetPortfolioPriceUnavailableReason,
@@ -115,9 +116,10 @@ export class AssetPortfolioPriceAdapterError extends Error {
 export interface AssetPortfolioPriceReadOptions {
   readonly signal?: AbortSignal;
   readonly nowMs?: () => number;
-  /** Schedules optional history and missing-token quotes after current quotes. */
+  /** Schedules enrichment after current quotes. No due fallback ranks as Infinity. */
   readonly deferHistory?: (
     load: () => Promise<AssetPortfolioPriceObservation>,
+    oldestDueFallbackAttempt?: () => number,
   ) => void;
   /** Test seam only. Production callers use the fixed global transport. */
   readonly fetch?: typeof fetch;
@@ -128,7 +130,22 @@ type ChainPriceConfig = Readonly<{
   chain: keyof typeof GECKO_TERMINAL_NETWORKS;
   native: string;
 }>;
-const readGeckoTerminalPrices = createGeckoTerminalPriceReader();
+const geckoTerminalPrices = createGeckoTerminalPriceReader();
+
+/** A previously displayed pool price may outlive its memory-cache eligibility. */
+export function canRetainPortfolioPrice(
+  chainId: EvmChainConfig["id"],
+  entry: AssetPortfolioPriceEntry,
+): boolean {
+  if (entry.phase !== "priced" || entry.source !== "geckoterminal") return true;
+  const config = DEFI_LLAMA_PORTFOLIO_CHAINS[chainId];
+  const address = entry.assetId.slice(`${chainId}/erc20:`.length);
+  return (
+    config !== undefined &&
+    geckoTerminalPrices.retainedPrices(config.chain, [address]).get(address) ===
+      entry.currentUsdMicrodollars
+  );
+}
 
 const OWNED_ERRORS = new WeakSet<AssetPortfolioPriceAdapterError>();
 
@@ -731,11 +748,18 @@ export async function readAssetPortfolioPrices(
     `historical/${historicalSeconds}`,
     primaryIdentifiers,
   );
+  const fallbackAddresses = (current: ReadonlyMap<string, bigint>) =>
+    tokenTargets.flatMap(({ identifier, address }) =>
+      current.has(identifier) ? [] : [address],
+    );
   const observe = (
     current: ReadonlyMap<string, bigint>,
     historical?: ReadonlyMap<string, bigint>,
-    fallback?: ReadonlyMap<string, bigint>,
   ) => {
+    const fallback = geckoTerminalPrices.retainedPrices(
+      supportedConfig.chain,
+      fallbackAddresses(current),
+    );
     const entry = (
       assetId: string,
       kind: "native" | "erc20",
@@ -743,7 +767,7 @@ export async function readAssetPortfolioPrices(
       address?: string,
     ): AssetPortfolioPriceEntryInput => {
       const primary = current.get(identifier);
-      const pool = address === undefined ? undefined : fallback?.get(address);
+      const pool = address === undefined ? undefined : fallback.get(address);
       if (primary !== undefined) {
         return {
           assetId,
@@ -778,11 +802,9 @@ export async function readAssetPortfolioPrices(
   const quotes = (url: string, controller: AbortController) =>
     fetchQuotes(options.fetchImpl, url, controller, requested);
   const fallback = (current: ReadonlyMap<string, bigint>) =>
-    readGeckoTerminalPrices(
+    geckoTerminalPrices.readPrices(
       supportedConfig.chain,
-      tokenTargets.flatMap(({ identifier, address }) =>
-        current.has(identifier) ? [] : [address],
-      ),
+      fallbackAddresses(current),
       options.signal,
       options.fetchImpl,
     );
@@ -800,20 +822,25 @@ export async function readAssetPortfolioPrices(
         return result;
       },
     ).catch(allowFallbackAfterFailure);
-    options.deferHistory(async () => {
-      const [historical, pools] = await Promise.all([
-        current.size === 0
-          ? undefined
-          : withPriceRead(options, async (controller, timedOut) => {
-              const result = await quotes(historicalUrl, controller);
-              if (timedOut()) return fail("timeout");
-              return result;
-            }).catch(() => undefined),
-        fallback(current),
-      ]);
-      if (options.signal?.aborted) return fail("cancelled");
-      return observe(current, historical, pools);
-    });
+    const addresses = fallbackAddresses(current);
+    options.deferHistory(
+      async () => {
+        const [historical] = await Promise.all([
+          current.size === 0
+            ? undefined
+            : withPriceRead(options, async (controller, timedOut) => {
+                const result = await quotes(historicalUrl, controller);
+                if (timedOut()) return fail("timeout");
+                return result;
+              }).catch(() => undefined),
+          fallback(current),
+        ]);
+        if (options.signal?.aborted) return fail("cancelled");
+        return observe(current, historical);
+      },
+      () =>
+        geckoTerminalPrices.oldestDueAttempt(supportedConfig.chain, addresses),
+    );
     return observe(current);
   }
 
@@ -834,9 +861,9 @@ export async function readAssetPortfolioPrices(
     current: allowFallbackAfterFailure(error),
     historical: undefined,
   }));
-  const pools = await fallback(current);
+  await fallback(current);
   if (options.signal?.aborted) return fail("cancelled");
-  return observe(current, historical, pools);
+  return observe(current, historical);
 }
 
 async function withPriceRead<Result>(

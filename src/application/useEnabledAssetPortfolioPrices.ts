@@ -14,12 +14,13 @@ import {
   readEnabledAssetPortfolioPrices,
 } from "./enabledAssetPortfolioPrices";
 import {
+  assetPortfolioPriceRefreshDelay,
   batchedAssetPortfolioPendingAssetIds,
   batchedAssetPortfolioRequestedAssetIds,
+  retainEligiblePriceChains,
+  retainPendingPriceQuotes,
 } from "./assetPortfolioPriceBatches";
 import { useWrenFocusEffect } from "../components/useWrenFocusEffect";
-
-export const ENABLED_ASSET_PORTFOLIO_PRICE_REFRESH_MS = 5 * 60 * 1_000;
 
 export type EnabledAssetPortfolioPricesViewState =
   EnabledAssetPortfolioPricesPresentationState;
@@ -76,15 +77,18 @@ export function useEnabledAssetPortfolioPrices(
     const current = presentation
       .getSnapshot()
       .enabledPrices.get(requestIdentity);
+    const retained =
+      current &&
+      (current.phase === "ready" || current.phase === "loading") &&
+      current.chains
+        ? retainEligiblePriceChains(current.chains)
+        : undefined;
     presentation.publishEnabledPrices(requestIdentity, {
       phase: "loading",
       requestedAssetIds,
-      ...(current &&
-      (current.phase === "ready" || current.phase === "loading") &&
-      current.chains
-        ? { chains: current.chains }
-        : {}),
+      ...(retained ? { chains: retained } : {}),
     });
+    let refreshDelay = assetPortfolioPriceRefreshDelay();
     try {
       const snapshot = await readEnabledAssetPortfolioPrices(selected, {
         signal: nextController.signal,
@@ -99,11 +103,12 @@ export function useEnabledAssetPortfolioPrices(
             presentation.publishEnabledPrices(requestIdentity, {
               phase: "loading",
               requestedAssetIds: batchedAssetPortfolioPendingAssetIds(progress),
-              chains: progress.chains,
+              chains: retainPendingPriceQuotes(progress.chains, retained),
             });
           }
         },
       });
+      refreshDelay = assetPortfolioPriceRefreshDelay(snapshot);
       if (
         requestGeneration === generation.current &&
         active &&
@@ -137,7 +142,7 @@ export function useEnabledAssetPortfolioPrices(
       ) {
         presentation.publishEnabledPrices(requestIdentity, {
           phase: "ready",
-          chains: current.chains,
+          chains: retainEligiblePriceChains(current.chains),
           stale: true,
         });
       } else {
@@ -152,7 +157,7 @@ export function useEnabledAssetPortfolioPrices(
         if (active && focused.current && AppState.currentState === "active") {
           timer.current = setTimeout(
             () => setRevision((current) => current + 1),
-            ENABLED_ASSET_PORTFOLIO_PRICE_REFRESH_MS,
+            refreshDelay,
           );
         }
       }

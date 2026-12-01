@@ -1119,16 +1119,22 @@ async function transitionInTransaction(
   const candidate = revalidateTransactionOperation({
     ...existing,
     state: nextState,
+    ...(nextState === "interrupted"
+      ? { rawTransaction: null, hash: null }
+      : {}),
     updatedAt,
   });
   const result = await database.runAsync(
-    `UPDATE transaction_operations SET state = $nextState, updated_at = $updatedAt
+    `UPDATE transaction_operations SET state = $nextState, updated_at = $updatedAt,
+         raw_transaction = $rawTransaction, hash = $hash
        WHERE operation_id = $operationId AND state = $expectedState
          AND updated_at = $expectedUpdatedAt`,
     {
       $operationId: operationId,
       $expectedState: expectedState,
       $nextState: nextState,
+      $rawTransaction: candidate.rawTransaction,
+      $hash: candidate.hash,
       $expectedUpdatedAt: expectedUpdatedAt,
       $updatedAt: updatedAt,
     },
@@ -1320,6 +1326,21 @@ export async function interruptTransactionReview(
     database,
     input.operationId,
     "reviewing",
+    "interrupted",
+    input.expectedUpdatedAt,
+    input.updatedAt,
+  );
+}
+
+/** Retires bytes only while submission has never started. */
+export async function discardUnsubmittedTransactionInTransaction(
+  database: SQLiteDatabase,
+  input: TransactionOperationTransitionInput,
+): Promise<TransactionOperation> {
+  return transitionInTransaction(
+    database,
+    input.operationId,
+    "signed",
     "interrupted",
     input.expectedUpdatedAt,
     input.updatedAt,

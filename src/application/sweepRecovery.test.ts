@@ -6,7 +6,10 @@ import { Transaction, Wallet } from "ethers";
 import type { SQLiteDatabase } from "expo-sqlite";
 
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
-import { readEvmChainRegistry } from "../adapters/sqlite/chains";
+import {
+  readEvmChainRegistry,
+  saveEvmChainConfig,
+} from "../adapters/sqlite/chains";
 import {
   admitSweepReviewAndCall,
   readSweepOperation,
@@ -278,23 +281,26 @@ test("restart reconciles an uncertain exact hash only from a configured-RPC rece
     blockNumber: "0x10",
     blockHash: BLOCK_HASH,
   };
-  const count = await recoverAdmittedSweepOperations({
-    database,
-    createRpc: () =>
-      new Rpc(
-        config,
-        new Session([
-          receipt,
-          { number: "0x20", hash: `0x${"d".repeat(64)}` },
-          { number: "0x10", hash: BLOCK_HASH },
-          receipt,
-          { number: "0x20", hash: `0x${"d".repeat(64)}` },
-          { number: "0x10", hash: BLOCK_HASH },
-        ]),
-      ),
-    nowMs: () => 30,
-  });
-  assert.equal(count, 1);
+  const safe = { number: "0x20", hash: `0x${"d".repeat(64)}` };
+  const block = { number: "0x10", hash: BLOCK_HASH };
+  const recover = (finalSafe: typeof safe) =>
+    recoverAdmittedSweepOperations({
+      database,
+      createRpc: () =>
+        new Rpc(
+          config,
+          new Session([receipt, safe, block, receipt, finalSafe, block]),
+        ),
+      nowMs: () => 30,
+    });
+  const conflicting = await recover({ ...safe, hash: `0x${"e".repeat(64)}` });
+  assert.equal(conflicting.reconciled, 0);
+  assert.equal(
+    (await readSweepOperation(database, SWEEP_ID))?.calls[0]?.receipt,
+    "not-observed",
+  );
+  const count = await recover(safe);
+  assert.equal(count.reconciled, 1);
   const persisted = await readSweepOperation(database, SWEEP_ID);
   assert.equal(persisted?.calls[0]?.receipt, "succeeded");
   assert.equal(persisted?.calls.length, 1);
@@ -379,7 +385,7 @@ test("one recovery pass routes mixed candidates through each persisted configure
     },
     nowMs: () => 30,
   });
-  assert.equal(reconciled, 2);
+  assert.equal(reconciled.reconciled, 2);
   assert.deepEqual(seen.sort(), ["eip155:1", "eip155:11155111"].sort());
   assert.equal(
     (await readSweepOperation(database, mainnetSweepId))?.calls[0]?.receipt,
@@ -390,6 +396,180 @@ test("one recovery pass routes mixed candidates through each persisted configure
     "succeeded",
   );
   sqlite.close();
+});
+
+test("a missing receipt allows a fresh Sweep only after a canonical safe nonce advances", async () => {
+  const sqlite = new DatabaseSync(":memory:");
+  const database = adapter(sqlite);
+  try {
+    await migratePublicDatabase(database);
+    const { selected: chain } = await readEvmChainRegistry(database);
+    const config = computeRpcConfigFingerprint({
+      chainId: chain.id,
+      endpoints: chain.rpcEndpoints,
+    }) as `0x${string}`;
+    const operationId = `txop:${"2".repeat(32)}` as const;
+    const hash = await admitUncertainSweep(database, {
+      value: evidence(),
+      sweepId: SWEEP_ID,
+      operationId,
+      config,
+    });
+    const safe = { number: "0x20", hash: BLOCK_HASH };
+    const receipt = {
+      transactionHash: hash,
+      status: "0x1",
+      blockNumber: "0x20",
+      blockHash: BLOCK_HASH,
+    };
+    for (const { replies, consumed } of [
+      { replies: [null, safe, "0x0"], consumed: false },
+      { replies: [null, safe, "0x1", receipt], consumed: false },
+      {
+        replies: [
+          null,
+          safe,
+          "0x1",
+          null,
+          safe,
+          { ...safe, hash: `0x${"d".repeat(64)}` },
+        ],
+        consumed: false,
+      },
+      {
+        replies: [null, safe, "0x1", null, { ...safe, number: "0x1f" }],
+        consumed: false,
+      },
+      {
+        replies: [
+          null,
+          safe,
+          "0x1",
+          null,
+          { ...safe, hash: `0x${"d".repeat(64)}` },
+          safe,
+        ],
+        consumed: false,
+      },
+      { replies: [null, safe, "0x1", null, safe, safe], consumed: true },
+    ]) {
+      const requests: [string, unknown][] = [];
+      const session: RpcReadSession = {
+        async request(method, params) {
+          requests.push([method, params]);
+          return replies[requests.length - 1];
+        },
+        close() {},
+      };
+      const result = await recoverAdmittedSweepOperations({
+        database,
+        sweepId: SWEEP_ID,
+        createRpc: () => new Rpc(config, session),
+        nowMs: () => 30,
+      });
+      assert.deepEqual(result, {
+        reconciled: 0,
+        nonceConsumedOperationId: consumed ? operationId : null,
+      });
+      assert.deepEqual(requests[2], [
+        "eth_getTransactionCount",
+        [SIGNER.address, { blockHash: BLOCK_HASH, requireCanonical: true }],
+      ]);
+    }
+    const operation = await readSweepOperation(database, SWEEP_ID);
+    assert.equal(operation?.recovery.status, "receipt-reconciliation-required");
+    assert.equal(operation?.calls[0]?.receipt, "not-observed");
+    assert.equal(operation?.calls[0]?.transactionHash, hash);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test("a saved RPC edit allows a pinned nonce check without settling the old Sweep", async () => {
+  const sqlite = new DatabaseSync(":memory:");
+  const database = adapter(sqlite);
+  try {
+    await migratePublicDatabase(database);
+    const { selected: chain } = await readEvmChainRegistry(database);
+    const configFingerprint = (config: typeof chain) =>
+      computeRpcConfigFingerprint({
+        chainId: config.id,
+        endpoints: config.rpcEndpoints,
+      }) as `0x${string}`;
+    const originalFingerprint = configFingerprint(chain);
+    const operationId = `txop:${"2".repeat(32)}` as const;
+    const oldHash = await admitUncertainSweep(database, {
+      value: evidence(),
+      sweepId: SWEEP_ID,
+      operationId,
+      config: originalFingerprint,
+    });
+    const saveEndpoint = (url: string) =>
+      saveEvmChainConfig(database, {
+        ...chain,
+        rpcEndpoints: [{ id: "edited", enabled: true, url }],
+      });
+    const edited = await saveEndpoint("https://rpc.example.com");
+    const editedFingerprint = configFingerprint(edited);
+    assert.notEqual(editedFingerprint, originalFingerprint);
+    let opened = 0;
+    const methods: string[] = [];
+    const safe = { number: "0x20", hash: BLOCK_HASH };
+    let nonce = "0x0";
+    let editDuringRead = false;
+    const read = {
+      database,
+      nowMs: () => 30,
+      createRpc(current: typeof chain) {
+        assert.equal(configFingerprint(current), editedFingerprint);
+        opened += 1;
+        return new Rpc(editedFingerprint, {
+          async request(method, params) {
+            methods.push(method);
+            if (method === "eth_getBlockByNumber") return safe;
+            assert.equal(method, "eth_getTransactionCount");
+            assert.deepEqual(params, [
+              SIGNER.address,
+              { blockHash: BLOCK_HASH, requireCanonical: true },
+            ]);
+            if (editDuringRead)
+              await saveEndpoint("https://other-rpc.example.com");
+            return nonce;
+          },
+          close() {},
+        });
+      },
+    };
+    assert.equal((await recoverAdmittedSweepOperations(read)).reconciled, 0);
+    assert.equal(opened, 0);
+    const inspect = () =>
+      recoverAdmittedSweepOperations({ ...read, sweepId: SWEEP_ID });
+    assert.equal((await inspect()).nonceConsumedOperationId, null);
+    nonce = "0x1";
+    const consumed = await inspect();
+    assert.deepEqual(consumed, {
+      reconciled: 0,
+      nonceConsumedOperationId: operationId,
+    });
+    assert.deepEqual(methods, [
+      "eth_getBlockByNumber",
+      "eth_getTransactionCount",
+      "eth_getBlockByNumber",
+      "eth_getTransactionCount",
+      "eth_getBlockByNumber",
+      "eth_getBlockByNumber",
+    ]);
+    editDuringRead = true;
+    assert.equal((await inspect()).nonceConsumedOperationId, null);
+
+    const operation = await readSweepOperation(database, SWEEP_ID);
+    assert.equal(operation?.configFingerprint, originalFingerprint);
+    assert.equal(operation?.recovery.status, "receipt-reconciliation-required");
+    assert.equal(operation?.calls[0]?.transactionHash, oldHash);
+    assert.equal(operation?.calls[0]?.receipt, "not-observed");
+  } finally {
+    sqlite.close();
+  }
 });
 
 test("background cancellation fences a late receipt and cancels the active RPC", async () => {
@@ -444,7 +624,7 @@ test("background cancellation fences a late receipt and cancels the active RPC",
     blockNumber: "0x10",
     blockHash: BLOCK_HASH,
   });
-  assert.equal(await recovery, 0);
+  assert.equal((await recovery).reconciled, 0);
   assert.ok(cancellations >= 1);
   const persisted = await readSweepOperation(database, SWEEP_ID);
   assert.equal(persisted?.calls[0]?.receipt, "not-observed");
@@ -499,13 +679,15 @@ test("repeated receipt passes never mutate unrelated reviewing or signed outbox 
 
   for (let pass = 0; pass < 2; pass += 1) {
     assert.equal(
-      await recoverAdmittedSweepOperations({
-        database,
-        createRpc: () => {
-          throw new Error("unrelated rows must not open RPC");
-        },
-        nowMs: () => 30 + pass,
-      }),
+      (
+        await recoverAdmittedSweepOperations({
+          database,
+          createRpc: () => {
+            throw new Error("unrelated rows must not open RPC");
+          },
+          nowMs: () => 30 + pass,
+        })
+      ).reconciled,
       0,
     );
   }
