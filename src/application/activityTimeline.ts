@@ -809,8 +809,40 @@ export async function readActivityTimeline(
       operation.hash ? [`${operation.chainId}/${operation.hash}`] : [],
     ),
   );
-  const externalHashes = new Set<string>();
   const selected = accountRegistry.selected;
+  const incomingAnchors = new Set<string>();
+  for (const entry of incomingErc20) {
+    const hashKey = `${entry.chainId}/${entry.transactionHash}`;
+    if (localHashes.has(hashKey)) continue;
+    if (
+      currentIncomingFingerprints.get(entry.chainId) !==
+        entry.configFingerprint ||
+      accountRegistry.accounts.find((account) => account.id === entry.accountId)
+        ?.address !== entry.accountAddress
+    ) {
+      continue;
+    }
+    if (entry.accountId === selected?.id)
+      incomingAnchors.add(`${hashKey}/${entry.blockHash}`);
+    entries.set(
+      entry.activityId,
+      Object.freeze({
+        kind: "incoming-erc20" as const,
+        operationId: entry.activityId,
+        chainId: entry.chainId,
+        accountAddress: entry.accountAddress,
+        contractAddress: entry.contractAddress,
+        amountBaseUnits: entry.amountBaseUnits,
+        transactionHash: entry.transactionHash,
+        blockNumber: entry.blockNumber,
+        blockHash: entry.blockHash,
+        createdAt: entry.observedAtMs,
+        updatedAt: entry.observedAtMs,
+        status: "confirmed" as const,
+        freshness: "local" as const,
+      }),
+    );
+  }
   if (includeSupplemental && selected) {
     try {
       const observations = await listOnchainObservations(
@@ -821,7 +853,12 @@ export async function readActivityTimeline(
       for (const observation of observations) {
         const hashKey = `${observation.chainId}/${observation.transactionHash}`;
         if (localHashes.has(hashKey)) continue;
-        externalHashes.add(hashKey);
+        if (
+          observation.success &&
+          observation.action === "Receive tokens" &&
+          incomingAnchors.has(`${hashKey}/${observation.blockHash}`)
+        )
+          continue;
         const operationId = `onchain:${hashKey}` as const;
         entries.set(
           operationId,
@@ -845,40 +882,6 @@ export async function readActivityTimeline(
     } catch {
       // Retained outside activity must not hide the local timeline.
     }
-  }
-  for (const entry of incomingErc20) {
-    const hashKey = `${entry.chainId}/${entry.transactionHash}`;
-    if (
-      localHashes.has(hashKey) ||
-      (entry.accountId === selected?.id && externalHashes.has(hashKey))
-    )
-      continue;
-    if (
-      currentIncomingFingerprints.get(entry.chainId) !==
-        entry.configFingerprint ||
-      accountRegistry.accounts.find((account) => account.id === entry.accountId)
-        ?.address !== entry.accountAddress
-    ) {
-      continue;
-    }
-    entries.set(
-      entry.activityId,
-      Object.freeze({
-        kind: "incoming-erc20" as const,
-        operationId: entry.activityId,
-        chainId: entry.chainId,
-        accountAddress: entry.accountAddress,
-        contractAddress: entry.contractAddress,
-        amountBaseUnits: entry.amountBaseUnits,
-        transactionHash: entry.transactionHash,
-        blockNumber: entry.blockNumber,
-        blockHash: entry.blockHash,
-        createdAt: entry.observedAtMs,
-        updatedAt: entry.observedAtMs,
-        status: "confirmed" as const,
-        freshness: "local" as const,
-      }),
-    );
   }
 
   let refreshFailed = refreshable.length > MAX_ACTIVITY_REFRESH_ENTRIES;

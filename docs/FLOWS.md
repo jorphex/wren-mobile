@@ -289,6 +289,12 @@ complete history.
 Incoming scans and recovery actions require focused foreground ownership. Abort on lifecycle
 loss. Ignore late UI success and retain durable submission uncertainty.
 
+**Search recent blocks** and **Search earlier blocks** use the selected enabled network.
+It runs only in the foreground. Wren checks direct transactions and receipt events for the
+selected account. Results without a matching local operation show **Outside Wren** and name
+recognized actions such as **Wrap ETH**. RPC limits can shorten the range or yield partial
+results. This search provides bounded observations from the configured RPC.
+
 ### Transaction detail and Inspector
 
 Each retained row can open local, read-only details. Use the route parameter only to identify
@@ -426,6 +432,8 @@ transfer.
 Each explicit call action runs fresh checks and opens native review for that call. Sweep is
 non-atomic. Completed transfers remain if the user stops or a later call reverts. Wren
 waits for a confirmed receipt before offering the next call.
+Sweep calls keep their original submission hash, so Activity omits **Speed Up** and
+**Cancel** for those calls.
 
 The native continuation is process-local. After restart or quote expiry, Sweep shows the
 confirmed prefix and waits for the user to check the remaining assets and review a fresh
@@ -436,11 +444,11 @@ waiting for submission requires its own explicit submission action.
 
 ### Token approvals
 
-Control's Token approvals reads at most 500 account-scoped ERC-20 observations from the bounded
-submitted outbox. Deduplicate by owner, chain, token, and spender. Only catalog or locally
-admitted custom ERC-20s enter the list because ERC-721 shares the `approve` selector. The
-projection adds no schema, indexer, history scan, or claim about NFTs or signed permits. Clearing
-retained records removes the observations without changing on-chain allowances.
+Control's Token approvals reads at most 500 observations for the selected account. It combines
+local ERC-20 approvals for catalog or admitted custom tokens with receipt-validated observations
+from the configured RPC. On-chain searches include ERC-20 allowances, standing Permit2
+allowances, and ERC-721 and ERC-1155 permissions. Deduplicate by owner, chain, and permission.
+Clearing retained records removes observations without changing on-chain allowances.
 
 Show twenty rows per page. After local preparation, use at most two concurrent ten-second
 reads in a twelve-second budget. Retain completed values and their original checked times
@@ -462,14 +470,16 @@ The selected amount goes through guardrails, fresh preflight, and protected sign
 
 ### Shortcut revocation
 
-Use only the independent native catalog for revocation. Re-admit the selected signing account,
-enabled active network, unchanged configured RPC, pinned ERC-20 identity, and exact qualification
-capability. Reread a positive allowance before preparing only `approve(observedSpender,0)`.
+Re-admit the selected signing account, enabled active network, unchanged configured RPC, and
+exact qualification capability. Recheck the current permission before preparing the exact
+revoke call and again before native review. For an ERC-20 allowance use
+`approve(observedSpender,0)`. Permit2 revocation uses the generic contract-call presentation.
 Reuse contract-call preflight, native review, the outbox, one-shot submission, and receipt
 recovery. Cached screen evidence cannot authorize signing.
 
-Custom tokens stay read-only. Ethereum, Sepolia, and Base follow the contract-call
-capabilities. Distribution and iOS gates stay closed. Bound RPC preparation to thirty seconds.
+Local outbox observations for custom tokens are read-only. A receipt-validated on-chain
+observation can qualify for revocation on Ethereum, Sepolia, or Base under the
+[contract-call build gates](QUALIFICATION.md#physical-device-qualification).
 Native review follows the exact evidence expiry.
 
 Retain the durable operation ID before submission so errors can open the exact Activity
@@ -711,14 +721,14 @@ standalone WalletConnect transaction. EIP-5792 keeps its 768-byte per-call limit
 
 - Atomically recheck the admitted signer and selected chain three times.
 - Pin one RPC endpoint and bind state reads to one canonical block hash.
-- Derive bounded fees and gas. Require a successful successor-block simulation before
-  emitting immutable, nonconfirmable evidence.
+- Derive bounded fees and gas. Require a successful successor-block simulation or the
+  anchored call check described below before emitting immutable, nonconfirmable evidence.
 - Retain exact calldata and bounded target code to rederive risks. Validate and discard
   raw simulation return data and logs from the signing evidence.
 - On OP Stack, bind the same-anchor GasPriceOracle fees to the exact type-2 bytes and gas
   limit. Include them in funding and protected review.
 
-The Android review shows the configured RPC's simulation result up front. Show expected
+The Android review shows the configured RPC result up front. Show expected
 ETH and WETH amounts for deposits, empty-input ETH payments, and withdrawals on the reviewed
 Ethereum and Base WETH contracts. The review checks the chain, destination, runtime code hash,
 calldata, and value before showing those amounts.
@@ -738,7 +748,7 @@ only granted chains with live bundle support. Each WalletConnect session can app
 For a standalone WalletConnect contract call, Wren uses the dapp's gas suggestion when it
 falls between Wren's estimate and its capped automatic limit. Otherwise Wren uses its
 automatic limit and shows both values in protected review. Invalid gas values still fail.
-Simulation, fee evidence, and protected review bind the exact gas limit Wren will sign.
+Execution evidence, fee evidence, and protected review bind the exact gas limit Wren will sign.
 An absent or null destination with nonempty initialization code requests deployment. Estimation
 and simulation omit the destination. The type-2 bytes encode an empty destination. Protected
 review shows the initialization code size and hash and asks for deployment approval.

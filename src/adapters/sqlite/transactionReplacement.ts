@@ -6,6 +6,7 @@ import {
   snapshotEip1559ReplacementIntent,
   type Eip1559Envelope,
 } from "../../domain/eip1559Envelope";
+import { isSweepCallOperation } from "./sweepOperations";
 import { readTransactionOperationInTransaction } from "./transactionOperations";
 
 /**
@@ -173,6 +174,7 @@ export type TransactionReplacementPersistenceErrorCode =
   | "original-not-found"
   | "original-not-submitted"
   | "original-not-type2"
+  | "original-managed-by-sweep"
   | "original-corrupt"
   | "active-replacement"
   | "attempt-not-found"
@@ -916,6 +918,9 @@ export async function admitTransactionReplacementLineage(
     );
     if (source === null) fail("original-not-found");
     if (source.state !== "submitted") fail("original-not-submitted");
+    // Sweep continuation can settle only the original call's receipt.
+    if (await isSweepCallOperation(transaction, operationId))
+      fail("original-managed-by-sweep");
     if (source.rawTransaction === null || source.hash === null)
       fail("original-corrupt");
     const chainId = id(source.chainId, CHAIN_ID, "original-corrupt");

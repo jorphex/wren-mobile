@@ -25,7 +25,10 @@ import { readActivityTimeline } from "../../application/activityTimeline";
 import { listObservedTokenApprovals } from "../../application/tokenApprovals";
 import { readEvmChainRegistry } from "./chains";
 import { saveWatchOnlyAccount } from "./watchOnlyAccounts";
-import { storeOnchainHistoryPage } from "./onchainActivity";
+import {
+  onchainConfigFingerprint,
+  storeOnchainHistoryPage,
+} from "./onchainActivity";
 
 function sqliteAdapter(database: DatabaseSync): SQLiteDatabase {
   let transactionTail = Promise.resolve();
@@ -456,4 +459,67 @@ test("upgrades v36 and shares scoped onchain evidence between Activity and Appro
   assert.equal((await listObservedTokenApprovals(database)).entries.length, 0);
   assert.deepEqual(raw.prepare("PRAGMA foreign_key_check").all(), []);
   raw.close();
+});
+
+test("searching onchain history preserves the amount and detail of an existing token receipt", async () => {
+  const { raw, database } = await setup();
+  try {
+    const chain = (await readEvmChainRegistry(database)).selected;
+    const account = createWatchOnlyAccount(signer.address);
+    await saveWatchOnlyAccount(database, account);
+    const token = `0x${"4".repeat(40)}`;
+    const transactionHash = `0x${"5".repeat(64)}`;
+    const blockHash = `0x${"6".repeat(64)}`;
+    const activityId = `inc20:${transactionHash.slice(2)}:0`;
+    await database.runAsync(
+      `INSERT INTO incoming_erc20_activity VALUES (
+        $id, $accountId, $owner, $chainId, $fingerprint, $token, $token, '7',
+        $hash, '0x0', '0x14', $blockHash, 12345
+      )`,
+      {
+        $id: activityId,
+        $accountId: account.id,
+        $owner: account.address,
+        $chainId: chain.id,
+        $fingerprint: onchainConfigFingerprint(chain),
+        $token: token,
+        $hash: transactionHash,
+        $blockHash: blockHash,
+      },
+    );
+    await storeOnchainHistoryPage(
+      database,
+      account,
+      chain,
+      {
+        from: 1,
+        to: 20,
+        mode: "activity",
+        partial: false,
+        observations: [
+          {
+            transactionHash,
+            blockHash,
+            blockNumber: 20,
+            timestampMs: 12345,
+            from: `0x${"7".repeat(40)}`,
+            to: token,
+            value: "0x0",
+            success: true,
+            action: "Receive tokens",
+            approvals: [],
+          },
+        ],
+      },
+      new AbortController().signal,
+    );
+    const { snapshot } = await readActivityTimeline(database);
+    const [entry] = snapshot.entries;
+    assert.equal(snapshot.entries.length, 1);
+    assert.equal(entry?.kind, "incoming-erc20");
+    assert.equal(entry.operationId, activityId);
+    assert.equal(entry.amountBaseUnits, 7n);
+  } finally {
+    raw.close();
+  }
 });

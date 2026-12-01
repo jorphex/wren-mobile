@@ -11,11 +11,11 @@ operations. The products cannot migrate or sync data with one another.
 
 ## Current state
 
-**Wren Mobile 0.1.0 · 2026-11-27**
+**Wren Mobile 0.1.0 · 2026-12-01**
 
 | Schema                   | Current version | What it describes                                                                                                                     |
 | ------------------------ | --------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Public SQLite database   | 36              | On-device public data and migration history. See [SQLite migrations](../src/adapters/sqlite/migrations.ts).                           |
+| Public SQLite database   | 37              | On-device public data and migration history. See [SQLite migrations](../src/adapters/sqlite/migrations.ts).                           |
 | Native capability status | 8               | Status fields and per-flow capabilities reported by the vault. See [`WrenVaultStatus`](../modules/wren-vault/src/WrenVault.types.ts). |
 
 The database and the native status report have separate version sequences. In SQLite, v8

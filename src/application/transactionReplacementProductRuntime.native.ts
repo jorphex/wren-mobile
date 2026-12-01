@@ -4,6 +4,7 @@ import WrenVaultModule from "../../modules/wren-vault";
 import { nativeVault } from "../adapters/nativeVault/vault";
 import { readAccountRegistryInTransaction } from "../adapters/sqlite/accountRegistry";
 import { readEvmChainRegistryInTransaction } from "../adapters/sqlite/chains";
+import { isSweepCallOperation } from "../adapters/sqlite/sweepOperations";
 import {
   createTransactionReplacementRepository,
   listTransactionReplacementAttempts,
@@ -118,7 +119,10 @@ export async function readTransactionReplacementProductView(
     });
   }
   const operation = await readTransactionOperation(database, operationId);
-  if (!isEligibleOperation(operation)) {
+  if (
+    !isEligibleOperation(operation) ||
+    (await isSweepCallOperation(database, operation.operationId))
+  ) {
     return Object.freeze({
       eligible: false,
       authorityAvailable: false,
@@ -182,7 +186,10 @@ export async function executeTransactionReplacement(
     database,
     input.originalOperationId,
   );
-  if (!isEligibleOperation(operation)) {
+  if (
+    !isEligibleOperation(operation) ||
+    (await isSweepCallOperation(database, operation.operationId))
+  ) {
     return Object.freeze({
       outcome: "unavailable",
       reason: "operation-ineligible",

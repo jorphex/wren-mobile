@@ -27,6 +27,10 @@ import {
   markTransactionSubmitted,
   recordSignedTransaction,
 } from "./transactionOperations";
+import {
+  admitTransactionReplacementLineage,
+  TransactionReplacementPersistenceError,
+} from "./transactionReplacement";
 
 const SIGNER = new Wallet(
   "0xac0974bec39a17e36c1d19d4a2e9eb0ce3606eb48b7c4d8f7e53f3d6c92c6f12",
@@ -149,11 +153,7 @@ async function fixture() {
   return { sqlite, database };
 }
 
-async function settleFirst(
-  database: SQLiteDatabase,
-  value: SweepEvidence,
-  status: "0x0" | "0x1" = "0x1",
-): Promise<void> {
+async function submitFirst(database: SQLiteDatabase, value: SweepEvidence) {
   const operationId = `txop:${"2".repeat(32)}` as const;
   const raw = Transaction.from(unsigned(value.calls[0]!, 0));
   raw.signature = SIGNER.signingKey.sign(raw.unsignedHash);
@@ -170,16 +170,24 @@ async function settleFirst(
     expectedUpdatedAt: signed.updatedAt,
     updatedAt: 22,
   });
-  await markTransactionSubmitted(database, {
+  return markTransactionSubmitted(database, {
     operationId,
     expectedUpdatedAt: submitting.updatedAt,
     updatedAt: 23,
   });
+}
+
+async function settleFirst(
+  database: SQLiteDatabase,
+  value: SweepEvidence,
+  status: "0x0" | "0x1" = "0x1",
+): Promise<void> {
+  const submitted = await submitFirst(database, value);
   await settleSweepCallReceipt(database, {
     sweepId: SWEEP_ID,
     callIndex: 0,
     receipt: {
-      transactionHash: raw.hash! as `0x${string}`,
+      transactionHash: submitted.hash! as `0x${string}`,
       status,
       blockNumber: "0x10",
       blockHash: `0x${"c".repeat(64)}`,
@@ -321,6 +329,30 @@ test("a non-matching outbox profile rolls back parent admission and review", asy
     0,
   );
   sqlite.close();
+});
+
+test("a submitted Sweep call cannot start an Activity replacement lineage", async () => {
+  const { sqlite, database } = await fixture();
+  try {
+    const value = evidence();
+    await admitSweepReviewAndCall(database, {
+      operation: admission(value),
+      review: review(value, 0, `txop:${"2".repeat(32)}`, 20),
+      callIndex: 0,
+    });
+    const submitted = await submitFirst(database, value);
+    await assert.rejects(
+      admitTransactionReplacementLineage(database, {
+        originalOperationId: submitted.operationId,
+        createdAt: submitted.updatedAt + 1,
+      }),
+      (error) =>
+        error instanceof TransactionReplacementPersistenceError &&
+        error.code === "original-managed-by-sweep",
+    );
+  } finally {
+    sqlite.close();
+  }
 });
 
 test("only a succeeded exact receipt can unlock the next immutable association", async () => {

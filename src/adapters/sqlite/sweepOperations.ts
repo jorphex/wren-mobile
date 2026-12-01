@@ -949,6 +949,18 @@ export async function readSweepOperation(
   return readSweepSnapshot(database, (parent) => parent.sweepId === id);
 }
 
+export async function isSweepCallOperation(
+  database: SQLiteDatabase,
+  candidate: string,
+): Promise<boolean> {
+  const row = await database.getFirstAsync<{ readonly present: number }>(
+    `SELECT 1 AS present FROM sweep_operation_calls
+     WHERE transaction_operation_id = $operationId`,
+    { $operationId: operationId(candidate) },
+  );
+  return row != null;
+}
+
 export async function readLatestSweepOperation(
   database: SQLiteDatabase,
   account: string,
