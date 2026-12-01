@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -13,6 +14,7 @@ import {
 } from "../adapters/rpc/router";
 import { admitSecretAccount } from "../adapters/sqlite/secretAccounts";
 import { migratePublicDatabase } from "../adapters/sqlite/migrations";
+import { readLatestSweepOperation } from "../adapters/sqlite/sweepOperations";
 import { createSecretAccount } from "../domain/account";
 import type { EvmChainConfig } from "../domain/chain";
 import type {
@@ -20,8 +22,9 @@ import type {
   ExactRawTransactionSubmissionPort,
 } from "../ports/rawTransactionSubmission";
 import type { RpcPort, RpcReadSession } from "../ports/rpc";
+import { initializePublicDatabase } from "./initializePublicDatabase";
 import type { NativeAuthorityCoordinator } from "./nativeAuthorityCoordinator";
-import { executeAdmittedSweepCall } from "./sweepExecution";
+import { sweepRemainingSelection } from "./sweepRemainingSelection";
 import {
   createAdmittedSweepRuntime,
   SweepRuntimeError,
@@ -77,8 +80,7 @@ function sqliteAdapter(sqlite: DatabaseSync): SQLiteDatabase {
   return adapter as unknown as SQLiteDatabase;
 }
 
-async function fixture() {
-  const sqlite = new DatabaseSync(":memory:");
+async function fixture(sqlite = new DatabaseSync(":memory:")) {
   const database = sqliteAdapter(sqlite);
   await migratePublicDatabase(database);
   const account = createSecretAccount({
@@ -153,6 +155,7 @@ interface RpcBehavior {
   readonly senderCodeOnOpen?: number;
   readonly senderCodeOnRead?: number;
   readonly fallbackTokenEmpty?: boolean;
+  readonly receiptHash?: string;
 }
 
 class FakeRpc implements RpcPort {
@@ -235,6 +238,15 @@ class FakeRpc implements RpcPort {
           gasLimit: "0x1c9c380",
           baseFeePerGas: "0x3b9aca00",
         };
+      case "eth_getTransactionReceipt":
+        return params[0] === this.behavior.receiptHash
+          ? {
+              transactionHash: params[0],
+              status: "0x1",
+              blockNumber: "0x20",
+              blockHash: ANCHOR_HASH,
+            }
+          : null;
       case "eth_getBalance":
         return `0x${(this.behavior.nativeBalance ?? 10n ** 18n).toString(16)}`;
       case "eth_getTransactionCount":
@@ -407,20 +419,12 @@ test("quotes a bounded same-anchor token-first/native-last Sweep and submits onl
     createSubmission: () => submission(chain, submitted),
   });
   const quote = await runtime.quote(selection(account.address));
+  assert.deepEqual(quote.tokenDecimals, [18]);
   assert.deepEqual(
     quote.evidence.calls.map((call) => call.kind),
     ["erc20-transfer", "native-transfer"],
   );
-  const result = await executeAdmittedSweepCall(
-    database,
-    {
-      sweepId: SWEEP_ID,
-      evidence: quote.evidence,
-      configFingerprint: quote.configFingerprint,
-      callIndex: 0,
-    },
-    runtime.createExecutionDependencies(quote),
-  );
+  const result = await runtime.executeCall(quote, SWEEP_ID, 0);
   assert.equal(result.outcome, "submitted");
   assert.equal(result.automaticallyContinue, false);
   assert.equal(result.sweep?.calls.length, 1);
@@ -491,16 +495,7 @@ test("fails closed on simulation, config, and final same-anchor drift before nat
       createSubmission: () => submission(chain, { count: 0 }),
     });
     const quote = await runtime.quote(selection(account.address));
-    const result = await executeAdmittedSweepCall(
-      database,
-      {
-        sweepId: SWEEP_ID,
-        evidence: quote.evidence,
-        configFingerprint: quote.configFingerprint,
-        callIndex: 0,
-      },
-      runtime.createExecutionDependencies(quote),
-    );
+    const result = await runtime.executeCall(quote, SWEEP_ID, 0);
     assert.ok(result.outcome === "changed" || result.outcome === "unavailable");
     assert.equal(counters.reviews, 0);
     runtime.cancel();
@@ -585,16 +580,7 @@ test("falls back to same-anchor eth_call only for exact method unsupported", asy
     createSubmission: () => submission(chain, submitted),
   });
   const quote = await runtime.quote(selection(account.address));
-  const result = await executeAdmittedSweepCall(
-    database,
-    {
-      sweepId: SWEEP_ID,
-      evidence: quote.evidence,
-      configFingerprint: quote.configFingerprint,
-      callIndex: 0,
-    },
-    runtime.createExecutionDependencies(quote),
-  );
+  const result = await runtime.executeCall(quote, SWEEP_ID, 0);
   assert.equal(result.outcome, "submitted");
   assert.deepEqual(counters.sources, ["eth-call-fallback"]);
   assert.equal(submitted.count, 1);
@@ -681,17 +667,217 @@ test("rejects delegated sender code and L1-fee chains before review or RPC", asy
   }
 });
 
-test("admitted Sweep runtime has no route or app consumer while product gate is false", () => {
-  const root = new URL("..", import.meta.url).pathname;
-  const current = new URL(import.meta.url).pathname;
+test("only the Sweep screen composes the qualification runtime", () => {
+  const root = new URL("../..", import.meta.url).pathname;
+  const scopes = ["app", "src"];
   const runtime = new URL("./sweepRuntime.native.ts", import.meta.url).pathname;
-  const consumers = readdirSync(root, { recursive: true, withFileTypes: true })
+  const consumers = scopes
+    .flatMap((scope) =>
+      readdirSync(join(root, scope), { recursive: true, withFileTypes: true }),
+    )
     .filter((entry) => entry.isFile() && /\.(?:ts|tsx)$/u.test(entry.name))
     .map((entry) => join(entry.parentPath, entry.name))
     .filter((file) => !/\.test\.tsx?$/u.test(file))
-    .filter((file) => file !== current && file !== runtime)
+    .filter((file) => file !== runtime)
     .filter((file) =>
       readFileSync(file, "utf8").includes("createAdmittedSweepRuntime"),
     );
-  assert.deepEqual(consumers, []);
+  assert.deepEqual(
+    consumers.map((file) => file.replace(root, "")),
+    ["src/components/send/SweepFlow.tsx"],
+  );
+});
+
+test("the qualification flow recovers a partial Sweep after restart and waits for a fresh explicit review", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "wren-sweep-restart-"));
+  const file = join(directory, "public.sqlite");
+  let sqlite = new DatabaseSync(file);
+  try {
+    const { database, account, chain } = await fixture(sqlite);
+    const counters = { reviews: 0, cancellations: 0 };
+    const submitted = { count: 0 };
+    let receiptHash: string | undefined;
+    let nowMs = 1_000;
+    let nextId = 5;
+    const dependencies = {
+      database,
+      nativeAuthority: authority(),
+      nativeReview: native(counters),
+      nowMs: () => nowMs,
+      randomBytes: async () => new Uint8Array(16).fill(nextId++),
+      createRpc: () => new FakeRpc(chain, receiptHash ? { receiptHash } : {}),
+      createSubmission: () => submission(chain, submitted),
+    };
+    const runtime = createAdmittedSweepRuntime(dependencies);
+    const quote = await runtime.quote(selection(account.address));
+    const first = await runtime.executeCall(quote, SWEEP_ID, 0);
+    assert.equal(first.outcome, "submitted");
+    assert.equal(first.sweep?.calls.length, 1);
+    receiptHash = first.sweep?.calls[0]?.transactionHash ?? undefined;
+    assert.ok(receiptHash);
+    assert.equal(
+      await readLatestSweepOperation(
+        database,
+        account.address,
+        "eip155:11155111",
+      ),
+      null,
+    );
+    assert.equal(
+      await readLatestSweepOperation(database, RECIPIENT, chain.id),
+      null,
+    );
+
+    runtime.cancel();
+    nowMs = quote.evidence.expiresAtMs + 1;
+    sqlite.close();
+    sqlite = new DatabaseSync(file);
+    const restoredDatabase = sqliteAdapter(sqlite);
+    await initializePublicDatabase(restoredDatabase, () => nowMs);
+    const restarted = createAdmittedSweepRuntime({
+      ...dependencies,
+      database: restoredDatabase,
+    });
+    const recovered = await restarted.checkReceipt(
+      SWEEP_ID,
+      new AbortController().signal,
+    );
+    assert.ok(recovered);
+    assert.equal(recovered.recovery.confirmedCount, 1);
+    assert.equal(recovered.recovery.automaticallyContinue, false);
+    assert.equal(recovered.recovery.nextIndex, 1);
+    assert.equal(recovered.calls.length, 1);
+    assert.equal(restarted.canContinue(recovered), false);
+    assert.equal(counters.reviews, 1);
+    assert.equal(submitted.count, 1);
+
+    const remaining = sweepRemainingSelection(recovered);
+    assert.deepEqual(remaining, {
+      account: account.address,
+      chainId: chain.id,
+      recipient: RECIPIENT,
+      tokens: [],
+      includeNative: true,
+    });
+    assert.ok(remaining);
+    const fresh = await restarted.quote(remaining);
+    assert.equal(fresh.evidence.calls.length, 1);
+    assert.equal(fresh.evidence.calls[0]?.to, RECIPIENT);
+    assert.ok(fresh.evidence.observedAtMs > quote.evidence.expiresAtMs);
+    assert.equal(counters.reviews, 1);
+    assert.equal(submitted.count, 1);
+
+    // Simulate a crash after the exact signed bytes persist, before the
+    // outbox can commit its submission attempt.
+    sqlite.exec(`CREATE TEMP TRIGGER stop_before_submission
+      BEFORE UPDATE OF state ON transaction_operations
+      WHEN NEW.state = 'submitting'
+      BEGIN SELECT RAISE(ABORT, 'submission interrupted'); END;`);
+    const resumedSweepId = `sweep:${"8".repeat(32)}` as const;
+    await restarted.executeCall(fresh, resumedSweepId, 0);
+    sqlite.exec("DROP TRIGGER stop_before_submission");
+    assert.equal(counters.reviews, 2);
+    assert.equal(submitted.count, 1);
+
+    const afterSigningRestart = createAdmittedSweepRuntime({
+      ...dependencies,
+      database: restoredDatabase,
+    });
+    const signal = new AbortController().signal;
+    const waiting = await afterSigningRestart.checkReceipt(
+      resumedSweepId,
+      signal,
+    );
+    assert.ok(waiting);
+    assert.equal(waiting.recovery.status, "await-explicit-exact-submission");
+    assert.equal(submitted.count, 1);
+    const next = await afterSigningRestart.submitSignedCall(waiting, signal);
+    assert.equal(next.outcome, "submitted");
+    assert.equal(counters.reviews, 2);
+    assert.equal(submitted.count, 2);
+    assert.equal(
+      (
+        await readLatestSweepOperation(
+          restoredDatabase,
+          account.address,
+          chain.id,
+        )
+      )?.sweepId,
+      next.sweep?.sweepId,
+    );
+  } finally {
+    if (sqlite.isOpen) sqlite.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("the qualification flow fences cancelled and unqualified review requests", async () => {
+  const { sqlite, database, account, chain } = await fixture();
+  try {
+    const counters = { reviews: 0, cancellations: 0 };
+    const submitted = { count: 0 };
+    const fixtureNative = native(counters);
+    let admitted = true;
+    let openReview: (() => void) | undefined;
+    const opened = new Promise<void>((resolve) => {
+      openReview = resolve;
+    });
+    let finishReview: (() => void) | undefined;
+    let executionAdapters = 0;
+    const runtime = createAdmittedSweepRuntime({
+      database,
+      nativeAuthority: authority(),
+      nativeReview: {
+        ...fixtureNative,
+        async getSweepCapability() {
+          if (!admitted) throw new Error("disabled");
+          return fixtureNative.getSweepCapability();
+        },
+        async reviewAndSign(request) {
+          openReview?.();
+          await new Promise<void>((resolve) => {
+            finishReview = resolve;
+          });
+          return fixtureNative.reviewAndSign(request);
+        },
+      },
+      nowMs: () => 1_000,
+      randomBytes: async () => new Uint8Array(16).fill(5),
+      createRpc: () => new FakeRpc(chain),
+      createSubmission: () => {
+        executionAdapters += 1;
+        return submission(chain, submitted);
+      },
+    });
+    const quote = await runtime.quote(selection(account.address));
+    admitted = false;
+    await assert.rejects(
+      runtime.executeCall(quote, SWEEP_ID, 0),
+      (error) =>
+        error instanceof SweepRuntimeError && error.code === "unavailable",
+    );
+    assert.equal(executionAdapters, 0);
+
+    admitted = true;
+    const controller = new AbortController();
+    const action = runtime.executeCall(quote, SWEEP_ID, 0, {
+      signal: controller.signal,
+    });
+    await opened;
+    controller.abort();
+    await action;
+    finishReview?.();
+    assert.equal(submitted.count, 0);
+    assert.ok(counters.cancellations > 0);
+    const operation = await readLatestSweepOperation(
+      database,
+      account.address,
+      chain.id,
+    );
+    assert.equal(operation?.calls[0]?.state, "interrupted");
+    assert.equal(operation?.calls.length, 1);
+    assert.equal(operation?.recovery.confirmedCount, 0);
+  } finally {
+    sqlite.close();
+  }
 });

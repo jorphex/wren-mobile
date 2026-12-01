@@ -565,6 +565,10 @@ export default function SendScreen() {
   const scanGeneration = useRef(0);
   const stageHeading = useRef<Text>(null);
   const vault = useVaultLifecycle(database);
+  const openSweep =
+    vault.status?.qualificationBuild && vault.status.canSignSweepCall
+      ? () => navigateOnce("/send/sweep")
+      : undefined;
   const enabledAssets = useEnabledAssetPortfolios(
     database,
     assetPickerOpen && publicSnapshot !== undefined,
@@ -1516,6 +1520,7 @@ export default function SendScreen() {
           key={`${routeAsset.chainId}:${routeAsset.contractAddress}`}
           onChooseAsset={() => setAssetPickerOpen(true)}
           onDone={leaveSend}
+          onOpenSweep={openSweep}
           onOpenOperation={(operationId) =>
             router.replace({
               pathname: "/activity/[operationId]",
@@ -1658,6 +1663,14 @@ export default function SendScreen() {
               publicState.accountLabels[publicState.signer.id] ?? "Local wallet"
             }
           />
+          {openSweep ? (
+            <WrenButton
+              disabled={loading !== undefined}
+              label="Advanced · Sweep assets"
+              onPress={openSweep}
+              variant="secondary"
+            />
+          ) : null}
           {maxQuote?.evidence.additionalFeeEstimate !== undefined &&
           !privacy.accountValuesHidden ? (
             <WrenNotice
@@ -1761,6 +1774,7 @@ function Erc20SendScreen({
   onChooseAsset,
   onDone,
   onOpenOperation,
+  onOpenSweep,
   prepareSendChain,
   publicState,
   route,
@@ -1771,6 +1785,7 @@ function Erc20SendScreen({
   readonly onChooseAsset: () => void;
   readonly onDone: () => void;
   readonly onOpenOperation: (operationId: string) => void;
+  readonly onOpenSweep: (() => void) | undefined;
   readonly prepareSendChain: (
     chainId: Eip155ChainId,
     assertCurrent: () => void,
@@ -2314,6 +2329,14 @@ function Erc20SendScreen({
           style={styles.flow}
         >
           {main}
+          {onOpenSweep ? (
+            <WrenButton
+              disabled={loading !== undefined}
+              label="Advanced · Sweep assets"
+              onPress={onOpenSweep}
+              variant="secondary"
+            />
+          ) : null}
         </View>
       </WrenScreen>
       <SendRecipientPicker

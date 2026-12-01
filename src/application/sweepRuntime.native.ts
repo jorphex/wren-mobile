@@ -10,8 +10,13 @@ import { createRawTransactionSubmissionAdapter } from "../adapters/rpc/rawTransa
 import { readAccountRegistryInTransaction } from "../adapters/sqlite/accountRegistry";
 import { readEvmChainRegistryInTransaction } from "../adapters/sqlite/chains";
 import {
+  readSweepOperation,
+  type SweepOperationRecord,
+} from "../adapters/sqlite/sweepOperations";
+import {
   ERC20_TRANSFER_TRANSACTION_PROFILE,
   NATIVE_TRANSFER_TRANSACTION_PROFILE,
+  readTransactionOperation,
   transactionRpcReference,
   type BeginTransactionReviewInput,
 } from "../adapters/sqlite/transactionOperations";
@@ -21,6 +26,7 @@ import { deriveEip1559FeeInput } from "../domain/nativeTransferPreflight";
 import {
   assertSweepEvidenceLive,
   createSweepEvidence,
+  isSweepSupportedChain,
   MAX_SWEEP_CALLS,
   snapshotSweepEvidence,
   snapshotSweepSelection,
@@ -35,11 +41,15 @@ import type { RpcPort, RpcReadSession } from "../ports/rpc";
 import type { NativeAuthorityCoordinator } from "./nativeAuthorityCoordinator";
 import { readPersistedVaultReconciliationSnapshot } from "./nativeSecretAccountAdmission";
 import {
+  executeAdmittedSweepCall,
+  submitAdmittedSweepCall,
   type SweepExecutionDependencies,
+  type SweepExecutionResult,
   type SweepNativeCallPreflight,
   type SweepNativeContinuationPort,
   type SweepNativeCallReviewPort,
 } from "./sweepExecution";
+import { recoverAdmittedSweepOperations } from "./sweepRecovery";
 
 const MAX_QUOTE_PASSES = 4;
 const MAX_EVIDENCE_TTL_MS = 60_000;
@@ -112,6 +122,8 @@ export interface SweepRuntimeDependencies {
 export interface SweepRuntimeQuote {
   readonly evidence: SweepEvidence;
   readonly configFingerprint: `0x${string}`;
+  /** Configured-RPC decimal observations in evidence token order. */
+  readonly tokenDecimals: readonly number[];
 }
 
 export interface SweepRuntime {
@@ -119,12 +131,28 @@ export interface SweepRuntime {
     selection: SweepSelectionInput,
     options?: Readonly<{ signal?: AbortSignal; timeoutMs?: number }>,
   ): Promise<SweepRuntimeQuote>;
-  createExecutionDependencies(
+  executeCall(
     quote: SweepRuntimeQuote,
+    sweepId: SweepOperationRecord["sweepId"],
+    callIndex: number,
     options?: Readonly<{ signal?: AbortSignal; timeoutMs?: number }>,
-  ): SweepExecutionDependencies;
+  ): Promise<SweepExecutionResult>;
+  canContinue(sweep: SweepOperationRecord): boolean;
+  checkReceipt(
+    sweepId: SweepOperationRecord["sweepId"],
+    signal: AbortSignal,
+  ): Promise<SweepOperationRecord | null>;
+  submitSignedCall(
+    sweep: SweepOperationRecord,
+    signal: AbortSignal,
+  ): Promise<SweepExecutionResult>;
   cancel(): void;
 }
+
+type SweepExecutionDependencyFactory = (
+  quote: SweepRuntimeQuote,
+  options: Readonly<{ signal?: AbortSignal; timeoutMs?: number }>,
+) => SweepExecutionDependencies;
 
 interface Authority {
   readonly account: SecretAccount;
@@ -348,10 +376,7 @@ async function selectedAuthority(
           // The shared outbox and profile validators currently admit only
           // these audited EIP-1559 rails. Broader chains must not bypass that
           // boundary or manufacture zero L1-data-fee evidence.
-          if (
-            chains.selected.id !== "eip155:1" &&
-            chains.selected.id !== "eip155:11155111"
-          ) {
+          if (!isSweepSupportedChain(chains.selected.id)) {
             fail("unavailable");
           }
           authority = Object.freeze({
@@ -1244,9 +1269,8 @@ async function requireNativeCapability(
 }
 
 /**
- * Concrete qualification/test composition. It intentionally exposes no
- * generic signing port and does not import the admitted coordinator; callers
- * supply these dependencies to the already-audited one-call coordinator.
+ * Qualification-only composition. Every call is explicitly initiated by the
+ * caller and enters the one-call coordinator through native capability.
  */
 export function createAdmittedSweepRuntime(
   dependencies: SweepRuntimeDependencies,
@@ -1357,6 +1381,11 @@ export function createAdmittedSweepRuntime(
       return Object.freeze({
         evidence: observation.evidence,
         configFingerprint: observation.authority.configFingerprint,
+        tokenDecimals: Object.freeze(
+          observation.calls.flatMap(({ token }) =>
+            token === null ? [] : [token.decimals],
+          ),
+        ),
       });
     } finally {
       clearTimeout(timer);
@@ -1370,245 +1399,334 @@ export function createAdmittedSweepRuntime(
     }
   };
 
-  const createExecutionDependencies: SweepRuntime["createExecutionDependencies"] =
-    (candidate, options = {}) => {
-      const evidence = snapshotSweepEvidence(candidate.evidence);
-      const binding = bindings.get(evidence.fingerprint);
-      if (
-        !binding ||
-        candidate.configFingerprint !== binding.authority.configFingerprint ||
-        evidence.fingerprint !== binding.evidence.fingerprint
-      ) {
-        fail("changed");
-      }
-      const rpc = createRpc(dependencies, binding.authority.chain);
-      const submission = createSubmission(
-        dependencies,
-        binding.authority.chain,
-      );
-      activeRpcs.add(rpc);
-      const releaseRpc = () => {
-        try {
-          rpc.cancelPending();
-        } finally {
-          activeRpcs.delete(rpc);
-        }
-      };
-      const guarded = async <T>(work: () => Promise<T>): Promise<T> => {
-        try {
-          return await work();
-        } catch (error) {
-          releaseRpc();
-          throw error;
-        }
-      };
-      let prepared:
-        | Readonly<{
-            readonly callIndex: number;
-            readonly operationId: `txop:${string}`;
-            readonly observation: Observation;
-            readonly preflight: SweepNativeCallPreflight;
-          }>
-        | undefined;
-      const timeoutMs = options.timeoutMs ?? 30_000;
-      const nativeContinuation = Object.freeze({
-        continuationSessionId({
-          sweepId,
-          evidenceFingerprint,
-          configFingerprint,
-          callIndex,
-        }) {
-          const continuation = continuations.get(sweepId);
-          if (!continuation) return null;
-          if (
-            continuation.evidenceFingerprint !== evidenceFingerprint ||
-            continuation.configFingerprint !== configFingerprint ||
-            continuation.nextCallIndex !== callIndex ||
-            time(clock) >= continuation.expiresAtMs
-          ) {
-            dropNativeContinuation(continuation.continuationSessionId);
-            return null;
-          }
-          return continuation.continuationSessionId;
-        },
-        recordSignedContinuation({
-          sweepId,
-          evidenceFingerprint,
-          configFingerprint,
-          callIndex,
-          callCount,
-          continuationSessionId,
-        }) {
-          if (
-            callIndex + 1 >= callCount ||
-            continuationSessionId === null ||
-            !SWEEP_CONTINUATION_SESSION_ID.test(continuationSessionId)
-          ) {
-            continuations.delete(sweepId);
-            return;
-          }
-          continuations.set(
-            sweepId,
-            Object.freeze({
-              sweepId,
-              evidenceFingerprint,
-              configFingerprint,
-              nextCallIndex: callIndex + 1,
-              expiresAtMs: evidence.expiresAtMs,
-              continuationSessionId,
-            }),
-          );
-        },
-        clearContinuation(continuationSessionId) {
-          dropNativeContinuation(continuationSessionId);
-        },
-        clearContinuations() {
-          dropAllNativeContinuations();
-        },
-      } satisfies SweepNativeContinuationPort);
-      const execution: SweepExecutionDependencies = {
-        nowMs: clock,
-        ...(options.signal ? { signal: options.signal } : {}),
-        timeoutMs,
-        cancelNativeReview: () =>
-          dependencies.nativeReview.cancelSweepReview(
-            prepared?.operationId ?? null,
-          ),
-        cancelConfiguredRpc: releaseRpc,
-        submission,
-        nativeReview: dependencies.nativeReview,
-        nativeContinuation,
-        async quote({ evidence: expected, callIndex, signal }) {
-          return guarded(async () => {
-            await requireNativeCapability(dependencies, signal);
-            const current = await selectedAuthority(
-              dependencies,
-              binding.authority,
-              signal,
-            );
-            const observation = await observe(
-              dependencies,
-              rpc,
-              binding.selection,
-              current,
-              {
-                observedAtMs: binding.evidence.observedAtMs,
-                expiresAtMs: binding.evidence.expiresAtMs,
-              },
-              signal,
-              { evidence: snapshotSweepEvidence(expected), callIndex },
-            );
-            prepared = undefined;
-            return Object.freeze({
-              evidence: observation.evidence,
-              configFingerprint: current.configFingerprint,
-            });
-          });
-        },
-        async prepareReview({ evidence: expected, call, signal }) {
-          return guarded(async () => {
-            const current = await selectedAuthority(
-              dependencies,
-              binding.authority,
-              signal,
-            );
-            const callIndex = call.index;
-            const observation = await observe(
-              dependencies,
-              rpc,
-              binding.selection,
-              current,
-              {
-                observedAtMs: binding.evidence.observedAtMs,
-                expiresAtMs: binding.evidence.expiresAtMs,
-              },
-              signal,
-              { evidence: snapshotSweepEvidence(expected), callIndex },
-            );
-            const currentCall = observation.calls[0];
-            if (!currentCall || currentCall.call.index !== callIndex)
-              fail("changed");
-            const createdAt = time(clock);
-            const id = await operationId(randomBytes);
-            const review: BeginTransactionReviewInput = Object.freeze({
-              operationId: id,
-              profile:
-                call.kind === "erc20-transfer"
-                  ? ERC20_TRANSFER_TRANSACTION_PROFILE
-                  : NATIVE_TRANSFER_TRANSACTION_PROFILE,
-              chainId: current.chain.id,
-              configFingerprint: current.configFingerprint,
-              preflightFingerprint: observation.evidence.fingerprint,
-              signerId: current.account.id,
-              signerAddress: current.account.address,
-              unsignedTransaction: currentCall.unsignedTransaction,
-              createdAt,
-              updatedAt: createdAt,
-            });
-            const preflight = nativePreflight(
-              observation,
-              currentCall,
-              callIndex,
-            );
-            prepared = Object.freeze({
-              callIndex,
-              operationId: id,
-              observation,
-              preflight,
-            });
-            return Object.freeze({ review, preflight });
-          });
-        },
-        async finalCheck({ evidence: expected, callIndex, signal }) {
-          return guarded(async () => {
-            const prior = prepared;
-            if (!prior || prior.callIndex !== callIndex) fail("changed");
-            const current = await selectedAuthority(
-              dependencies,
-              binding.authority,
-              signal,
-            );
-            const observation = await observe(
-              dependencies,
-              rpc,
-              binding.selection,
-              current,
-              {
-                observedAtMs: binding.evidence.observedAtMs,
-                expiresAtMs: binding.evidence.expiresAtMs,
-              },
-              signal,
-              {
-                evidence: snapshotSweepEvidence(expected),
-                callIndex,
-                anchor: prior.observation.anchor,
-              },
-            );
-            const currentCall = observation.calls[0];
-            const currentPreflight = currentCall
-              ? nativePreflight(observation, currentCall, callIndex)
-              : undefined;
-            if (
-              !currentCall ||
-              !currentPreflight ||
-              JSON.stringify(currentPreflight, (_key, value) =>
-                typeof value === "bigint" ? value.toString() : value,
-              ) !==
-                JSON.stringify(prior.preflight, (_key, value) =>
-                  typeof value === "bigint" ? value.toString() : value,
-                )
-            ) {
-              fail("changed");
-            }
-            return Object.freeze({
-              evidence: observation.evidence,
-              configFingerprint: current.configFingerprint,
-            });
-          }).finally(releaseRpc);
-        },
-      };
-      return Object.freeze(execution);
-    };
+  const currentContinuation = (
+    sweepId: SweepOperationRecord["sweepId"],
+    evidenceFingerprint: string,
+    configFingerprint: string,
+    callIndex: number,
+  ) => {
+    const continuation = continuations.get(sweepId);
+    return continuation?.evidenceFingerprint === evidenceFingerprint &&
+      continuation.configFingerprint === configFingerprint &&
+      continuation.nextCallIndex === callIndex &&
+      time(clock) < continuation.expiresAtMs
+      ? continuation
+      : undefined;
+  };
 
-  return Object.freeze({ quote, createExecutionDependencies, cancel });
+  const createExecutionDependencies: SweepExecutionDependencyFactory = (
+    candidate,
+    options,
+  ) => {
+    const evidence = snapshotSweepEvidence(candidate.evidence);
+    const binding = bindings.get(evidence.fingerprint);
+    if (
+      !binding ||
+      candidate.configFingerprint !== binding.authority.configFingerprint ||
+      evidence.fingerprint !== binding.evidence.fingerprint
+    ) {
+      fail("changed");
+    }
+    const rpc = createRpc(dependencies, binding.authority.chain);
+    const submission = createSubmission(dependencies, binding.authority.chain);
+    activeRpcs.add(rpc);
+    const releaseRpc = () => {
+      if (activeRpcs.delete(rpc)) rpc.cancelPending();
+    };
+    const guarded = async <T>(work: () => Promise<T>): Promise<T> => {
+      try {
+        return await work();
+      } catch (error) {
+        releaseRpc();
+        throw error;
+      }
+    };
+    let prepared:
+      | Readonly<{
+          readonly callIndex: number;
+          readonly operationId: `txop:${string}`;
+          readonly observation: Observation;
+          readonly preflight: SweepNativeCallPreflight;
+        }>
+      | undefined;
+    const timeoutMs = options.timeoutMs ?? 30_000;
+    const nativeContinuation = Object.freeze({
+      continuationSessionId({
+        sweepId,
+        evidenceFingerprint,
+        configFingerprint,
+        callIndex,
+      }) {
+        const continuation = currentContinuation(
+          sweepId,
+          evidenceFingerprint,
+          configFingerprint,
+          callIndex,
+        );
+        if (continuation) return continuation.continuationSessionId;
+        const stale = continuations.get(sweepId);
+        if (stale) dropNativeContinuation(stale.continuationSessionId);
+        return null;
+      },
+      recordSignedContinuation({
+        sweepId,
+        evidenceFingerprint,
+        configFingerprint,
+        callIndex,
+        callCount,
+        continuationSessionId,
+      }) {
+        if (
+          callIndex + 1 >= callCount ||
+          continuationSessionId === null ||
+          !SWEEP_CONTINUATION_SESSION_ID.test(continuationSessionId)
+        ) {
+          continuations.delete(sweepId);
+          return;
+        }
+        continuations.set(
+          sweepId,
+          Object.freeze({
+            sweepId,
+            evidenceFingerprint,
+            configFingerprint,
+            nextCallIndex: callIndex + 1,
+            expiresAtMs: evidence.expiresAtMs,
+            continuationSessionId,
+          }),
+        );
+      },
+      clearContinuation(continuationSessionId) {
+        dropNativeContinuation(continuationSessionId);
+      },
+      clearContinuations() {
+        dropAllNativeContinuations();
+      },
+    } satisfies SweepNativeContinuationPort);
+    const execution: SweepExecutionDependencies = {
+      nowMs: clock,
+      ...(options.signal ? { signal: options.signal } : {}),
+      timeoutMs,
+      cancelNativeReview: () =>
+        dependencies.nativeReview.cancelSweepReview(
+          prepared?.operationId ?? null,
+        ),
+      cancelConfiguredRpc: releaseRpc,
+      submission,
+      nativeReview: dependencies.nativeReview,
+      nativeContinuation,
+      async quote({ evidence: expected, callIndex, signal }) {
+        return guarded(async () => {
+          await requireNativeCapability(dependencies, signal);
+          const current = await selectedAuthority(
+            dependencies,
+            binding.authority,
+            signal,
+          );
+          const observation = await observe(
+            dependencies,
+            rpc,
+            binding.selection,
+            current,
+            {
+              observedAtMs: binding.evidence.observedAtMs,
+              expiresAtMs: binding.evidence.expiresAtMs,
+            },
+            signal,
+            { evidence: snapshotSweepEvidence(expected), callIndex },
+          );
+          prepared = undefined;
+          return Object.freeze({
+            evidence: observation.evidence,
+            configFingerprint: current.configFingerprint,
+          });
+        });
+      },
+      async prepareReview({ evidence: expected, call, signal }) {
+        return guarded(async () => {
+          const current = await selectedAuthority(
+            dependencies,
+            binding.authority,
+            signal,
+          );
+          const callIndex = call.index;
+          const observation = await observe(
+            dependencies,
+            rpc,
+            binding.selection,
+            current,
+            {
+              observedAtMs: binding.evidence.observedAtMs,
+              expiresAtMs: binding.evidence.expiresAtMs,
+            },
+            signal,
+            { evidence: snapshotSweepEvidence(expected), callIndex },
+          );
+          const currentCall = observation.calls[0];
+          if (!currentCall || currentCall.call.index !== callIndex)
+            fail("changed");
+          const createdAt = time(clock);
+          const id = await operationId(randomBytes);
+          const review: BeginTransactionReviewInput = Object.freeze({
+            operationId: id,
+            profile:
+              call.kind === "erc20-transfer"
+                ? ERC20_TRANSFER_TRANSACTION_PROFILE
+                : NATIVE_TRANSFER_TRANSACTION_PROFILE,
+            chainId: current.chain.id,
+            configFingerprint: current.configFingerprint,
+            preflightFingerprint: observation.evidence.fingerprint,
+            signerId: current.account.id,
+            signerAddress: current.account.address,
+            unsignedTransaction: currentCall.unsignedTransaction,
+            createdAt,
+            updatedAt: createdAt,
+          });
+          const preflight = nativePreflight(
+            observation,
+            currentCall,
+            callIndex,
+          );
+          prepared = Object.freeze({
+            callIndex,
+            operationId: id,
+            observation,
+            preflight,
+          });
+          return Object.freeze({ review, preflight });
+        });
+      },
+      async finalCheck({ evidence: expected, callIndex, signal }) {
+        return guarded(async () => {
+          const prior = prepared;
+          if (!prior || prior.callIndex !== callIndex) fail("changed");
+          const current = await selectedAuthority(
+            dependencies,
+            binding.authority,
+            signal,
+          );
+          const observation = await observe(
+            dependencies,
+            rpc,
+            binding.selection,
+            current,
+            {
+              observedAtMs: binding.evidence.observedAtMs,
+              expiresAtMs: binding.evidence.expiresAtMs,
+            },
+            signal,
+            {
+              evidence: snapshotSweepEvidence(expected),
+              callIndex,
+              anchor: prior.observation.anchor,
+            },
+          );
+          const currentCall = observation.calls[0];
+          const currentPreflight = currentCall
+            ? nativePreflight(observation, currentCall, callIndex)
+            : undefined;
+          if (
+            !currentCall ||
+            !currentPreflight ||
+            JSON.stringify(currentPreflight, (_key, value) =>
+              typeof value === "bigint" ? value.toString() : value,
+            ) !==
+              JSON.stringify(prior.preflight, (_key, value) =>
+                typeof value === "bigint" ? value.toString() : value,
+              )
+          ) {
+            fail("changed");
+          }
+          return Object.freeze({
+            evidence: observation.evidence,
+            configFingerprint: current.configFingerprint,
+          });
+        }).finally(releaseRpc);
+      },
+    };
+    return Object.freeze(execution);
+  };
+
+  return Object.freeze<SweepRuntime>({
+    quote,
+    async executeCall(quote, sweepId, callIndex, options = {}) {
+      await requireNativeCapability(dependencies, options.signal);
+      const execution = createExecutionDependencies(quote, options);
+      try {
+        return await executeAdmittedSweepCall(
+          dependencies.database,
+          {
+            sweepId,
+            evidence: quote.evidence,
+            configFingerprint: quote.configFingerprint,
+            callIndex,
+          },
+          execution,
+        );
+      } finally {
+        execution.cancelConfiguredRpc?.();
+      }
+    },
+    canContinue(sweep) {
+      const { nextIndex, status } = sweep.recovery;
+      return (
+        status === "stopped-requires-fresh-review" &&
+        sweep.calls[nextIndex] === undefined &&
+        currentContinuation(
+          sweep.sweepId,
+          sweep.evidence.fingerprint,
+          sweep.configFingerprint,
+          nextIndex,
+        ) !== undefined
+      );
+    },
+    async checkReceipt(sweepId, signal) {
+      await requireNativeCapability(dependencies, signal);
+      await recoverAdmittedSweepOperations({
+        database: dependencies.database,
+        createRpc: dependencies.createRpc ?? defaultRpc,
+        nowMs: clock,
+        signal,
+        sweepId,
+      });
+      active(signal);
+      return readSweepOperation(dependencies.database, sweepId);
+    },
+    async submitSignedCall(sweep, signal) {
+      await requireNativeCapability(dependencies, signal);
+      const persisted = await readSweepOperation(
+        dependencies.database,
+        sweep.sweepId,
+      );
+      if (persisted?.recovery.status !== "await-explicit-exact-submission")
+        fail("changed");
+      const authority = await selectedAuthority(
+        dependencies,
+        undefined,
+        signal,
+      );
+      const operation = await readTransactionOperation(
+        dependencies.database,
+        persisted.recovery.operationId,
+      );
+      active(signal);
+      if (
+        persisted.evidence.account !== authority.account.address ||
+        persisted.evidence.chainId !== authority.chain.id ||
+        persisted.configFingerprint !== authority.configFingerprint ||
+        operation?.signerId !== authority.account.id
+      )
+        fail("authority-changed");
+      return submitAdmittedSweepCall(
+        dependencies.database,
+        { sweepId: persisted.sweepId, callIndex: persisted.recovery.nextIndex },
+        {
+          nowMs: clock,
+          signal,
+          submission: createSubmission(dependencies, authority.chain),
+        },
+      );
+    },
+    cancel,
+  });
 }

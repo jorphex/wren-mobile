@@ -921,20 +921,16 @@ export async function admitSweepReviewAndCall(
   return persisted;
 }
 
-export async function readSweepOperation(
+async function readSweepSnapshot(
   database: SQLiteDatabase,
-  candidate: string,
+  matches: (
+    parent: Omit<SweepOperationRecord, "calls" | "recovery">,
+  ) => boolean,
 ): Promise<SweepOperationRecord | null> {
-  const id = sweepId(candidate);
-  let persisted: SweepOperationRecord | null | undefined;
+  let persisted: SweepOperationRecord | null = null;
   await database.withExclusiveTransactionAsync(async (transaction) => {
-    const parent = (await parents(transaction)).find(
-      (item) => item.sweepId === id,
-    );
-    if (!parent) {
-      persisted = null;
-      return;
-    }
+    const parent = (await parents(transaction)).findLast(matches);
+    if (!parent) return;
     const associations = await calls(transaction, parent);
     persisted = Object.freeze({
       ...parent,
@@ -942,8 +938,27 @@ export async function readSweepOperation(
       recovery: recoveryOf(parent.evidence, associations),
     });
   });
-  if (persisted === undefined) fail("invalid");
   return persisted;
+}
+
+export async function readSweepOperation(
+  database: SQLiteDatabase,
+  candidate: string,
+): Promise<SweepOperationRecord | null> {
+  const id = sweepId(candidate);
+  return readSweepSnapshot(database, (parent) => parent.sweepId === id);
+}
+
+export async function readLatestSweepOperation(
+  database: SQLiteDatabase,
+  account: string,
+  chainId: SweepEvidence["chainId"],
+): Promise<SweepOperationRecord | null> {
+  return readSweepSnapshot(
+    database,
+    ({ evidence }) =>
+      evidence.account === account && evidence.chainId === chainId,
+  );
 }
 
 /**
@@ -964,10 +979,12 @@ export async function validateSweepOperationsInTransaction(
 
 export async function listSweepReconciliationCandidates(
   database: SQLiteDatabase,
+  sweepId?: SweepOperationRecord["sweepId"],
 ): Promise<readonly SweepReconciliationCandidate[]> {
   const result: SweepReconciliationCandidate[] = [];
   await database.withExclusiveTransactionAsync(async (transaction) => {
     for (const parent of await parents(transaction)) {
+      if (sweepId !== undefined && parent.sweepId !== sweepId) continue;
       for (const association of await calls(transaction, parent)) {
         if (
           association.receiptEvidence !== null ||

@@ -17,7 +17,7 @@ behavior. See [product flows](FLOWS.md) and [device qualification](QUALIFICATION
 | Yearn Earn                                        | Ported   | Read-only positions and [qualification-only actions](FLOWS.md#earn)                                            |
 | EIP-5792 wallet calls                             | Ported   | [Qualification-only non-atomic calls](FLOWS.md#wallet-call-intent-and-composition) over WalletConnect          |
 | Fee editing and replacement                       | Ported   | [Qualification-only fee controls and recovery](FLOWS.md#fees-and-transaction-replacement)                      |
-| Sweep                                             | Deferred | [Sweep qualification](FLOWS.md#sweep)                                                                          |
+| Sweep                                             | Ported   | [Qualification-only Sweep in Send](FLOWS.md#sweep)                                                             |
 | EIP-7702 awareness and revocation                 | Ported   | [Delegation awareness and qualification-only self-revocation](FLOWS.md#eip-7702-awareness-and-self-revocation) |
 | Local EIP-1193 provider over HTTP and WebSocket   | Replaced | [WalletConnect WalletKit](FLOWS.md#walletconnect-request-path)                                                 |
 | Origin permissions                                | Replaced | [Scoped session grants and guardrails](FLOWS.md#safe-methods-and-guardrails)                                   |

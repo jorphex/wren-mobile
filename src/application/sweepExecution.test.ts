@@ -597,7 +597,7 @@ test("the production entry gate is literal false before database or dependency a
   assert.equal(dependencyReads, 0);
 });
 
-test("no runtime composition imports the admitted Sweep coordinator while its production gate is false", () => {
+test("only the qualification runtime composes the admitted Sweep coordinator", () => {
   const root = new URL("..", import.meta.url).pathname;
   const files = readdirSync(root, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile() && /\.(?:ts|tsx)$/u.test(entry.name))
@@ -608,6 +608,7 @@ test("no runtime composition imports the admitted Sweep coordinator while its pr
   );
   assert.deepEqual(consumers.map((file) => file.replace(root, "")).sort(), [
     "application/sweepExecution.ts",
+    "application/sweepRuntime.native.ts",
   ]);
 });
 

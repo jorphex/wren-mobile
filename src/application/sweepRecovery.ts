@@ -4,6 +4,7 @@ import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
 import {
   listSweepReconciliationCandidates,
   settleSweepCallReceipt,
+  type SweepOperationRecord,
   type SweepReconciliationCandidate,
 } from "../adapters/sqlite/sweepOperations";
 import { readEvmChainRegistry } from "../adapters/sqlite/chains";
@@ -26,6 +27,7 @@ export interface SweepRecoveryDependencies {
   /** Creates a configured-RPC port only after the persisted chain is re-admitted. */
   readonly createRpc: (chain: EvmChainConfig) => RpcPort;
   readonly nowMs: () => number;
+  readonly sweepId?: SweepOperationRecord["sweepId"];
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
 }
@@ -113,6 +115,7 @@ export async function recoverAdmittedSweepOperations(
   try {
     const candidates = await listSweepReconciliationCandidates(
       dependencies.database,
+      dependencies.sweepId,
     );
     if (deadline.signal.aborted) return 0;
     for (const candidate of candidates) {

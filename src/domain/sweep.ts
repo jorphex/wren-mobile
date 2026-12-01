@@ -9,6 +9,10 @@ export const MAX_SWEEP_TOKEN_DATA_BYTES = 68;
 export const MAX_SWEEP_EVIDENCE_TTL_MS = 60_000;
 export const SWEEP_EXECUTION = "sequential-non-atomic" as const;
 
+export function isSweepSupportedChain(chainId: Eip155ChainId): boolean {
+  return chainId === "eip155:1" || chainId === "eip155:11155111";
+}
+
 const MAX_UINT256 = (1n << 256n) - 1n;
 const MAX_SAFE_CHAIN_ID = BigInt(Number.MAX_SAFE_INTEGER);
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;

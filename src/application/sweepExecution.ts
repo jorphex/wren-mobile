@@ -953,9 +953,9 @@ async function executeAdmittedSweepCallWithinDeadline(
 }
 
 /**
- * Qualification/test-only implementation. Runtime callers must enter through
- * executeProductionSweepCall, whose literal-false gate precedes every DB,
- * configured-RPC, native-review, and submission dependency access.
+ * Qualification/test-only implementation. The qualification runtime checks
+ * native capability before composing any call. The distribution entry stays
+ * behind the separate production gate.
  */
 export async function executeAdmittedSweepCall(
   database: SQLiteDatabase,
@@ -976,7 +976,7 @@ export async function executeAdmittedSweepCall(
   }
 }
 
-/** Literal-false public entrypoint until the complete Sweep product is qualified. */
+/** Distribution entrypoint, disabled until Sweep completes product qualification. */
 export async function executeProductionSweepCall(
   database: SQLiteDatabase,
   input: ExecuteAdmittedSweepCallInput,

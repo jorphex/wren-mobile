@@ -417,14 +417,20 @@ estimated L1 data fee.
 
 ### Sweep
 
-Sweep is a fixed recipient consolidation plan with at most four native or ERC-20 calls. It is
-non-atomic. Freshly preflight, review, sign, persist, and submit each call in order. Never
-auto-run another call.
+**Send → Advanced · Sweep assets** is available in Android qualification builds with Sweep
+enabled. Sweep uses the selected local account and selected Ethereum or Sepolia network.
+Choose one recipient address and up to four assets. The quote shows exact transfer amounts
+and the maximum native fee reserve. ERC-20 calls run first, followed by the optional native
+transfer.
 
-The native continuation session carries only the immediately reviewed sequence. Durable
-recovery records receipts and terminal states. It never quotes, signs, resubmits, or starts
-the next call. The native Sweep capability and monitor are qualification-only. They have
-no user-facing route.
+Each explicit call action runs fresh checks and opens native review for that call. Sweep is
+non-atomic. Completed transfers remain if the user stops or a later call reverts. Wren
+waits for a confirmed receipt before offering the next call.
+
+The native continuation is process-local. After restart or quote expiry, Sweep shows the
+confirmed prefix and waits for the user to check the remaining assets and review a fresh
+quote with the same recipient. Receipt recovery records outcomes. A previously signed call
+waiting for submission requires its own explicit submission action.
 
 ## Allowances and revocation
 

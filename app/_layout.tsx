@@ -241,7 +241,10 @@ function ProductStack({
         <Stack.Screen name="inspector" />
         <Stack.Screen name="networks" />
         <Stack.Screen name="receive" />
-        <Stack.Screen name="send" />
+        <Stack.Screen name="send/index" />
+        <Stack.Protected guard={qualificationBuild}>
+          <Stack.Screen name="send/sweep" />
+        </Stack.Protected>
         <Stack.Screen name="settings" />
         <Stack.Screen name="vaults" />
       </Stack.Protected>
