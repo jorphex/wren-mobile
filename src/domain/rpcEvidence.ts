@@ -388,6 +388,8 @@ export function readReceiptBalanceChanges(
   }
 }
 
+export class RpcSimulationFailedError extends Error {}
+
 /** Keep execution evidence separate from any preview derived from the same call. */
 export function parseRpcTransactionSimulation(
   candidate: unknown,
@@ -412,20 +414,24 @@ export function parseRpcTransactionSimulation(
   }
   const calls = captureRpcArray(block.calls, 1, 1);
   const call = captureRpcRecord(calls[0]);
-  const logs = captureRpcArray(call.logs, undefined, MAX_SIMULATION_LOGS);
   if (
-    call.status !== "0x1" ||
+    (call.status !== "0x0" && call.status !== "0x1") ||
     typeof call.returnData !== "string" ||
     call.returnData.length > returnLimit * 2 + 2 ||
     !DATA.test(call.returnData)
   ) {
     throw new Error("Invalid simulation result");
   }
+  const blockNumber = `0x${parseRpcQuantity(number).toString(16)}` as const;
+  const gasUsed = `0x${parseRpcQuantity(call.gasUsed).toString(16)}` as const;
+  if (call.status === "0x0")
+    throw new RpcSimulationFailedError("Invalid simulation result");
+  const logs = captureRpcArray(call.logs, undefined, MAX_SIMULATION_LOGS);
   return Object.freeze({
-    blockNumber: `0x${parseRpcQuantity(number).toString(16)}`,
+    blockNumber,
     blockHash: hash,
     parentHash,
-    gasUsed: `0x${parseRpcQuantity(call.gasUsed).toString(16)}`,
+    gasUsed,
     callCount: 1 as const,
     succeeded: true as const,
     balanceChanges: previewAccount

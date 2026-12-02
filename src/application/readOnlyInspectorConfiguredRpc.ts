@@ -3,7 +3,10 @@ import type { SQLiteDatabase } from "expo-sqlite";
 import { RpcRouter } from "../adapters/rpc/router";
 import type { EvmChainConfig } from "../domain/chain";
 import type { ReadOnlyInspectorRpcEvidenceRequest } from "../domain/readOnlyInspector";
-import { parseRpcTransactionSimulation } from "../domain/rpcEvidence";
+import {
+  parseRpcTransactionSimulation,
+  RpcSimulationFailedError,
+} from "../domain/rpcEvidence";
 import type { RpcReadSession } from "../ports/rpc";
 import type {
   ReadOnlyInspectorConfiguredRpcEvidence,
@@ -100,8 +103,14 @@ async function readEvidence(
       gasUsed,
       ...(balanceChanges && { simulation: balanceChanges }),
     };
-  } catch {
-    // A failed simulation may close its read session. Gas estimation has its own session.
+  } catch (error) {
+    if (error instanceof RpcSimulationFailedError) {
+      return {
+        status: "reverted",
+        reason: "The configured RPC reports that the simulated call failed.",
+      };
+    }
+    // Unavailable simulation may close its read session. Estimate separately.
   } finally {
     simulationSession?.close();
   }

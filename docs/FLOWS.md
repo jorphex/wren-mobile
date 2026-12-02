@@ -299,14 +299,15 @@ status, and network filters, archive markers, and the global value mask.
 
 Settled WalletConnect rows retain only a lossy request-class and outcome projection. Incoming
 ERC-20 `Transfer` observations are bounded to recent safe blocks and a small reviewed or custom
-token set. Scan only enabled configured RPCs within exact selected account and chain scopes.
+token set. Use configured RPCs for enabled networks.
 Anchor and recheck canonical blocks and configuration before persisting. These observations
 can omit native transfers and older or arbitrary tokens. They provide neither an indexer nor
 complete history.
 
-Wren catches up on incoming ERC-20 activity after foreground unlock, even when Activity is
-closed. Activity focus and pull-to-refresh share an active scan. Backgrounding or a change to
-the account, network, or tracked-token configuration cancels the scan. Catch-up is silent.
+Wren silently catches up for the selected account and enabled network after foreground unlock,
+even when Activity is closed. Activity focus and pull-to-refresh share an active scan. When
+they start a new scan, it can also check other saved account and network pairs. Backgrounding
+or changing the account, network, or tracked-token configuration cancels the scan.
 Recovery actions require focused foreground ownership. Abort on lifecycle loss, ignore late UI
 success, and retain durable submission uncertainty.
 

@@ -193,6 +193,32 @@ test("Inspector keeps the local decode and configured gas estimate when simulati
   assert.deepEqual(calls.at(-1)?.params, [call]);
 });
 
+test("Inspector preserves a simulated failure without replacing it with an estimate", async () => {
+  const block = simulation[0]!;
+  const { port, calls } = configuredPort(() => ({
+    result: [
+      {
+        ...block,
+        calls: [
+          {
+            status: "0x0",
+            gasUsed: "0x5208",
+            returnData: "0x",
+            error: { code: 3, message: "execution reverted" },
+          },
+        ],
+      },
+    ],
+  }));
+  const result = await inspectReadOnlyInputWithConfiguredRpc(input, port);
+
+  assert.deepEqual(result.configuredRpc, {
+    status: "reverted",
+    reason: "The configured RPC reports that the simulated call failed.",
+  });
+  assert.equal(calls.at(-1)?.method, "eth_simulateV1");
+});
+
 test("Inspector keeps the estimate when a successful RPC envelope contains unusable simulation data", async () => {
   const { port } = configuredPort(() => ({ result: [] }));
   const result = await inspectReadOnlyInputWithConfiguredRpc(input, port);

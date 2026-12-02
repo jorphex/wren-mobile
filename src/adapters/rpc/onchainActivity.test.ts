@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   addressTopic,
   APPROVAL_TOPIC,
+  MAX_HISTORY_PERMISSIONS,
   OPERATOR_TOPIC,
   permit2,
   PERMIT2_ADDRESS,
@@ -266,6 +267,18 @@ test("targets approval logs by contract and indexed Permit2 token across a retry
   const unrelatedOnly = await search(1_201);
   assert.deepEqual(unrelatedOnly?.observations, []);
   assert.equal(unrelatedOnly?.partial, false);
+
+  candidate = { ...direct, logIndex: hex(MAX_HISTORY_PERMISSIONS) };
+  receiptLogs = Array.from({ length: MAX_HISTORY_PERMISSIONS }, (_, index) => ({
+    ...unrelated,
+    address: `0x${(index + 1).toString(16).padStart(40, "0")}`,
+    logIndex: hex(index),
+  })).concat(candidate);
+  const capped = await search(1_201);
+  const retained = capped?.observations[0]?.approvals;
+  assert.equal(capped?.partial, true);
+  assert.equal(retained?.length, MAX_HISTORY_PERMISSIONS);
+  assert.ok(retained?.some((entry) => entry.token === token));
 });
 
 test("uses complete block receipts when an RPC requires an emitter and names an exact WETH call", async () => {

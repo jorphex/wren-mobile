@@ -87,6 +87,7 @@ export default function ActivityRoute() {
   const appActiveRef = useRef(AppState.currentState === "active");
   const incoming = useIncomingActivityRefresh();
   const refreshIncoming = incoming.refresh;
+  const incomingTimelineRead = useRef<Promise<void> | undefined>(undefined);
   const refreshGeneration = useRef(0);
   const [refreshIndicatorVisible, setRefreshIndicatorVisible] = useState(false);
   const [notice, setNotice] = useState<
@@ -117,47 +118,27 @@ export default function ActivityRoute() {
     };
   }, []);
 
-  const refreshActivity = useCallback(
-    async (resetUncertain: boolean) => {
-      if (!isInteractive()) return;
-      const generation = ++refreshGeneration.current;
-      if (resetUncertain) {
-        setRefreshIndicatorVisible(true);
-      }
-      try {
-        const status = await refreshIncoming();
-        if (
-          status === undefined ||
-          generation !== refreshGeneration.current ||
-          !isInteractive()
-        )
-          return;
+  useEffect(
+    () =>
+      incoming.subscribe((status) => {
+        if (!isInteractive()) return;
         setIncomingUnavailable(
           status === "partial" || status === "unavailable",
         );
-        await refreshTimeline();
-      } finally {
-        if (
-          resetUncertain &&
-          generation === refreshGeneration.current &&
-          isInteractive()
-        ) {
-          setRefreshIndicatorVisible(false);
-        }
-      }
-    },
-    [isInteractive, refreshIncoming, refreshTimeline],
+        incomingTimelineRead.current = refreshTimeline(true);
+      }),
+    [incoming, isInteractive, refreshTimeline],
   );
 
   useWrenFocusEffect(
     useCallback(() => {
       focusedRef.current = true;
-      void refreshActivity(false);
+      void refreshIncoming();
       return () => {
         focusedRef.current = false;
         invalidateRouteWork();
       };
-    }, [invalidateRouteWork, refreshActivity]),
+    }, [invalidateRouteWork, refreshIncoming]),
   );
 
   useEffect(() => {
@@ -171,7 +152,19 @@ export default function ActivityRoute() {
     return () => subscription.remove();
   }, [invalidateRouteWork]);
 
-  const refresh = useCallback(() => refreshActivity(true), [refreshActivity]);
+  const refresh = useCallback(async () => {
+    if (!isInteractive()) return;
+    const generation = ++refreshGeneration.current;
+    setRefreshIndicatorVisible(true);
+    try {
+      if ((await refreshIncoming()) !== undefined)
+        await incomingTimelineRead.current;
+    } finally {
+      if (generation === refreshGeneration.current && isInteractive()) {
+        setRefreshIndicatorVisible(false);
+      }
+    }
+  }, [isInteractive, refreshIncoming]);
 
   const clear = useCallback(
     (entries: readonly ActivityTimelineEntry[], launcher: unknown) => {

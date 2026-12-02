@@ -956,7 +956,7 @@ export interface ActivityTimelineObserver {
   start(): void;
   /** Stops polling without withdrawing the last foreground publication. */
   pause(): void;
-  refresh(): Promise<void>;
+  refresh(afterCurrent?: boolean): Promise<void>;
   /** Withdraws public state and clears every retained live view. */
   stop(): void;
 }
@@ -1013,9 +1013,16 @@ export function createActivityTimelineObserver(
     timer = setTimeout(() => void refresh(), nextIntervalMs);
   };
 
-  const refresh = (): Promise<void> => {
+  const refresh = (afterCurrent = false): Promise<void> => {
     if (!active) return Promise.resolve();
-    if (running) return running;
+    if (running) {
+      if (!afterCurrent) return running;
+      // The current read may have started before an incoming scan committed.
+      const queuedGeneration = generation;
+      return running.then(() =>
+        generation === queuedGeneration ? refresh() : undefined,
+      );
+    }
     clearTimer();
     const expectedGeneration = generation;
     const nextController = new AbortController();

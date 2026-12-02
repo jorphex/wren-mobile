@@ -158,7 +158,10 @@ function contractsForScope(
   ]);
 }
 
-async function scopes(database: SQLiteDatabase): Promise<readonly Scope[]> {
+async function scopes(
+  database: SQLiteDatabase,
+  selectedOnly: boolean,
+): Promise<readonly Scope[]> {
   let result: readonly Scope[] | undefined;
   await database.withExclusiveTransactionAsync(async (transaction) => {
     const [accounts, chains, custom] = await Promise.all([
@@ -182,13 +185,17 @@ async function scopes(database: SQLiteDatabase): Promise<readonly Scope[]> {
       chains.selected,
       ...chains.chains.filter((chain) => chain.id !== chains.selected.id),
     ];
-    result = Object.freeze(
-      accountsInPriorityOrder
-        .flatMap((account) =>
+    const candidates = selectedOnly
+      ? accounts.selected && chains.selected.enabled
+        ? [{ account: accounts.selected, chain: chains.selected }]
+        : []
+      : accountsInPriorityOrder.flatMap((account) =>
           chainsInPriorityOrder
             .filter((chain) => chain.enabled)
             .map((chain) => ({ account, chain })),
-        )
+        );
+    result = Object.freeze(
+      candidates
         .map(({ account, chain }) =>
           Object.freeze({
             account,
@@ -747,24 +754,28 @@ export type IncomingErc20RefreshStatus =
 /** Bounded recent tracked-token discovery using the configured RPC. */
 export async function refreshConfiguredIncomingErc20Activity(
   database: SQLiteDatabase,
-  options: Readonly<{ signal?: AbortSignal }> = {},
+  options: Readonly<{ signal?: AbortSignal; selectedOnly?: boolean }> = {},
 ): Promise<IncomingErc20RefreshStatus> {
   if (options.signal?.aborted) return "cancelled";
-  const current = await scopes(database);
+  const current = await scopes(database, options.selectedOnly === true);
   if (options.signal?.aborted) return "cancelled";
   if (current.length === 0) return "not-tracked";
-  const preferred = current.filter((scope) => scope.preferred).slice(0, 1);
-  const remaining = current.filter((scope) => !scope.preferred);
-  const capacity = MAX_INCOMING_ERC20_SCOPES - preferred.length;
-  const start = remaining.length === 0 ? 0 : nextScopeOffset % remaining.length;
-  const rotated = Array.from(
-    { length: Math.min(capacity, remaining.length) },
-    (_, index) => remaining[(start + index) % remaining.length]!,
-  );
-  nextScopeOffset =
-    remaining.length === 0 ? 0 : (start + rotated.length) % remaining.length;
+  let scheduled = current;
+  if (!options.selectedOnly) {
+    const preferred = current.filter((scope) => scope.preferred).slice(0, 1);
+    const remaining = current.filter((scope) => !scope.preferred);
+    const capacity = MAX_INCOMING_ERC20_SCOPES - preferred.length;
+    const start =
+      remaining.length === 0 ? 0 : nextScopeOffset % remaining.length;
+    const rotated = Array.from(
+      { length: Math.min(capacity, remaining.length) },
+      (_, index) => remaining[(start + index) % remaining.length]!,
+    );
+    nextScopeOffset =
+      remaining.length === 0 ? 0 : (start + rotated.length) % remaining.length;
+    scheduled = [...preferred, ...rotated];
+  }
   let succeeded = 0;
-  const scheduled = [...preferred, ...rotated];
   for (const scope of scheduled) {
     if (options.signal?.aborted) return "cancelled";
     if (await scanScope(database, scope, options.signal)) succeeded += 1;

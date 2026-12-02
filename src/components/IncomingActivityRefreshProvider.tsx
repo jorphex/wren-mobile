@@ -28,8 +28,11 @@ export function IncomingActivityRefreshProvider({
   const [foregroundActivation, setForegroundActivation] = useState(0);
   const incoming = useMemo(
     () =>
-      createIncomingActivityRefresh((signal) =>
-        refreshConfiguredIncomingErc20Activity(database, { signal }),
+      createIncomingActivityRefresh((signal, selectedOnly) =>
+        refreshConfiguredIncomingErc20Activity(database, {
+          signal,
+          selectedOnly,
+        }),
       ),
     [database],
   );

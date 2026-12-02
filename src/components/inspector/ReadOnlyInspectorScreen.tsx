@@ -420,7 +420,9 @@ function InspectionResult({
             title={
               configuredRpc.status === "not-requested"
                 ? "No RPC request"
-                : "RPC evidence unavailable"
+                : configuredRpc.status === "reverted"
+                  ? "Simulation failed"
+                  : "RPC evidence unavailable"
             }
             tone="info"
           />

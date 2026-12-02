@@ -1,21 +1,29 @@
 import type { IncomingErc20RefreshStatus } from "./incomingErc20Activity";
 
+type IncomingScanResult = Exclude<IncomingErc20RefreshStatus, "cancelled">;
+
 /** One scanner flight for the protected app, shared with Activity requests. */
 export function createIncomingActivityRefresh(
-  scan: (signal: AbortSignal) => Promise<IncomingErc20RefreshStatus>,
+  scan: (
+    signal: AbortSignal,
+    selectedOnly: boolean,
+  ) => Promise<IncomingErc20RefreshStatus>,
 ) {
   let accessible = false;
   let clearing = false;
+  const listeners = new Set<(status: IncomingScanResult) => void>();
   let flight:
     | {
         controller: AbortController;
-        result: Promise<IncomingErc20RefreshStatus | undefined>;
+        result: Promise<IncomingScanResult | undefined>;
       }
     | undefined;
 
   const cancel = () => flight?.controller.abort();
 
-  const refresh = (): Promise<IncomingErc20RefreshStatus | undefined> => {
+  const refresh = (
+    selectedOnly = false,
+  ): Promise<IncomingScanResult | undefined> => {
     if (!accessible || clearing) return Promise.resolve(undefined);
     if (flight && !flight.controller.signal.aborted) return flight.result;
 
@@ -28,11 +36,13 @@ export function createIncomingActivityRefresh(
         if (signal.aborted) return undefined;
         let status: IncomingErc20RefreshStatus;
         try {
-          status = await scan(signal);
+          status = await scan(signal, selectedOnly);
         } catch {
           status = "unavailable";
         }
-        return signal.aborted || status === "cancelled" ? undefined : status;
+        if (signal.aborted || status === "cancelled") return undefined;
+        for (const listener of listeners) listener(status);
+        return status;
       })
       .finally(() => {
         if (flight?.controller === controller) flight = undefined;
@@ -45,10 +55,16 @@ export function createIncomingActivityRefresh(
   return {
     cancel,
     refresh,
+    subscribe(listener: (status: IncomingScanResult) => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
     setAccessible(next: boolean) {
       if (accessible === next) return;
       accessible = next;
-      if (next) void refresh();
+      if (next) void refresh(true);
       else cancel();
     },
     async clearHistory<T>(clear: () => Promise<T>): Promise<T> {

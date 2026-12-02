@@ -75,13 +75,13 @@ export function useActivityTimeline(database: SQLiteDatabase) {
     return () => subscription.remove();
   }, []);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (afterCurrent = false) => {
     if (!focusedRef.current || AppState.currentState !== "active") return;
     const observer = observerRef.current;
     if (!observer) return;
     setRefreshing(true);
     try {
-      await observer.refresh();
+      await observer.refresh(afterCurrent);
     } finally {
       if (mountedRef.current) setRefreshing(false);
     }

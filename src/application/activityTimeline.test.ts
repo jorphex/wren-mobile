@@ -692,6 +692,30 @@ describe("production activity timeline", () => {
     );
   });
 
+  test("a refresh after persistence queues one read after the current snapshot", async () => {
+    const initial = Promise.withResolvers<readonly TransactionOperation[]>();
+    let reads = 0;
+    const observer = createActivityTimelineObserver({
+      database,
+      intervalMs: 60_000,
+      publish() {},
+      dependencies: {
+        ...dependencies([]),
+        listOperations: async () => (++reads === 1 ? initial.promise : []),
+      },
+    });
+    try {
+      observer.start();
+      const attempts = [observer.refresh(true), observer.refresh(true)];
+      assert.equal(reads, 1);
+      initial.resolve([]);
+      await Promise.all(attempts);
+      assert.equal(reads, 2);
+    } finally {
+      observer.stop();
+    }
+  });
+
   test("automatically advances an in-flight timeline row to confirmed", async () => {
     const submitted = operation(73);
     const statuses: string[] = [];

@@ -18,7 +18,6 @@ import { createWatchOnlyAccount } from "../domain/account";
 import { createUnverifiedErc20AssetDefinition } from "../domain/asset";
 import { createEvmChain } from "../domain/chain";
 import { createCustomErc20MetadataObservation } from "../domain/customErc20Metadata";
-import { readActivityTimeline } from "./activityTimeline";
 import { createIncomingActivityRefresh } from "./incomingActivityRefresh";
 import { refreshConfiguredIncomingErc20Activity } from "./incomingErc20Activity";
 
@@ -44,14 +43,6 @@ async function setup(t: TestContext) {
   const raw = new DatabaseSync(":memory:");
   t.after(() => raw.close());
   const database = sqliteAdapter(raw);
-  const transaction = database.withExclusiveTransactionAsync.bind(database);
-  let transactionTail = Promise.resolve();
-  database.withExclusiveTransactionAsync = (run) => {
-    // The timeline reads several repositories concurrently against one fixture.
-    const next = transactionTail.then(() => transaction(run));
-    transactionTail = next.catch(() => undefined);
-    return next;
-  };
   await migratePublicDatabase(database);
   await saveWatchOnlyAccount(database, account);
   await clearPendingAccountActivation(database, account.id);
@@ -85,6 +76,7 @@ async function setup(t: TestContext) {
   const rpc = {
     safe: 500,
     hasTransfer: false,
+    recipients: [] as string[],
     ranges: [] as { fromBlock: string; toBlock: string }[],
     holdLog: undefined as ((signal: AbortSignal) => Promise<void>) | undefined,
   };
@@ -105,7 +97,8 @@ async function setup(t: TestContext) {
       case "eth_getLogs": {
         const { address, fromBlock, toBlock, topics } = params[0];
         assert.deepEqual(address, [contract]);
-        assert.deepEqual(topics, [transferTopic, null, recipientTopic]);
+        assert.deepEqual(topics.slice(0, 2), [transferTopic, null]);
+        rpc.recipients.push(topics[2]);
         rpc.ranges.push({ fromBlock, toBlock });
         await rpc.holdLog?.(init.signal!);
         result = rpc.hasTransfer
@@ -129,8 +122,8 @@ async function setup(t: TestContext) {
     return new Response(JSON.stringify({ jsonrpc: "2.0", id, result }));
   });
 
-  const incoming = createIncomingActivityRefresh((signal) =>
-    refreshConfiguredIncomingErc20Activity(database, { signal }),
+  const incoming = createIncomingActivityRefresh((signal, selectedOnly) =>
+    refreshConfiguredIncomingErc20Activity(database, { signal, selectedOnly }),
   );
   return {
     database,
@@ -149,43 +142,24 @@ async function setup(t: TestContext) {
 }
 
 describe("incoming Activity catch-up", { timeout: 5_000 }, () => {
-  test("resumes while Activity is closed and shares the scan when Activity opens and refreshes", async (t) => {
-    const { database, incoming, rpc, cursor } = await setup(t);
-
-    assert.equal(await incoming.refresh(), undefined);
-    assert.deepEqual(rpc.ranges, []);
+  test("foreground catch-up reads the selected account and manual refresh can read other accounts", async (t) => {
+    const { database, incoming, rpc } = await setup(t);
+    const other = createWatchOnlyAccount(`0x${"33".repeat(20)}`);
+    await saveWatchOnlyAccount(database, other);
+    await setSelectedAccount(database, other.id);
+    await clearPendingAccountActivation(database, other.id);
+    await setSelectedAccount(database, account.id);
+    const otherTopic = `0x${other.address.slice(2).padStart(64, "0")}`;
     incoming.setAccessible(true);
     assert.equal(await incoming.refresh(), "ready");
-    assert.equal(cursor(), hex(501));
-    incoming.setAccessible(false);
-
+    assert.deepEqual(rpc.recipients, [recipientTopic]);
     rpc.safe = 501;
-    rpc.hasTransfer = true;
-    const started = Promise.withResolvers<AbortSignal>();
-    const release = Promise.withResolvers<void>();
-    rpc.holdLog = async (signal) => {
-      started.resolve(signal);
-      await release.promise;
-    };
-    incoming.setAccessible(true);
-    const signal = await started.promise;
-    const focus = incoming.refresh();
-    const pullToRefresh = incoming.refresh();
-    assert.equal(focus, pullToRefresh);
-    assert.equal(signal.aborted, false);
-    release.resolve();
-
-    assert.equal(await pullToRefresh, "ready");
-    assert.deepEqual(rpc.ranges, [
-      { fromBlock: hex(1), toBlock: hex(500) },
-      { fromBlock: hex(501), toBlock: hex(501) },
+    assert.equal(await incoming.refresh(), "ready");
+    assert.deepEqual(rpc.recipients, [
+      recipientTopic,
+      recipientTopic,
+      otherTopic,
     ]);
-    assert.equal(cursor(), hex(502));
-    const { snapshot } = await readActivityTimeline(database);
-    assert.deepEqual(
-      snapshot.entries.map((entry) => entry.kind),
-      ["incoming-erc20"],
-    );
   });
 
   test("background and registry cancellation stop the transport and resume from the same cursor", async (t) => {

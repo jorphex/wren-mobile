@@ -583,6 +583,13 @@ export async function readOnchainHistoryPage(
             incomingErc20Contracts.size > MAX_HISTORY_INCOMING_ERC20_CONTRACTS
           )
             partial = true;
+          const permissions = [...approvals.values()];
+          if (token && permissions.length > MAX_HISTORY_PERMISSIONS) {
+            permissions.sort(
+              (left, right) =>
+                Number(right.token === token) - Number(left.token === token),
+            );
+          }
           observations.push({
             transactionHash: tx.hash,
             blockHash: block.hash,
@@ -593,10 +600,7 @@ export async function readOnchainHistoryPage(
             value: tx.value,
             success: receipt.status === "0x1",
             action,
-            approvals: [...approvals.values()].slice(
-              0,
-              MAX_HISTORY_PERMISSIONS,
-            ),
+            approvals: permissions.slice(0, MAX_HISTORY_PERMISSIONS),
             ...(incomingErc20Contracts.size > 0 && {
               incomingErc20Contracts: [...incomingErc20Contracts].slice(
                 0,
