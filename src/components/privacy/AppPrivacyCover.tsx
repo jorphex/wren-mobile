@@ -50,7 +50,8 @@ export function AppPrivacyCover({
 }: PropsWithChildren<
   Readonly<{ database: SQLiteDatabase; required: boolean }>
 >) {
-  const [covered, setCovered] = useState(required);
+  const [unlocked, setUnlocked] = useState(false);
+  const covered = required && !unlocked;
   const [authenticating, setAuthenticating] = useState(false);
   const [message, setMessage] = useState<string>();
   const wasActive = useRef(AppState.currentState === "active");
@@ -63,7 +64,7 @@ export function AppPrivacyCover({
   const lockAndCover = useCallback(() => {
     boundaryGeneration.current += 1;
     coveredRef.current = true;
-    setCovered(true);
+    setUnlocked(false);
     setMessage(undefined);
     lockTask.current = nativeAuthorityCoordinator.lockForLifecycle();
   }, []);
@@ -117,7 +118,7 @@ export function AppPrivacyCover({
       }
       if (!isCurrent()) return;
       coveredRef.current = false;
-      setCovered(false);
+      setUnlocked(true);
       AccessibilityInfo.announceForAccessibility("Wren unlocked");
     } catch {
       if (isCurrent()) {
@@ -170,7 +171,7 @@ export function AppPrivacyCover({
       coveredRef.current = false;
       queueMicrotask(() => {
         if (generation !== boundaryGeneration.current) return;
-        setCovered(false);
+        setUnlocked(false);
         setMessage(undefined);
       });
       return;
@@ -179,7 +180,7 @@ export function AppPrivacyCover({
     lockTask.current = nativeAuthorityCoordinator.lockForLifecycle();
     queueMicrotask(() => {
       if (generation !== boundaryGeneration.current) return;
-      setCovered(true);
+      setUnlocked(false);
       setMessage(undefined);
       void unlock();
     });

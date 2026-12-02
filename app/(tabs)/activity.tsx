@@ -13,9 +13,8 @@ import {
 import { useAccountRegistry } from "../../src/application/useAccountRegistry";
 import { useAccountProfiles } from "../../src/application/useAccountProfiles";
 import { useActivityTimeline } from "../../src/application/useActivityTimeline";
-import { refreshConfiguredIncomingErc20Activity } from "../../src/application/incomingErc20Activity";
-import { createIncomingActivityRefresh } from "../../src/application/incomingActivityRefresh";
 import { useOnchainHistorySearch } from "../../src/application/useOnchainHistorySearch";
+import { useIncomingActivityRefresh } from "../../src/components/IncomingActivityRefreshProvider";
 import { OnchainHistorySearch } from "../../src/components/activity/OnchainHistorySearch";
 import { ActivityScreen } from "../../src/components/activity/ActivityScreen";
 import { useWrenFocusEffect } from "../../src/components/useWrenFocusEffect";
@@ -86,24 +85,7 @@ export default function ActivityRoute() {
   const mountedRef = useRef(true);
   const focusedRef = useRef(false);
   const appActiveRef = useRef(AppState.currentState === "active");
-  const incoming = useMemo(
-    () =>
-      createIncomingActivityRefresh(async (signal) => {
-        try {
-          const status = await refreshConfiguredIncomingErc20Activity(
-            database,
-            { signal },
-          );
-          if (!signal.aborted)
-            setIncomingUnavailable(
-              status === "partial" || status === "unavailable",
-            );
-        } catch {
-          if (!signal.aborted) setIncomingUnavailable(true);
-        }
-      }),
-    [database],
-  );
+  const incoming = useIncomingActivityRefresh();
   const refreshIncoming = incoming.refresh;
   const refreshGeneration = useRef(0);
   const [refreshIndicatorVisible, setRefreshIndicatorVisible] = useState(false);
@@ -122,20 +104,18 @@ export default function ActivityRoute() {
 
   const invalidateRouteWork = useCallback(() => {
     refreshGeneration.current += 1;
-    incoming.cancel();
     setRefreshIndicatorVisible(false);
     setClearCandidates(undefined);
     setClearing(false);
-  }, [incoming]);
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       refreshGeneration.current += 1;
-      incoming.cancel();
     };
-  }, [incoming]);
+  }, []);
 
   const refreshActivity = useCallback(
     async (resetUncertain: boolean) => {
@@ -145,9 +125,16 @@ export default function ActivityRoute() {
         setRefreshIndicatorVisible(true);
       }
       try {
-        if (!(await refreshIncoming())) return;
-        if (generation !== refreshGeneration.current || !isInteractive())
+        const status = await refreshIncoming();
+        if (
+          status === undefined ||
+          generation !== refreshGeneration.current ||
+          !isInteractive()
+        )
           return;
+        setIncomingUnavailable(
+          status === "partial" || status === "unavailable",
+        );
         await refreshTimeline();
       } finally {
         if (
@@ -176,19 +163,13 @@ export default function ActivityRoute() {
   useEffect(() => {
     const reconcileAppState = (nextState: string) => {
       appActiveRef.current = nextState === "active";
-      if (nextState !== "active") {
-        invalidateRouteWork();
-        return;
-      }
-      if (focusedRef.current && mountedRef.current) {
-        void refreshActivity(false);
-      }
+      if (nextState !== "active") invalidateRouteWork();
     };
     const subscription = AppState.addEventListener("change", reconcileAppState);
     appActiveRef.current = AppState.currentState === "active";
     if (!appActiveRef.current) invalidateRouteWork();
     return () => subscription.remove();
-  }, [invalidateRouteWork, refreshActivity]);
+  }, [invalidateRouteWork]);
 
   const refresh = useCallback(() => refreshActivity(true), [refreshActivity]);
 
@@ -211,19 +192,21 @@ export default function ActivityRoute() {
       history.reset();
       setClearing(true);
       try {
-        const result = await clearCompletedActivityHistory(
-          database,
-          candidates
-            .filter(
-              (entry) =>
-                entry.kind !== "walletconnect-request" &&
-                entry.kind !== "incoming-erc20" &&
-                entry.kind !== "onchain",
-            )
-            .map((entry) => ({
-              operationId: entry.operationId,
-              expectedUpdatedAt: entry.updatedAt,
-            })),
+        const result = await incoming.clearHistory(() =>
+          clearCompletedActivityHistory(
+            database,
+            candidates
+              .filter(
+                (entry) =>
+                  entry.kind !== "walletconnect-request" &&
+                  entry.kind !== "incoming-erc20" &&
+                  entry.kind !== "onchain",
+              )
+              .map((entry) => ({
+                operationId: entry.operationId,
+                expectedUpdatedAt: entry.updatedAt,
+              })),
+          ),
         );
         if (!isInteractive()) return;
         await refreshTimeline();
@@ -255,6 +238,7 @@ export default function ActivityRoute() {
     database,
     isInteractive,
     history,
+    incoming,
     refreshTimeline,
   ]);
 

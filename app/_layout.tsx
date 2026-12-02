@@ -28,6 +28,7 @@ import {
 } from "../src/components/PublicDatabaseProvider";
 import { TransactionNotificationMonitor } from "../src/components/TransactionNotificationMonitor";
 import { PendingAccountActivationMonitor } from "../src/components/PendingAccountActivationMonitor";
+import { IncomingActivityRefreshProvider } from "../src/components/IncomingActivityRefreshProvider";
 import { AppPrivacyCover } from "../src/components/privacy/AppPrivacyCover";
 import { ReceiptRecoveryMonitor } from "../src/components/ReceiptRecoveryMonitor";
 import { WalletConnectProvider } from "../src/components/walletConnect/WalletConnectProvider";
@@ -259,10 +260,12 @@ function ProductStack({
         {returning ? <TransactionNotificationMonitor /> : null}
         {returning && qualificationBuild ? <ReceiptRecoveryMonitor /> : null}
         {returning ? (
-          <WalletConnectProvider>
-            <PendingAccountActivationMonitor />
-            {productStack}
-          </WalletConnectProvider>
+          <IncomingActivityRefreshProvider>
+            <WalletConnectProvider>
+              <PendingAccountActivationMonitor />
+              {productStack}
+            </WalletConnectProvider>
+          </IncomingActivityRefreshProvider>
         ) : (
           productStack
         )}

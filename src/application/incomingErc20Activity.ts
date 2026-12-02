@@ -71,6 +71,10 @@ interface Scope {
   readonly contracts: readonly string[];
   readonly fingerprint: `0x${string}`;
   readonly preferred: boolean;
+  readonly selection: Readonly<{
+    accountId: Account["id"] | undefined;
+    chainId: EvmChainConfig["id"];
+  }>;
 }
 
 function quantity(value: unknown): bigint {
@@ -162,6 +166,10 @@ async function scopes(database: SQLiteDatabase): Promise<readonly Scope[]> {
       readEvmChainRegistryInTransaction(transaction),
       listCustomErc20DefinitionsInTransaction(transaction),
     ]);
+    const selection = {
+      accountId: accounts.selected?.id,
+      chainId: chains.selected.id,
+    };
     const accountsInPriorityOrder = accounts.selected
       ? [
           accounts.selected,
@@ -191,8 +199,9 @@ async function scopes(database: SQLiteDatabase): Promise<readonly Scope[]> {
               endpoints: chain.rpcEndpoints,
             }) as `0x${string}`,
             preferred:
-              accounts.selected?.id === account.id &&
-              chains.selected.id === chain.id,
+              selection.accountId === account.id &&
+              selection.chainId === chain.id,
+            selection,
           }),
         )
         .filter((scope) => scope.contracts.length > 0)
@@ -507,7 +516,10 @@ async function persist(
     );
     const chain = chains.chains.find((entry) => entry.id === scope.chain.id);
     const custom = await listCustomErc20DefinitionsInTransaction(transaction);
+    // Selection can commit before the registry event reaches the lifecycle.
     if (
+      accounts.selected?.id !== scope.selection.accountId ||
+      chains.selected.id !== scope.selection.chainId ||
       !account ||
       account.address !== scope.account.address ||
       !chain ||
@@ -591,7 +603,7 @@ async function persist(
         LIMIT -1 OFFSET ${MAX_INCOMING_ERC20_ROWS}
       )`,
     );
-    // Focus can be lost during an awaited SQLite write. Throw inside the
+    // Access can be lost during an awaited SQLite write. Throw inside the
     // transaction so neither partial observations nor cursor progress commits.
     if (signal?.aborted) throw new Error("Incoming scan cancelled");
     saved = true;
@@ -729,13 +741,17 @@ async function scanScope(
   }
 }
 
-/** Best-effort, focus-owned recent tracked-token discovery. It never uses an indexer. */
+export type IncomingErc20RefreshStatus =
+  "ready" | "partial" | "unavailable" | "not-tracked" | "cancelled";
+
+/** Bounded recent tracked-token discovery using the configured RPC. */
 export async function refreshConfiguredIncomingErc20Activity(
   database: SQLiteDatabase,
   options: Readonly<{ signal?: AbortSignal }> = {},
-): Promise<"ready" | "partial" | "unavailable" | "not-tracked" | "cancelled"> {
+): Promise<IncomingErc20RefreshStatus> {
   if (options.signal?.aborted) return "cancelled";
   const current = await scopes(database);
+  if (options.signal?.aborted) return "cancelled";
   if (current.length === 0) return "not-tracked";
   const preferred = current.filter((scope) => scope.preferred).slice(0, 1);
   const remaining = current.filter((scope) => !scope.preferred);
