@@ -30,7 +30,9 @@ behavior. See [product flows](FLOWS.md) and [device qualification](QUALIFICATION
 | Desktop first-run shell                           | Replaced | [Mobile onboarding and protected return](ARCHITECTURE.md#onboarding)                                                    |
 | Window and navigation behavior                    | Replaced | [One-at-a-time navigation and platform actions](ARCHITECTURE.md#routes-and-presentation)                                |
 | Receive address display                           | Ported   | Full-address copy and [chain-bound QR](FLOWS.md#receive)                                                                |
-| Activity and transaction inspector                | Replaced | [Local and bounded on-chain Activity, with a read-only Inspector](FLOWS.md#activity-and-notifications)                  |
+| Account Activity and targeted history             | Replaced | [Foreground catch-up and bounded history lookup](FLOWS.md#timeline-and-clear)                                           |
+| Standalone Inspector                              | Ported   | [Read-only configured-RPC simulation and gas estimation](FLOWS.md#transaction-detail-and-inspector)                     |
+| External service privacy controls                 | Ported   | [USD price and Yearn controls](FLOWS.md#external-services)                                                              |
 | Recent recipients                                 | Replaced | [Local recipients from confirmed transactions, with opt-in](FLOWS.md#recipient-history)                                 |
 | App lock                                          | Replaced | [Device-authenticated app cover](SAFETY.md#app-lock)                                                                    |
 | Settings export                                   | Replaced | [Plaintext export of preferences only](ARCHITECTURE.md#settings-export-and-diagnostics)                                 |

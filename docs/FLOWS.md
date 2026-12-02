@@ -304,14 +304,17 @@ Anchor and recheck canonical blocks and configuration before persisting. These o
 can omit native transfers and older or arbitrary tokens. They provide neither an indexer nor
 complete history.
 
-Incoming scans and recovery actions require focused foreground ownership. Abort on lifecycle
-loss. Ignore late UI success and retain durable submission uncertainty.
+Wren catches up on incoming ERC-20 activity after foreground unlock, even when Activity is
+closed. Activity focus and pull-to-refresh share an active scan. Backgrounding or a change to
+the account, network, or tracked-token configuration cancels the scan. Catch-up is silent.
+Recovery actions require focused foreground ownership. Abort on lifecycle loss, ignore late UI
+success, and retain durable submission uncertainty.
 
-**Search recent blocks** and **Search earlier blocks** use the selected enabled network.
-It runs only in the foreground. Wren checks direct transactions and receipt events for the
-selected account. Results without a matching local operation show **Outside Wren** and name
-recognized actions such as **Wrap ETH**. RPC limits can shorten the range or yield partial
-results. This search provides bounded observations from the configured RPC.
+**Search recent blocks** and **Search earlier blocks** use the selected enabled network in
+the foreground. **End at block** starts at a specific block within the confirmed range.
+Wren checks direct transactions and receipt events for the selected account. Results without
+a matching local operation show **Outside Wren** and name recognized actions such as
+**Wrap ETH**. RPC limits can shorten the range or yield partial results.
 
 ### Transaction detail and Inspector
 
@@ -341,10 +344,12 @@ replacement recovery stay on the operation-bound detail route.
 The standalone Inspector accepts bounded pasted transactions, calldata, typed data, and
 selected JSON-RPC shapes. Canonicalize locally understood fields and decode the small bundled
 standard ABI set when possible. Label missing context and untrusted configured-RPC evidence.
-The only optional network action is normalized `eth_estimateGas` on the currently configured
-chain. Ignore pasted RPC URLs and methods outside the selected shapes. Inspector cannot
-write state, reach the vault or review queue, sign, submit, deploy, or verify. It offers no
-arbitrary RPC, ABI, or trace tools.
+With complete transaction context, Inspector can use `eth_simulateV1` through the configured
+RPC. The preview shows simulated gas and the sender's estimated native and ERC-20 balance
+changes, with up to eight token changes and a count of any omitted. If simulation is
+unavailable, Inspector can still use `eth_estimateGas`. Cancellation or an RPC configuration
+change withdraws the result. Network access is limited to read-only evidence for the parsed
+input and configured chain.
 
 ### Local notifications
 
@@ -476,6 +481,10 @@ local ERC-20 approvals for catalog or admitted custom tokens with receipt-valida
 from the configured RPC. On-chain searches include ERC-20 allowances, standing Permit2
 allowances, and ERC-721 and ERC-1155 permissions. Deduplicate by owner, chain, and permission.
 Clearing retained records removes observations without changing on-chain allowances.
+
+**End at block** jumps to a confirmed historical range. **Token or NFT contract** restricts
+standard approval log queries to the chosen contract and Permit2 queries to its indexed
+token on supported networks.
 
 Show twenty rows per page. After local preparation, use at most two concurrent ten-second
 reads in a twelve-second budget. Retain completed values and their original checked times
