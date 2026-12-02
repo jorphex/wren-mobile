@@ -11,6 +11,10 @@ import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenReviewOverlay } from "../../src/components/WrenReviewOverlay";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { WrenSwitch } from "../../src/components/WrenSwitch";
+import {
+  externalServicePreferences,
+  useExternalServices,
+} from "../../src/components/useExternalServices";
 import { useSingleNavigation } from "../../src/components/useSingleNavigation";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 
@@ -21,6 +25,9 @@ export default function SettingsScreen() {
   const router = useRouter();
   const navigateOnce = useSingleNavigation();
   const privacy = useBalancePrivacyPresentation(database, EMPTY_SCOPES);
+  const externalServices = useExternalServices();
+  const services = externalServices.preferences;
+  const savingServices = externalServices.phase === "saving";
   const recentRecipients = useRecentRecipientsPreference(database);
   const [
     recentRecipientDeletionReviewVisible,
@@ -90,6 +97,54 @@ export default function SettingsScreen() {
           <Text accessibilityRole="alert" style={styles.error}>
             {recentRecipients.error}
           </Text>
+        ) : null}
+      </WrenListSection>
+      <WrenListSection title="External services">
+        {services ? (
+          <>
+            <WrenSwitch
+              checked={services.enabled}
+              disabled={savingServices}
+              description="Pause optional requests. Configured RPCs and WalletConnect stay available."
+              label="Allow external services"
+              onCheckedChange={(enabled) =>
+                externalServicePreferences.set("enabled", enabled)
+              }
+            />
+            <WrenSwitch
+              checked={services.prices}
+              disabled={savingServices || !services.enabled}
+              description="DefiLlama and GeckoTerminal. Pausing hides USD quotes."
+              label="USD prices"
+              onCheckedChange={(enabled) =>
+                externalServicePreferences.set("prices", enabled)
+              }
+            />
+            <WrenSwitch
+              checked={services.earn}
+              disabled={savingServices || !services.enabled}
+              description="Yearn rates and vault data. Position reads and actions use your RPC."
+              label="Yearn vault data"
+              onCheckedChange={(enabled) =>
+                externalServicePreferences.set("earn", enabled)
+              }
+            />
+          </>
+        ) : externalServices.phase === "read-error" ? (
+          <WrenListRow
+            onPress={() => void externalServicePreferences.load()}
+            subtitle="External services are paused until settings load."
+            title="Retry loading external service settings"
+          />
+        ) : (
+          <WrenListRow showChevron={false} title="Checking settings…" />
+        )}
+        {externalServices.phase === "save-error" ? (
+          <WrenListRow
+            onPress={() => void externalServicePreferences.retrySave()}
+            subtitle="Couldn’t save the change. Paused services stay off for this session."
+            title="Retry saving external service settings"
+          />
         ) : null}
       </WrenListSection>
       <WrenReviewOverlay

@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { AppState } from "react-native";
 
 import { usePublicDatabase } from "../PublicDatabaseProvider";
@@ -6,18 +6,19 @@ import { createKongEarnCatalogMetadataAdapter } from "../../adapters/yearn/kongC
 import {
   createEarnReadOnlyCatalogView,
   freshEarnCatalogMetadata,
-  type EarnReadOnlyCatalogView,
 } from "../../application/earnReadOnlyCatalog";
 import { subscribeToChainRegistry } from "../../application/chainRegistry";
 import { subscribeToAccountRegistry } from "../../application/accountRegistry";
 import { readEarnReadAuthoritySnapshot } from "../../application/earnReadAuthority";
 import { startEarnReadLifecycle } from "../../application/earnReadLifecycle";
 import type { Account } from "../../domain/account";
+import type { EvmChainConfig } from "../../domain/chain";
 import type {
   EarnCatalogMetadataEvidence,
   EarnCatalogMetadataPort,
 } from "../../ports/earnCatalogMetadata";
 import { useWrenFocusEffect } from "../useWrenFocusEffect";
+import { useExternalServices } from "../useExternalServices";
 
 export type EarnCatalogLoadPhase = "loading" | "ready" | "error";
 export type EarnMetadataLoadPhase =
@@ -25,7 +26,7 @@ export type EarnMetadataLoadPhase =
 
 interface EarnCatalogState {
   readonly phase: EarnCatalogLoadPhase;
-  readonly view: EarnReadOnlyCatalogView | undefined;
+  readonly chains: readonly EvmChainConfig[] | undefined;
   readonly accounts: readonly Account[];
   readonly selectedAccount: Account | undefined;
   readonly metadataPhase: EarnMetadataLoadPhase;
@@ -35,7 +36,7 @@ interface EarnCatalogState {
 
 const INITIAL_STATE: EarnCatalogState = Object.freeze({
   phase: "loading",
-  view: undefined,
+  chains: undefined,
   accounts: Object.freeze([]),
   selectedAccount: undefined,
   metadataPhase: "loading",
@@ -57,6 +58,7 @@ function safeCancelMetadata(port: EarnCatalogMetadataPort | undefined): void {
  */
 export function useEarnCatalog() {
   const database = usePublicDatabase();
+  const { earn: permission, preferences } = useExternalServices();
   const [state, setState] = useState<EarnCatalogState>(INITIAL_STATE);
   const [revision, setRevision] = useState(0);
   const generation = useRef(0);
@@ -82,15 +84,21 @@ export function useEarnCatalog() {
     }
     stopWork();
     const requestGeneration = generation.current;
-    const retainedMetadata = freshEarnCatalogMetadata(
-      cachedMetadata.current,
-      Date.now(),
-    );
-    const kong = createKongEarnCatalogMetadataAdapter();
+    const allowed = permission !== undefined && !permission.aborted;
+    const retainedMetadata = allowed
+      ? freshEarnCatalogMetadata(cachedMetadata.current, Date.now())
+      : undefined;
+    const kong =
+      allowed && !retainedMetadata
+        ? createKongEarnCatalogMetadataAdapter()
+        : undefined;
+    const cancelMetadata = () => safeCancelMetadata(kong);
+    if (kong)
+      permission?.addEventListener("abort", cancelMetadata, { once: true });
     metadataPort.current = kong;
     setState({
       ...INITIAL_STATE,
-      metadataPhase: "loading",
+      metadataPhase: allowed ? "loading" : "unavailable",
     });
 
     const localPromise = readEarnReadAuthoritySnapshot(database).then(
@@ -104,32 +112,28 @@ export function useEarnCatalog() {
         const accounts = authority.accounts;
         setState({
           phase: "ready",
+          chains: authority.chains,
           accounts,
           selectedAccount: authority.selectedAccount ?? undefined,
-          metadataPhase: retainedMetadata ? "ready" : "loading",
+          metadataPhase: retainedMetadata
+            ? "ready"
+            : allowed
+              ? "loading"
+              : "unavailable",
           metadata: retainedMetadata,
-          view: createEarnReadOnlyCatalogView(
-            authority.chains,
-            retainedMetadata,
-          ),
           message: undefined,
         });
-        return authority.chains;
       },
     );
 
-    const metadataPromise = retainedMetadata
-      ? Promise.resolve(retainedMetadata)
-      : kong.fetch().catch(() => undefined);
+    const metadataPromise = kong?.fetch().catch(() => undefined);
     try {
-      const [chains, metadata] = await Promise.all([
-        localPromise,
-        metadataPromise,
-      ]);
+      const [, metadata] = await Promise.all([localPromise, metadataPromise]);
       if (
         requestGeneration !== generation.current ||
         AppState.currentState !== "active" ||
-        !chains
+        !kong ||
+        permission?.aborted
       ) {
         return;
       }
@@ -138,10 +142,9 @@ export function useEarnCatalog() {
         ...current,
         metadataPhase: metadata ? "ready" : "unavailable",
         metadata,
-        view: createEarnReadOnlyCatalogView(chains, metadata),
       }));
     } catch {
-      safeCancelMetadata(kong);
+      cancelMetadata();
       if (
         requestGeneration === generation.current &&
         AppState.currentState === "active"
@@ -154,11 +157,12 @@ export function useEarnCatalog() {
         });
       }
     } finally {
+      if (kong) permission?.removeEventListener("abort", cancelMetadata);
       if (requestGeneration === generation.current) {
         metadataPort.current = undefined;
       }
     }
-  }, [database, stopWork]);
+  }, [database, permission, stopWork]);
 
   useWrenFocusEffect(
     useCallback(() => {
@@ -195,8 +199,21 @@ export function useEarnCatalog() {
     setRevision((current) => current + 1);
   }, []);
 
+  const allowed = permission?.aborted === false;
+  const metadata = allowed ? state.metadata : undefined;
+  const view = useMemo(
+    () => state.chains && createEarnReadOnlyCatalogView(state.chains, metadata),
+    [state.chains, metadata],
+  );
   return {
     ...state,
+    view,
+    metadata,
+    metadataPhase: allowed
+      ? state.metadataPhase
+      : preferences
+        ? ("paused" as const)
+        : ("unavailable" as const),
     refresh,
   };
 }

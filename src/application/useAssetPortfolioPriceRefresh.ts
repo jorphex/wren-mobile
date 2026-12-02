@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { AppState } from "react-native";
 
+import { useExternalServices } from "../components/useExternalServices";
 import { useWrenFocusEffect } from "../components/useWrenFocusEffect";
 import { installAssetPortfolioLifecycle } from "./assetPortfolioLifecycle";
 import { assetPortfolioPriceRefreshDelay } from "./assetPortfolioPriceBatches";
@@ -18,7 +19,8 @@ export type LoadAssetPortfolioPrices = (
 export function useAssetPortfolioPriceRefresh(
   active: boolean,
   load: LoadAssetPortfolioPrices,
-): () => void {
+) {
+  const { prices: permission } = useExternalServices();
   const [revision, setRevision] = useState(0);
   const controller = useRef<AbortController | undefined>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -34,16 +36,17 @@ export function useAssetPortfolioPriceRefresh(
   useWrenFocusEffect(
     useCallback(() => {
       void revision;
-      if (!active) return;
+      if (!active || !permission || permission.aborted) return;
 
       const start = async () => {
         cancel();
-        if (AppState.currentState !== "active") return;
+        if (AppState.currentState !== "active" || permission.aborted) return;
         const request = new AbortController();
         controller.current = request;
         const ownsRefresh = () =>
           controller.current === request &&
           AppState.currentState === "active" &&
+          !permission.aborted &&
           !request.signal.aborted;
         let delay = assetPortfolioPriceRefreshDelay();
         try {
@@ -57,7 +60,7 @@ export function useAssetPortfolioPriceRefresh(
         } finally {
           if (controller.current === request) {
             controller.current = undefined;
-            if (AppState.currentState === "active") {
+            if (AppState.currentState === "active" && !permission.aborted) {
               timer.current = setTimeout(
                 () => setRevision((current) => current + 1),
                 delay,
@@ -77,15 +80,20 @@ export function useAssetPortfolioPriceRefresh(
         },
         { onActive: () => void start(), onInactive: cancel },
       );
+      permission.addEventListener("abort", cancel, { once: true });
       lifecycle.sample();
       return () => {
+        permission.removeEventListener("abort", cancel);
         lifecycle.remove();
         cancel();
       };
-    }, [active, cancel, load, revision]),
+    }, [active, cancel, load, permission, revision]),
   );
 
-  return useCallback(() => {
-    if (active) setRevision((current) => current + 1);
-  }, [active]);
+  const refresh = useCallback(() => {
+    if (active && permission && !permission.aborted) {
+      setRevision((current) => current + 1);
+    }
+  }, [active, permission]);
+  return { allowed: permission !== undefined && !permission.aborted, refresh };
 }

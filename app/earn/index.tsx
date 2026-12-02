@@ -4,6 +4,7 @@ import { RefreshControl, StyleSheet, View } from "react-native";
 
 import {
   EarnAccountSelector,
+  EarnNotice,
   EarnSection,
   EarnVaultRow,
 } from "../../src/components/earn/EarnPrimitives";
@@ -120,6 +121,9 @@ export function EarnOverview({
             selected={catalog.selectedAccount}
           />
           <EarnSection label="Vault catalog">
+            {catalog.metadataPhase === "paused" ? (
+              <EarnNotice text="Yearn data is paused in Settings." />
+            ) : null}
             {catalog.view.items
               .filter(
                 (item) =>

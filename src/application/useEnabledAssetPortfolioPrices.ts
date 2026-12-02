@@ -122,10 +122,13 @@ export function useEnabledAssetPortfolioPrices(
     },
     [database, portfolios, presentation, request],
   );
-  const refresh = useAssetPortfolioPriceRefresh(request !== undefined, load);
+  const { allowed, refresh } = useAssetPortfolioPriceRefresh(
+    request !== undefined,
+    load,
+  );
 
   const visible =
-    active && request
+    allowed && request
       ? (state ?? {
           phase: "loading" as const,
           requestedAssetIds: request.requestedAssetIds,

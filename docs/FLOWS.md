@@ -219,6 +219,16 @@ after custom definition removal. Removing a custom token purges only its exact c
 and price observations. Privacy and hide settings affect presentation only. They never
 change on-chain assets, balance evidence, transaction admission, or signing authority.
 
+### External services
+
+**Settings → External services** pauses optional USD price and Yearn catalog requests. Both
+services default on. Pausing them together preserves the individual choices. A pause also
+cancels active requests and scheduled price refreshes.
+
+Wallet and Assets omit USD quotes while prices are paused. Earn shows the local catalog and
+uses the configured RPC for positions and eligible actions. These switches are stored on this
+device independently of settings archives.
+
 ### Prices and totals
 
 Request current and 24-hour historical USD observations from DefiLlama. Send only the adapter's fixed
