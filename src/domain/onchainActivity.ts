@@ -39,9 +39,13 @@ export const permit2 = new Interface([
   "function lockdown(tuple(address token, address spender)[] approvals)",
 ]);
 
-export const PERMIT2_TOPICS = ["Approval", "Permit", "Lockdown"].map(
+export const PERMIT2_INDEXED_TOKEN_TOPICS = ["Approval", "Permit"].map(
   (event) => permit2.getEvent(event)!.topicHash,
 );
+export const PERMIT2_TOPICS = [
+  ...PERMIT2_INDEXED_TOKEN_TOPICS,
+  permit2.getEvent("Lockdown")!.topicHash,
+];
 export const APPROVAL_TOPIC = id("Approval(address,address,uint256)");
 export const OPERATOR_TOPIC = id("ApprovalForAll(address,address,bool)");
 export const TRANSFER_TOPIC = id("Transfer(address,address,uint256)");

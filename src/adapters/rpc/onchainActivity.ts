@@ -12,6 +12,7 @@ import {
   namedActivityCall,
   OPERATOR_TOPIC,
   PERMIT2_ADDRESS,
+  PERMIT2_INDEXED_TOKEN_TOPICS,
   PERMIT2_TOPICS,
   permissionKey,
   permit2CodeHash,
@@ -253,6 +254,7 @@ export async function readOnchainHistoryPage(
   before: number | undefined,
   signal: AbortSignal,
   mode: HistorySearchMode = "activity",
+  contract?: string,
 ): Promise<OnchainHistoryPage | undefined> {
   const assertActive = () => {
     if (signal.aborted) throw new Error("History search interrupted");
@@ -271,6 +273,12 @@ export async function readOnchainHistoryPage(
   };
   if (before !== undefined && (!Number.isSafeInteger(before) || before < 0))
     throw new Error("Invalid history range");
+  const token = contract?.toLowerCase();
+  if (
+    token !== undefined &&
+    (mode !== "approvals" || !address.safeParse(token).success)
+  )
+    throw new Error("Invalid approval history contract");
   await readChain();
   const head = height(await request("eth_blockNumber", []));
   const to = Math.min(head - CONFIRMATION_DEPTH, (before ?? head + 1) - 1);
@@ -284,7 +292,10 @@ export async function readOnchainHistoryPage(
   let partial = false;
   const ownerTopic = addressTopic(owner);
   const filters: EventFilter[] = [
-    { topics: [[APPROVAL_TOPIC, OPERATOR_TOPIC], ownerTopic] },
+    {
+      ...(token && { address: token }),
+      topics: [[APPROVAL_TOPIC, OPERATOR_TOPIC], ownerTopic],
+    },
   ];
   if (mode === "activity") {
     filters.push(
@@ -298,7 +309,10 @@ export async function readOnchainHistoryPage(
   if (deployment)
     filters.push({
       address: PERMIT2_ADDRESS,
-      topics: [PERMIT2_TOPICS, ownerTopic],
+      // Lockdown has no indexed token.
+      topics: token
+        ? [PERMIT2_INDEXED_TOKEN_TOPICS, ownerTopic, addressTopic(token)]
+        : [PERMIT2_TOPICS, ownerTopic],
     });
 
   const logs = new Map<string, Log[]>();
@@ -337,7 +351,11 @@ export async function readOnchainHistoryPage(
       missing.push(filter);
     }
   }
-  if (missing.length > 0) {
+  if (token) {
+    if (missing.length === filters.length)
+      throw new Error("Targeted approval logs unavailable");
+    partial = missing.length > 0;
+  } else if (missing.length > 0) {
     // Some RPCs require an emitter address even with exact owner topics.
     // A shorter contiguous range bounds the cost of checking block receipts.
     from = Math.max(from, to - HISTORY_BLOCKS.activity + 1);
@@ -352,7 +370,7 @@ export async function readOnchainHistoryPage(
   let expectedHash = header.hash;
   let matches = 0;
   const permit2ByBlock = new Map<string, boolean>();
-  const contiguous = mode === "activity" || missing.length > 0;
+  const contiguous = mode === "activity" || (!token && missing.length > 0);
   const numbers = contiguous
     ? Array.from({ length: to - from + 1 }, (_, offset) => to - offset)
     : [
@@ -412,7 +430,9 @@ export async function readOnchainHistoryPage(
       }
       const observationOffset = observations.length;
       const receipts = new Map<string, Receipt>();
-      const needed = possibleFilters(block.logsBloom, missing);
+      const needed = contiguous
+        ? possibleFilters(block.logsBloom, missing)
+        : [];
       if (needed.length > 0 && hashes.length > 0) {
         try {
           const found = z
@@ -480,6 +500,7 @@ export async function readOnchainHistoryPage(
             OnchainObservation["approvals"][number]
           >();
           const incomingErc20Contracts = new Set<string>();
+          let matchedApproval = false;
           let effectAction: OnchainAction | undefined;
           let tokenAction: OnchainAction | undefined;
           for (const log of receipt.logs) {
@@ -512,6 +533,9 @@ export async function readOnchainHistoryPage(
             }
             const effect = approvalEvent(log, owner, verifiedPermit2);
             if (effect) {
+              // Scope discovery while preserving the full receipt in the shared cache.
+              matchedApproval ||=
+                !token || filters.some((filter) => eventMatches(log, filter));
               effectAction ??= effect.action;
               if (effect.permission)
                 approvals.set(
@@ -534,7 +558,7 @@ export async function readOnchainHistoryPage(
           const direct = tx.from === owner || tx.to === owner;
           if (
             mode === "approvals"
-              ? !effectAction
+              ? !matchedApproval
               : !direct && !effectAction && !tokenAction
           )
             continue;

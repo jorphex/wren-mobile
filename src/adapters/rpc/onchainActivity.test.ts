@@ -5,6 +5,8 @@ import {
   addressTopic,
   APPROVAL_TOPIC,
   OPERATOR_TOPIC,
+  permit2,
+  PERMIT2_ADDRESS,
   TRANSFER_TOPIC,
 } from "../../domain/onchainActivity";
 import { readOnchainHistoryPage } from "./onchainActivity";
@@ -156,6 +158,114 @@ test("discovers relayed standing approvals over an earlier 1,000-block range and
     page.observations[0]?.approvals.map((entry) => entry.kind),
     ["erc20", "nft-token", "nft-operator"],
   );
+});
+
+test("targets approval logs by contract and indexed Permit2 token across a retry and an earlier page", async () => {
+  const tx = transaction(780);
+  const direct = log(
+    tx,
+    0,
+    [APPROVAL_TOPIC, addressTopic(owner), addressTopic(spender)],
+    word(42),
+  );
+  const unrelated = { ...direct, address: relayer, logIndex: hex(1) };
+  const permitTopics = ["Approval", "Permit"].map(
+    (name) => permit2.getEvent(name)!.topicHash,
+  );
+  const calls: unknown[] = [];
+  let failPermit2 = true;
+  let candidate = direct;
+  let receiptLogs = [direct, unrelated];
+  const rpc = {
+    async request(method: string, params: unknown) {
+      const [arg] = params as readonly unknown[];
+      if (method === "eth_chainId") return "0x1";
+      if (method === "eth_blockNumber") return hex(1_500);
+      if (method === "eth_getLogs") {
+        calls.push(arg);
+        const filter = arg as {
+          address?: string;
+          fromBlock: string;
+          toBlock: string;
+          topics: unknown[];
+        };
+        if (
+          !filter.address ||
+          (filter.address === PERMIT2_ADDRESS &&
+            (filter.topics[2] !== addressTopic(token) || failPermit2))
+        )
+          throw new Error("Broad logs or Permit2 temporarily unavailable");
+        if (filter.address === PERMIT2_ADDRESS) return [];
+        return Number(filter.fromBlock) <= 780 && Number(filter.toBlock) >= 780
+          ? [candidate]
+          : [];
+      }
+      if (method === "eth_getBlockByNumber") {
+        return {
+          ...header(Number(arg)),
+          transactions: arg === tx.blockNumber ? [tx.hash] : [],
+        };
+      }
+      if (method === "eth_getTransactionByHash") return tx;
+      if (method === "eth_getTransactionReceipt")
+        return receipt(tx, receiptLogs);
+      assert.fail(method);
+    },
+  };
+  const search = (before: number) =>
+    readOnchainHistoryPage(
+      rpc,
+      "eip155:1",
+      owner,
+      before,
+      new AbortController().signal,
+      "approvals",
+      token,
+    );
+  const filters = (from: number, to: number) => [
+    {
+      fromBlock: hex(from),
+      toBlock: hex(to),
+      address: token,
+      topics: [[APPROVAL_TOPIC, OPERATOR_TOPIC], addressTopic(owner)],
+    },
+    {
+      fromBlock: hex(from),
+      toBlock: hex(to),
+      address: PERMIT2_ADDRESS,
+      topics: [permitTopics, addressTopic(owner), addressTopic(token)],
+    },
+  ];
+
+  const first = await search(1_201);
+  assert.deepEqual(calls.splice(0), filters(201, 1_200));
+  assert.equal(first?.partial, true);
+  assert.equal(first?.observations[0]?.transactionHash, tx.hash);
+  assert.deepEqual(
+    first?.observations[0]?.approvals.map((entry) => entry.token),
+    [token, relayer],
+  );
+
+  failPermit2 = false;
+  const retried = await search(first.to + 1);
+  assert.deepEqual(calls.splice(0), filters(201, 1_200));
+  assert.deepEqual(retried, { ...first, partial: false });
+
+  const older = await search(retried.from);
+  assert.deepEqual(calls.splice(0), filters(0, 200));
+  assert.deepEqual(older?.observations, []);
+  assert.equal(older?.partial, false);
+
+  receiptLogs = [unrelated];
+  const mismatched = await search(1_201);
+  assert.deepEqual(mismatched?.observations, []);
+  assert.equal(mismatched?.partial, true);
+
+  candidate = { ...direct, data: "0x" };
+  receiptLogs = [candidate, unrelated];
+  const unrelatedOnly = await search(1_201);
+  assert.deepEqual(unrelatedOnly?.observations, []);
+  assert.equal(unrelatedOnly?.partial, false);
 });
 
 test("uses complete block receipts when an RPC requires an emitter and names an exact WETH call", async () => {

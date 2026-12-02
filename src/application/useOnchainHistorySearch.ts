@@ -42,6 +42,7 @@ export function useOnchainHistorySearch(
       : undefined;
   const focused = useRef(false);
   const pending = useRef<AbortController | undefined>(undefined);
+  const [filters, setFilters] = useState({ endBlock: "", contract: "" });
   const [outcome, setOutcome] = useState<{
     scope: string;
     result: SearchResult;
@@ -63,6 +64,11 @@ export function useOnchainHistorySearch(
     setFailedBefore(undefined);
   }, [cancel]);
 
+  const changeFilter = (field: keyof typeof filters, value: string) => {
+    setFilters((current) => ({ ...current, [field]: value }));
+    reset();
+  };
+
   useWrenFocusEffect(
     useCallback(() => {
       focused.current = true;
@@ -81,7 +87,7 @@ export function useOnchainHistorySearch(
     }, [cancel, reset]),
   );
 
-  const search = async (before?: number) => {
+  const search = async (before?: number, contract?: string) => {
     if (
       !scope ||
       !account ||
@@ -117,6 +123,7 @@ export function useOnchainHistorySearch(
         before,
         controller.signal,
         mode,
+        contract,
       );
       if (controller.signal.aborted) return;
       if (!page) {
@@ -169,6 +176,8 @@ export function useOnchainHistorySearch(
     search,
     reset,
     mode,
+    filters,
+    changeFilter,
     failure: failedBefore?.scope === scope ? failedBefore : undefined,
   };
 }
