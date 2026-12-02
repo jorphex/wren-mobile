@@ -1,17 +1,50 @@
+import { z } from "zod";
+
 import {
   inspectReadOnlyInput,
   type ReadOnlyInspection,
   type ReadOnlyInspectorRpcEvidenceRequest,
 } from "../domain/readOnlyInspector";
+import type { SimulatedBalanceChanges } from "../domain/rpcEvidence";
 
 const QUANTITY = /^0x(?:0|[1-9a-f][0-9a-f]*)$/u;
 const MAX_UINT256 = (1n << 256n) - 1n;
 const MAX_REASON_LENGTH = 240;
+const signedAmount = z.string().refine((value) => {
+  if (!/^(?:0|-?[1-9][0-9]{0,77})$/u.test(value)) return false;
+  const amount = BigInt(value);
+  return amount >= -MAX_UINT256 && amount <= MAX_UINT256;
+});
+const simulationPreview = z
+  .strictObject({
+    tokens: z
+      .array(
+        z
+          .strictObject({
+            token: z.string().regex(/^0x[0-9a-f]{40}$/u),
+            delta: signedAmount,
+          })
+          .readonly(),
+      )
+      .max(8)
+      .readonly(),
+    nativeDelta: signedAmount.optional(),
+    omittedTokenChanges: z.int().min(1).max(256).optional(),
+  })
+  .transform(({ tokens, nativeDelta, omittedTokenChanges }) =>
+    Object.freeze({
+      tokens,
+      ...(nativeDelta !== undefined && { nativeDelta }),
+      ...(omittedTokenChanges !== undefined && { omittedTokenChanges }),
+    }),
+  )
+  .optional();
 
 export type ReadOnlyInspectorConfiguredRpcEvidence = Readonly<
   | {
       readonly status: "succeeded";
       readonly gasUsed?: `0x${string}`;
+      readonly simulation?: SimulatedBalanceChanges;
     }
   | {
       readonly status: "reverted" | "unavailable";
@@ -32,11 +65,7 @@ export interface ReadOnlyInspectorConfiguredRpcPort {
 
 export type ReadOnlyInspectorConfiguredRpcResult = Readonly<
   | { readonly status: "not-requested"; readonly reason: string }
-  | {
-      readonly status: "succeeded" | "reverted" | "unavailable";
-      readonly gasUsed?: `0x${string}`;
-      readonly reason?: string;
-    }
+  | ReadOnlyInspectorConfiguredRpcEvidence
 >;
 
 export interface ReadOnlyInspectionResult {
@@ -77,7 +106,9 @@ function evidence(
   if (!input || typeof input.status !== "string") return null;
   if (input.status === "succeeded") {
     if (
-      Object.keys(input).some((key) => key !== "status" && key !== "gasUsed") ||
+      Object.keys(input).some(
+        (key) => key !== "status" && key !== "gasUsed" && key !== "simulation",
+      ) ||
       (input.gasUsed !== undefined &&
         (typeof input.gasUsed !== "string" ||
           input.gasUsed.length > 66 ||
@@ -86,9 +117,12 @@ function evidence(
     ) {
       return null;
     }
+    const preview = simulationPreview.safeParse(input.simulation);
+    if (!preview.success) return null;
     return Object.freeze({
       status: "succeeded" as const,
       ...(input.gasUsed ? { gasUsed: input.gasUsed as `0x${string}` } : {}),
+      ...(preview.data ? { simulation: preview.data } : {}),
     });
   }
   if (input.status === "reverted" || input.status === "unavailable") {
@@ -143,10 +177,9 @@ export async function inspectReadOnlyInputWithConfiguredRpc(
     });
   }
   try {
-    const result = evidence(
-      await port.readInspectionEvidence(request, options),
-    );
-    if (!result) throw new Error("invalid configured-RPC evidence");
+    const candidate = await port.readInspectionEvidence(request, options);
+    const result = options.signal?.aborted ? null : evidence(candidate);
+    if (!result) throw new Error("Configured-RPC evidence is unavailable");
     return Object.freeze({ inspection, configuredRpc: result });
   } catch {
     return Object.freeze({

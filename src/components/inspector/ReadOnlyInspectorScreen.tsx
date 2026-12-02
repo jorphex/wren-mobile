@@ -1,14 +1,14 @@
 import { useFocusEffect, useRouter } from "expo-router";
-import type { SQLiteDatabase } from "expo-sqlite";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, StyleSheet, Text, View } from "react-native";
 
 import {
   inspectReadOnlyInputWithConfiguredRpc,
+  type ReadOnlyInspectorConfiguredRpcPort,
   type ReadOnlyInspectionResult,
 } from "../../application/readOnlyInspector";
-import { createReadOnlyInspectorConfiguredRpcPort } from "../../application/readOnlyInspectorConfiguredRpc";
 import { subscribeToChainRegistry } from "../../application/chainRegistry";
+import type { SimulatedBalanceChanges } from "../../domain/rpcEvidence";
 import { WrenButton } from "../WrenButton";
 import { WrenInput } from "../WrenInput";
 import { WrenActionShelf } from "../WrenActionShelf";
@@ -63,15 +63,11 @@ function inputFor(
 }
 
 export function ReadOnlyInspectorScreen({
-  database,
-}: Readonly<{ database: SQLiteDatabase }>) {
+  configuredRpc,
+}: Readonly<{ configuredRpc: ReadOnlyInspectorConfiguredRpcPort }>) {
   const router = useRouter();
   const largeText = useWrenLargeTextLayout();
   const stackModeChoices = largeText;
-  const configuredRpc = useMemo(
-    () => createReadOnlyInspectorConfiguredRpcPort(database),
-    [database],
-  );
   const [mode, setMode] = useState<InspectorMode>("transaction");
   const [input, setInput] = useState("");
   const [chainId, setChainId] = useState("");
@@ -262,7 +258,8 @@ export function ReadOnlyInspectorScreen({
           valueRole="technical"
         />
         <Text style={styles.note}>
-          Parsed locally. Your network connection may add details.
+          Wren decodes input locally. With complete transaction context, Wren
+          sends call details to the configured RPC.
         </Text>
       </WrenFormSection>
       {mode === "calldata" ? (
@@ -392,20 +389,34 @@ function InspectionResult({
         )}
       </WrenLedgerSection>
       <WrenLedgerSection
+        footer={
+          configuredRpc.status === "succeeded" ? (
+            <Text style={styles.note}>
+              {configuredRpc.simulation
+                ? "Advisory preview from current RPC state using the displayed call details. Amounts are net changes for the From address, in base units, before network fees."
+                : "Simulation unavailable from the configured RPC."}
+            </Text>
+          ) : undefined
+        }
         flow={configuredRpc.status !== "succeeded"}
         title="Configured RPC evidence"
       >
         {configuredRpc.status === "succeeded" ? (
-          <Fact
-            label="Estimated gas"
-            value={configuredRpc.gasUsed ?? "Available"}
-            technical
-          />
+          <>
+            <Fact
+              label={
+                configuredRpc.simulation ? "Simulated gas" : "Estimated gas"
+              }
+              value={configuredRpc.gasUsed ?? "Available"}
+              technical
+            />
+            {configuredRpc.simulation ? (
+              <SimulatedAssetFacts simulation={configuredRpc.simulation} />
+            ) : null}
+          </>
         ) : (
           <WrenNotice
-            message={
-              configuredRpc.reason ?? "Configured RPC evidence is unavailable."
-            }
+            message={configuredRpc.reason}
             title={
               configuredRpc.status === "not-requested"
                 ? "No RPC request"
@@ -417,6 +428,49 @@ function InspectionResult({
       </WrenLedgerSection>
     </View>
   );
+}
+
+function SimulatedAssetFacts({
+  simulation,
+}: Readonly<{ simulation: SimulatedBalanceChanges }>) {
+  const { nativeDelta, tokens, omittedTokenChanges } = simulation;
+  return (
+    <>
+      {nativeDelta !== undefined ? (
+        <Fact
+          label="Native balance change"
+          value={signedDelta(nativeDelta)}
+          technical
+        />
+      ) : null}
+      {tokens.map(({ token, delta }) => (
+        <WrenFactRow
+          detail={token}
+          key={token}
+          label="Token balance change"
+          stacked
+          value={signedDelta(delta)}
+          valueRole="technical"
+        />
+      ))}
+      {omittedTokenChanges ? (
+        <Fact
+          label="Additional token changes"
+          value={String(omittedTokenChanges)}
+        />
+      ) : null}
+      {nativeDelta === undefined && tokens.length === 0 ? (
+        <Fact
+          label="Asset effects"
+          value="No balance changes reported for the From address."
+        />
+      ) : null}
+    </>
+  );
+}
+
+function signedDelta(value: string): string {
+  return value === "0" || value.startsWith("-") ? value : `+${value}`;
 }
 
 function TransactionFacts({

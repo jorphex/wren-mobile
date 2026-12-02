@@ -3,8 +3,12 @@ import type { SQLiteDatabase } from "expo-sqlite";
 import { RpcRouter } from "../adapters/rpc/router";
 import type { EvmChainConfig } from "../domain/chain";
 import type { ReadOnlyInspectorRpcEvidenceRequest } from "../domain/readOnlyInspector";
+import { parseRpcTransactionSimulation } from "../domain/rpcEvidence";
 import type { RpcReadSession } from "../ports/rpc";
-import type { ReadOnlyInspectorConfiguredRpcPort } from "./readOnlyInspector";
+import type {
+  ReadOnlyInspectorConfiguredRpcEvidence,
+  ReadOnlyInspectorConfiguredRpcPort,
+} from "./readOnlyInspector";
 import { readChainRegistry, type ChainRegistrySnapshot } from "./chainRegistry";
 
 const QUANTITY = /^0x(?:0|[1-9a-f][0-9a-f]*)$/u;
@@ -23,14 +27,12 @@ function sameConfiguredChain(
 }
 
 function validQuantity(value: unknown): value is `0x${string}` {
-  if (typeof value !== "string" || value.length > 66 || !QUANTITY.test(value)) {
-    return false;
-  }
-  try {
-    return BigInt(value) <= MAX_UINT256;
-  } catch {
-    return false;
-  }
+  return (
+    typeof value === "string" &&
+    value.length <= 66 &&
+    QUANTITY.test(value) &&
+    BigInt(value) <= MAX_UINT256
+  );
 }
 
 function unavailable() {
@@ -63,13 +65,61 @@ const DEFAULT_DEPENDENCIES: ReadOnlyInspectorConfiguredRpcDependencies =
       }),
   });
 
-/**
- * The Inspector's sole network composition. It creates a short-lived router
- * from the database-authoritative chain snapshot, permits only an estimate for
- * the parser's normalized transaction projection, and discards all endpoint
- * and remote-error detail. A changed chain configuration invalidates the
- * observation before it reaches the screen.
- */
+async function readEvidence(
+  router: InspectorRpcRouter,
+  request: ReadOnlyInspectorRpcEvidenceRequest,
+  signal: AbortSignal | undefined,
+): Promise<ReadOnlyInspectorConfiguredRpcEvidence> {
+  const call = {
+    data: request.data,
+    from: request.from,
+    to: request.to,
+    type: request.type,
+    value: request.value,
+  };
+  let simulationSession: RpcReadSession | undefined;
+  try {
+    simulationSession = await router.openReadSession(["eth_simulateV1"]);
+    if (signal?.aborted) return unavailable();
+    const result = await simulationSession.request("eth_simulateV1", [
+      {
+        blockStateCalls: [{ calls: [call] }],
+        traceTransfers: true,
+        validation: false,
+      },
+      "latest",
+    ]);
+    if (signal?.aborted) return unavailable();
+    const { gasUsed, balanceChanges } = parseRpcTransactionSimulation(
+      result,
+      request.to === null,
+      request.from,
+    );
+    return {
+      status: "succeeded",
+      gasUsed,
+      ...(balanceChanges && { simulation: balanceChanges }),
+    };
+  } catch {
+    // A failed simulation may close its read session. Gas estimation has its own session.
+  } finally {
+    simulationSession?.close();
+  }
+
+  if (signal?.aborted) return unavailable();
+  const estimateSession = await router.openReadSession(["eth_estimateGas"]);
+  try {
+    if (signal?.aborted) return unavailable();
+    const gasUsed = await estimateSession.request("eth_estimateGas", [call]);
+    return validQuantity(gasUsed)
+      ? { status: "succeeded", gasUsed }
+      : unavailable();
+  } finally {
+    estimateSession.close();
+  }
+}
+
+/** Read on the database-configured chain and invalidate evidence if its RPCs change. */
 export function createReadOnlyInspectorConfiguredRpcPort(
   database: SQLiteDatabase,
   dependencies: ReadOnlyInspectorConfiguredRpcDependencies = DEFAULT_DEPENDENCIES,
@@ -78,10 +128,9 @@ export function createReadOnlyInspectorConfiguredRpcPort(
     async readInspectionEvidence(
       request: ReadOnlyInspectorRpcEvidenceRequest,
       options: Readonly<{ readonly signal?: AbortSignal }>,
-    ): Promise<unknown> {
+    ): Promise<ReadOnlyInspectorConfiguredRpcEvidence> {
       if (options.signal?.aborted) return unavailable();
       let router: InspectorRpcRouter | undefined;
-      let session: RpcReadSession | undefined;
       const cancel = () => router?.cancelPending();
       options.signal?.addEventListener("abort", cancel, { once: true });
       try {
@@ -91,30 +140,22 @@ export function createReadOnlyInspectorConfiguredRpcPort(
         );
         if (!chain || options.signal?.aborted) return unavailable();
         router = dependencies.createRouter(chain);
-        session = await router.openReadSession(["eth_estimateGas"]);
+        const result = await readEvidence(router, request, options.signal);
         if (options.signal?.aborted) return unavailable();
-        const gasUsed = await session.request("eth_estimateGas", [
-          {
-            data: request.data,
-            from: request.from,
-            to: request.to,
-            type: request.type,
-            value: request.value,
-          },
-        ]);
-        if (options.signal?.aborted || !validQuantity(gasUsed))
-          return unavailable();
         const current = await dependencies.readRegistry(database);
         const currentChain = current.chains.find(
           (candidate) => candidate.id === request.chainId,
         );
-        if (!sameConfiguredChain(chain, currentChain)) return unavailable();
-        return Object.freeze({ status: "succeeded" as const, gasUsed });
+        if (
+          options.signal?.aborted ||
+          !sameConfiguredChain(chain, currentChain)
+        )
+          return unavailable();
+        return Object.freeze(result);
       } catch {
         return unavailable();
       } finally {
         options.signal?.removeEventListener("abort", cancel);
-        session?.close();
         router?.cancelPending();
       }
     },
