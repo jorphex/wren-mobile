@@ -95,6 +95,17 @@ export default function TokenApprovalsScreen() {
   const attempt = useRef<
     { controller: AbortController; durable: boolean } | undefined
   >(undefined);
+  const selectedChain = snapshot?.chains.find(
+    (chain) => chain.id === snapshot.selectedChainId,
+  );
+  const history = useOnchainHistorySearch(
+    database,
+    snapshot?.account,
+    selectedChain,
+    () => setPage(0),
+    "approvals",
+  );
+  const range = history.result?.phase === "range" ? history.result : undefined;
 
   const load = useCallback(async () => {
     const currentGeneration = ++generation.current;
@@ -115,7 +126,7 @@ export default function TokenApprovalsScreen() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     setLoading(true);
     try {
-      const next = await listObservedTokenApprovals(database);
+      const next = await listObservedTokenApprovals(database, range);
       const status = await nativeVault.getStatus();
       if (!current()) return;
       setSnapshot(next);
@@ -211,7 +222,7 @@ export default function TokenApprovalsScreen() {
         setLoading(false);
       }
     }
-  }, [database, page]);
+  }, [database, page, range]);
 
   useWrenFocusEffect(
     useCallback(() => {
@@ -225,7 +236,7 @@ export default function TokenApprovalsScreen() {
         setAllowances(new Map());
         setCapable(false);
         setMessage(undefined);
-        if (AppState.currentState === "active") void load();
+        if (AppState.currentState === "active" && !range?.contract) void load();
       };
       const unsubscribeAccount = subscribeToAccountRegistry(invalidate);
       const unsubscribeChain = subscribeToChainRegistry(invalidate);
@@ -258,18 +269,7 @@ export default function TokenApprovalsScreen() {
         unsubscribeChain();
         subscription.remove();
       };
-    }, [load]),
-  );
-
-  const selectedChain = snapshot?.chains.find(
-    (chain) => chain.id === snapshot.selectedChainId,
-  );
-  const history = useOnchainHistorySearch(
-    database,
-    snapshot?.account,
-    selectedChain,
-    load,
-    "approvals",
+    }, [load, range]),
   );
 
   const revoke = async (entry: ObservedTokenApproval) => {
@@ -397,7 +397,11 @@ export default function TokenApprovalsScreen() {
       ) : snapshot.entries.length === 0 ? (
         <WrenStateView
           title="No observed approvals"
-          message="Search the Wallet network for earlier ERC-20, Permit2 and NFT approvals."
+          message={
+            snapshot.contract
+              ? "Search earlier blocks for permissions for this contract."
+              : "Search the Wallet network for earlier ERC-20, Permit2 and NFT approvals."
+          }
         />
       ) : (
         <>
@@ -414,7 +418,11 @@ export default function TokenApprovalsScreen() {
             <Text style={styles.hint}>Watch-only account</Text>
           ) : null}
           <WrenLedgerSection
-            title="Observed permissions"
+            title={
+              snapshot.contract
+                ? "Permissions for this contract"
+                : "Observed permissions"
+            }
             footer={
               <Text style={styles.hint}>
                 Current permissions are checked through your configured RPC.

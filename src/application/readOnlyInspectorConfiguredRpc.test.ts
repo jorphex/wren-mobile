@@ -193,6 +193,38 @@ test("Inspector keeps the local decode and configured gas estimate when simulati
   assert.deepEqual(calls.at(-1)?.params, [call]);
 });
 
+test("Inspector preserves the pasted gas limit and withholds evidence that exceeds it", async () => {
+  const limited = { ...call, gas: "0x5207" };
+  const candidate = {
+    kind: "transaction",
+    input: JSON.stringify({ ...limited, chainId: "0x1" }),
+  };
+  const simulated = configuredPort(() => ({ result: simulation }));
+  const result = await inspectReadOnlyInputWithConfiguredRpc(
+    candidate,
+    simulated.port,
+  );
+  assert.deepEqual(simulated.calls.at(-1)?.params, [
+    {
+      blockStateCalls: [{ calls: [limited] }],
+      traceTransfers: true,
+      validation: false,
+    },
+    "latest",
+  ]);
+  assert.equal(result.configuredRpc.status, "unavailable");
+
+  const fallback = configuredPort(() => ({
+    error: { code: -32601, message: "Method unavailable" },
+  }));
+  const estimated = await inspectReadOnlyInputWithConfiguredRpc(
+    candidate,
+    fallback.port,
+  );
+  assert.deepEqual(fallback.calls.at(-1)?.params, [limited]);
+  assert.equal(estimated.configuredRpc.status, "unavailable");
+});
+
 test("Inspector preserves a simulated failure without replacing it with an estimate", async () => {
   const block = simulation[0]!;
   const { port, calls } = configuredPort(() => ({

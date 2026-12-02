@@ -494,6 +494,9 @@ function TransactionFacts({
         technical
       />
       <Fact label="Value" value={transaction.value} technical />
+      {transaction.gasLimit ? (
+        <Fact label="Gas limit" value={transaction.gasLimit} technical />
+      ) : null}
       <Fact label="Transaction type" value={transaction.type} technical />
       <Fact label="Calldata" value={transaction.data || "0x"} technical />
       <Fact

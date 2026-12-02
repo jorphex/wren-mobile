@@ -25,6 +25,7 @@ type SearchResult =
       readonly phase: "range";
       readonly from: number;
       readonly to: number;
+      readonly contract?: string;
       readonly partial: boolean;
       readonly matches: number;
     };
@@ -144,12 +145,16 @@ export function useOnchainHistorySearch(
           phase: "range",
           from: page.from,
           to: page.to,
+          ...(page.contract && { contract: page.contract }),
           partial: page.partial,
           matches:
             mode === "activity"
               ? page.observations.length
-              : page.observations.filter((entry) => entry.approvals.length > 0)
-                  .length,
+              : page.observations.filter((entry) =>
+                  entry.approvals.some(
+                    ({ token }) => !page.contract || token === page.contract,
+                  ),
+                ).length,
         },
       });
       onStored();

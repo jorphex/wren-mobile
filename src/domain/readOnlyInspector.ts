@@ -122,6 +122,7 @@ export interface ReadOnlyInspectorRpcEvidenceRequest {
   readonly value: `0x${string}`;
   readonly data: `0x${string}`;
   readonly type: ReadOnlyInspectorTransactionType;
+  readonly gas?: `0x${string}`;
 }
 
 export type ReadOnlyInspection =
@@ -782,6 +783,7 @@ function transactionInspection(
           value: transaction.value,
           data: transaction.data,
           type: transaction.type,
+          ...(transaction.gasLimit && { gas: transaction.gasLimit }),
         })
       : null;
   return Object.freeze({

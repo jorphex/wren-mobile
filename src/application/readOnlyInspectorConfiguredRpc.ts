@@ -79,7 +79,10 @@ async function readEvidence(
     to: request.to,
     type: request.type,
     value: request.value,
+    ...(request.gas && { gas: request.gas }),
   };
+  const withinGasLimit = (gasUsed: `0x${string}`) =>
+    request.gas === undefined || BigInt(gasUsed) <= BigInt(request.gas);
   let simulationSession: RpcReadSession | undefined;
   try {
     simulationSession = await router.openReadSession(["eth_simulateV1"]);
@@ -98,6 +101,7 @@ async function readEvidence(
       request.to === null,
       request.from,
     );
+    if (!withinGasLimit(gasUsed)) return unavailable();
     return {
       status: "succeeded",
       gasUsed,
@@ -120,7 +124,7 @@ async function readEvidence(
   try {
     if (signal?.aborted) return unavailable();
     const gasUsed = await estimateSession.request("eth_estimateGas", [call]);
-    return validQuantity(gasUsed)
+    return validQuantity(gasUsed) && withinGasLimit(gasUsed)
       ? { status: "succeeded", gasUsed }
       : unavailable();
   } finally {

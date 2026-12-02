@@ -485,7 +485,9 @@ Clearing retained records removes observations without changing on-chain allowan
 
 **End at block** jumps to a confirmed historical range. **Token or NFT contract** restricts
 standard approval log queries to the chosen contract and Permit2 queries to its indexed
-token on supported networks.
+token on supported networks. After a scoped search, the permission list shows that contract on
+the selected network, with matches from the searched range first. Clear the contract field to
+return to the account-wide list.
 
 Show twenty rows per page. After local preparation, use at most two concurrent ten-second
 reads in a twelve-second budget. Retain completed values and their original checked times

@@ -98,6 +98,7 @@ export type OnchainHistoryPage = {
   readonly from: number;
   readonly to: number;
   readonly mode: HistorySearchMode;
+  readonly contract?: string;
   readonly partial: boolean;
   readonly observations: readonly OnchainObservation[];
 };
@@ -628,5 +629,12 @@ export async function readOnchainHistoryPage(
   if (current.hash !== header.hash || current.number !== hex(to))
     throw new Error("History boundary changed");
   await readChain();
-  return { from, to, mode, partial: partial || logs.size !== 0, observations };
+  return {
+    from,
+    to,
+    mode,
+    ...(token && { contract: token }),
+    partial: partial || logs.size !== 0,
+    observations,
+  };
 }

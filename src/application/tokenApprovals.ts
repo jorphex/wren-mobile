@@ -11,6 +11,7 @@ import {
   type TransactionOperation,
 } from "../adapters/sqlite/transactionOperations";
 import { RpcRouter } from "../adapters/rpc/router";
+import type { OnchainHistoryPage } from "../adapters/rpc/onchainActivity";
 import {
   listOnchainObservations,
   onchainConfigFingerprint,
@@ -164,11 +165,13 @@ export function observedTokenApproval(
 
 export async function listObservedTokenApprovals(
   database: SQLiteDatabase,
+  range?: Pick<OnchainHistoryPage, "contract" | "from" | "to">,
 ): Promise<
   Readonly<{
     account: Account | undefined;
     chains: readonly EvmChainConfig[];
     selectedChainId: string;
+    contract: string | undefined;
     entries: readonly ObservedTokenApproval[];
     customTokens: ReadonlyMap<string, Erc20AssetDefinition>;
     spenderLabels: ReadonlyMap<string, string>;
@@ -176,6 +179,7 @@ export async function listObservedTokenApprovals(
 > {
   const { selected: account } = await readAccountRegistry(database);
   const registry = await readEvmChainRegistry(database);
+  const contract = range?.contract;
   const entries = new Map<string, ObservedTokenApproval>();
   const customTokens = new Map<string, Erc20AssetDefinition>();
   const spenderLabels = new Map<string, string>();
@@ -187,14 +191,25 @@ export async function listObservedTokenApprovals(
         `${definition.chainId}/${definition.contractAddress.toLowerCase()}`,
         definition,
       );
-    for (const observation of await listOnchainObservations(
+    const observations = await listOnchainObservations(
       database,
       account.id,
-      registry.chains,
-    )) {
+      contract ? [registry.selected] : registry.chains,
+    );
+    const inRange = ({ blockNumber }: (typeof observations)[number]) =>
+      range !== undefined &&
+      blockNumber >= range.from &&
+      blockNumber <= range.to;
+    const ordered = contract
+      ? [...observations].sort(
+          (a, b) => Number(inRange(b)) - Number(inRange(a)),
+        )
+      : observations;
+    for (const observation of ordered) {
       if (!observation.success) continue;
       for (const permission of observation.approvals) {
         if (entries.size >= MAX_OBSERVED_TOKEN_APPROVALS) break;
+        if (contract && permission.token !== contract) continue;
         const entry = approvalObservation(
           account,
           observation.chainId,
@@ -217,6 +232,9 @@ export async function listObservedTokenApprovals(
       // already known as ERC20; custom metadata remains unverified/read-only.
       if (
         entry &&
+        (!contract ||
+          (entry.chainId === registry.selected.id &&
+            entry.token === contract)) &&
         !entries.has(entry.id) &&
         (findReviewedTokenCatalogEntry(entry.chainId, entry.token) ||
           customTokens.has(`${entry.chainId}/${entry.token.toLowerCase()}`))
@@ -236,6 +254,7 @@ export async function listObservedTokenApprovals(
     account: account ?? undefined,
     chains: registry.chains,
     selectedChainId: registry.selected.id,
+    contract,
     entries: Object.freeze([...entries.values()]),
     customTokens,
     spenderLabels,

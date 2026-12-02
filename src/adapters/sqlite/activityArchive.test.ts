@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, test } from "node:test";
 
 import type { SQLiteDatabase } from "expo-sqlite";
-import { keccak256, Transaction, Wallet } from "ethers";
+import { keccak256, toBeHex, Transaction, Wallet } from "ethers";
 
 import {
   archiveActivityOperation,
@@ -26,7 +26,14 @@ import {
   checkHeldTokenPage,
   readHeldTokenDiscoveryScope,
 } from "../../application/heldTokenDiscovery";
-import { listObservedTokenApprovals } from "../../application/tokenApprovals";
+import {
+  listObservedTokenApprovals,
+  MAX_OBSERVED_TOKEN_APPROVALS,
+} from "../../application/tokenApprovals";
+import {
+  MAX_HISTORY_PERMISSIONS,
+  type OnchainObservation,
+} from "../../domain/onchainActivity";
 import { RpcRouter } from "../rpc/router";
 import { setSelectedAccount } from "./accountRegistry";
 import { clearPendingAccountActivation } from "./pendingAccountActivation";
@@ -36,50 +43,7 @@ import {
   onchainConfigFingerprint,
   storeOnchainHistoryPage,
 } from "./onchainActivity";
-
-function sqliteAdapter(database: DatabaseSync): SQLiteDatabase {
-  let transactionTail = Promise.resolve();
-  const adapter = {
-    async execAsync(sql: string) {
-      database.exec(sql);
-    },
-    async runAsync(sql: string, parameters?: unknown) {
-      const statement = database.prepare(sql);
-      return parameters === undefined
-        ? statement.run()
-        : statement.run(parameters as Record<string, string | number | null>);
-    },
-    async getFirstAsync(sql: string, parameters?: unknown) {
-      const statement = database.prepare(sql);
-      return parameters === undefined
-        ? statement.get()
-        : statement.get(parameters as Record<string, string | number | null>);
-    },
-    async getAllAsync(sql: string, parameters?: unknown) {
-      const statement = database.prepare(sql);
-      return parameters === undefined
-        ? statement.all()
-        : statement.all(parameters as Record<string, string | number | null>);
-    },
-    async withExclusiveTransactionAsync(
-      operation: (transaction: SQLiteDatabase) => Promise<void>,
-    ) {
-      const run = transactionTail.then(async () => {
-        database.exec("BEGIN EXCLUSIVE");
-        try {
-          await operation(adapter as unknown as SQLiteDatabase);
-          database.exec("COMMIT");
-        } catch (error) {
-          database.exec("ROLLBACK");
-          throw error;
-        }
-      });
-      transactionTail = run.catch(() => undefined);
-      await run;
-    },
-  };
-  return adapter as unknown as SQLiteDatabase;
-}
+import { sqliteAdapter } from "./testing/sqliteAdapter";
 
 const signer = new Wallet(
   "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
@@ -146,6 +110,14 @@ async function readyOperation(
 async function setup() {
   const raw = new DatabaseSync(":memory:");
   const database = sqliteAdapter(raw);
+  // Activity reads several registries concurrently on this one test connection.
+  const runExclusive = database.withExclusiveTransactionAsync.bind(database);
+  let transactionTail = Promise.resolve();
+  database.withExclusiveTransactionAsync = (operation) => {
+    const run = transactionTail.then(() => runExclusive(operation));
+    transactionTail = run.catch(() => undefined);
+    return run;
+  };
   await migratePublicDatabase(database);
   return { raw, database };
 }
@@ -401,6 +373,97 @@ describe("SQLite Activity archives", () => {
     );
     raw.close();
   });
+});
+
+test("targeted approvals survive the list cap and a second search of the same capped receipt", async (t) => {
+  const { raw, database } = await setup();
+  t.after(() => raw.close());
+  const account = createWatchOnlyAccount(signer.address);
+  await saveWatchOnlyAccount(database, account);
+  const { selected: chain } = await readEvmChainRegistry(database);
+  const signal = new AbortController().signal;
+  const spender = toBeHex(1, 20);
+  const permission = (token: number) => ({
+    kind: "erc20" as const,
+    token: toBeHex(token, 20),
+    spender,
+  });
+  const observation = (
+    blockNumber: number,
+    approvals: OnchainObservation["approvals"],
+  ): OnchainObservation => ({
+    transactionHash: toBeHex(blockNumber, 32),
+    blockHash: toBeHex(blockNumber + 100, 32),
+    blockNumber,
+    timestampMs: blockNumber * 1_000,
+    from: account.address.toLowerCase(),
+    to: spender,
+    value: "0x0",
+    success: true,
+    action: "Approve token",
+    approvals,
+  });
+  const target = permission(1_000);
+  const other = permission(1_001);
+  const common = Array.from({ length: MAX_HISTORY_PERMISSIONS - 1 }, (_, i) =>
+    permission(i + 2),
+  );
+  const older = observation(1, [target, ...common]);
+  const second = { ...older, approvals: [other, ...common] };
+  const newer = Array.from(
+    {
+      length: Math.ceil(MAX_OBSERVED_TOKEN_APPROVALS / MAX_HISTORY_PERMISSIONS),
+    },
+    (_, index) =>
+      observation(
+        index + 2,
+        Array.from({ length: MAX_HISTORY_PERMISSIONS }, (_, offset) => ({
+          ...target,
+          spender: toBeHex(index * MAX_HISTORY_PERMISSIONS + offset + 2, 20),
+        })),
+      ),
+  );
+
+  const store = (observations: OnchainObservation[], contract?: string) =>
+    storeOnchainHistoryPage(
+      database,
+      account,
+      chain,
+      {
+        mode: "approvals",
+        from: 1,
+        to: newer.length + 1,
+        ...(contract && { contract }),
+        observations,
+        partial: contract !== undefined,
+      },
+      signal,
+    );
+  await store(newer);
+  await store([older], target.token);
+  const list = async (contract: string) =>
+    (await listObservedTokenApprovals(database, { contract, from: 1, to: 1 }))
+      .entries;
+  const matches = await list(target.token);
+  assert.equal(matches.length, MAX_OBSERVED_TOKEN_APPROVALS);
+  assert.equal(matches[0]?.transactionHash, older.transactionHash);
+
+  await store([second], other.token);
+  assert.equal(
+    (await list(target.token))[0]?.transactionHash,
+    older.transactionHash,
+  );
+  assert.deepEqual(
+    (await list(other.token)).map(({ token }) => token),
+    [other.token],
+  );
+
+  await store([{ ...second, blockHash: toBeHex(999, 32) }], other.token);
+  assert.ok(
+    (await list(target.token)).every(
+      (entry) => entry.transactionHash !== older.transactionHash,
+    ),
+  );
 });
 
 test("upgrades v36 and shares scoped onchain evidence between Activity and Approvals until a privacy clear", async () => {

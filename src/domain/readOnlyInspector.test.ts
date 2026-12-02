@@ -56,6 +56,7 @@ test("locally projects a bounded unsigned transaction without creating authority
     value: "0x0",
     data: result.transaction.data,
     type: "0x2",
+    gas: "0x5208",
   });
   assert.equal("rawTransaction" in result, false);
   assert.equal("operationId" in result, false);

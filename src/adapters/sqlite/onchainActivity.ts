@@ -7,7 +7,9 @@ import { readEvmChainRegistryInTransaction } from "./chains";
 import type { Account } from "../../domain/account";
 import type { Eip155ChainId, EvmChainConfig } from "../../domain/chain";
 import {
+  MAX_HISTORY_PERMISSIONS,
   onchainObservationSchema,
+  permissionKey,
   type OnchainObservation,
 } from "../../domain/onchainActivity";
 
@@ -159,6 +161,26 @@ export async function storeOnchainHistoryPage(
       throw new Error("History scan revision unavailable");
     for (const entry of page.observations) {
       assertActive();
+      let approvals = entry.approvals;
+      if (approvals.length === MAX_HISTORY_PERMISSIONS) {
+        const prior = await readOnchainObservation(
+          transaction,
+          account.id,
+          chain,
+          entry.transactionHash,
+        );
+        if (prior?.blockHash === entry.blockHash && prior.success) {
+          // A capped projection can omit permissions from the same receipt.
+          const retained = new Map(
+            [
+              ...approvals.filter(({ token }) => token === page.contract),
+              ...prior.approvals,
+              ...approvals,
+            ].map((permission) => [permissionKey(permission), permission]),
+          );
+          approvals = [...retained.values()].slice(0, MAX_HISTORY_PERMISSIONS);
+        }
+      }
       await transaction.runAsync(
         `INSERT INTO onchain_activity (
            account_id, chain_id, config_fingerprint, transaction_hash, block_number, timestamp_ms, scan_revision, observation
@@ -173,7 +195,7 @@ export async function storeOnchainHistoryPage(
           $number: entry.blockNumber,
           $timestamp: entry.timestampMs,
           $revision: revision.revision,
-          $observation: JSON.stringify(entry),
+          $observation: JSON.stringify({ ...entry, approvals }),
         },
       );
     }
