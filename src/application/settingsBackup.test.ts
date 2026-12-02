@@ -2,8 +2,6 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 
-import type { SQLiteDatabase } from "expo-sqlite";
-
 import { serializeWrenMobileSettingsExport } from "../domain/settingsBackup";
 import { migratePublicDatabase } from "../adapters/sqlite/migrations";
 import { subscribeToChainRegistry } from "./chainRegistry";
@@ -14,45 +12,7 @@ import {
   previewWrenMobileSettingsExportRestore,
   type WrenMobileSettingsRestorePort,
 } from "./settingsBackup";
-
-function sqliteAdapter(database: DatabaseSync): SQLiteDatabase {
-  const adapter = {
-    async execAsync(sql: string) {
-      database.exec(sql);
-    },
-    async runAsync(sql: string, parameters?: unknown) {
-      const statement = database.prepare(sql);
-      return parameters === undefined
-        ? statement.run()
-        : statement.run(parameters as Record<string, string | number | null>);
-    },
-    async getFirstAsync(sql: string, parameters?: unknown) {
-      const statement = database.prepare(sql);
-      return parameters === undefined
-        ? statement.get()
-        : statement.get(parameters as Record<string, string | number | null>);
-    },
-    async getAllAsync(sql: string, parameters?: unknown) {
-      const statement = database.prepare(sql);
-      return parameters === undefined
-        ? statement.all()
-        : statement.all(parameters as Record<string, string | number | null>);
-    },
-    async withExclusiveTransactionAsync(
-      operation: (transaction: SQLiteDatabase) => Promise<void>,
-    ) {
-      database.exec("BEGIN EXCLUSIVE");
-      try {
-        await operation(adapter as unknown as SQLiteDatabase);
-        database.exec("COMMIT");
-      } catch (error) {
-        database.exec("ROLLBACK");
-        throw error;
-      }
-    },
-  };
-  return adapter as unknown as SQLiteDatabase;
-}
+import { sqliteAdapter } from "../adapters/sqlite/testing/sqliteAdapter";
 
 const revision = `wren-mobile-settings-target-v1:${"b".repeat(64)}`;
 const nextRevision = `wren-mobile-settings-target-v1:${"c".repeat(64)}`;

@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import type { SQLiteDatabase } from "expo-sqlite";
-
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
 import { admitSecretAccount } from "../adapters/sqlite/secretAccounts";
 import { migratePublicDatabase } from "../adapters/sqlite/migrations";
@@ -12,50 +10,12 @@ import {
   readEip7702Awareness,
   type Eip7702AwarenessDependencies,
 } from "./eip7702Awareness";
+import { sqliteAdapter } from "../adapters/sqlite/testing/sqliteAdapter";
 
 const ADDRESS = "0x000000000000000000000000000000000000dEaD";
 const DELEGATE = "0x1234567890abcdef1234567890abcdef12345678";
 const DESIGNATOR = `0xef0100${DELEGATE.slice(2)}`;
 const HASH = `0x${"a".repeat(64)}`;
-
-function sqliteAdapter(raw: DatabaseSync): SQLiteDatabase {
-  const adapter = {
-    async execAsync(sql: string) {
-      raw.exec(sql);
-    },
-    async runAsync(sql: string, parameters?: unknown) {
-      const statement = raw.prepare(sql);
-      return parameters === undefined
-        ? statement.run()
-        : statement.run(parameters as Record<string, string | number | null>);
-    },
-    async getFirstAsync(sql: string, parameters?: unknown) {
-      const statement = raw.prepare(sql);
-      return parameters === undefined
-        ? statement.get()
-        : statement.get(parameters as Record<string, string | number | null>);
-    },
-    async getAllAsync(sql: string, parameters?: unknown) {
-      const statement = raw.prepare(sql);
-      return parameters === undefined
-        ? statement.all()
-        : statement.all(parameters as Record<string, string | number | null>);
-    },
-    async withExclusiveTransactionAsync(
-      operation: (transaction: SQLiteDatabase) => Promise<void>,
-    ) {
-      raw.exec("BEGIN EXCLUSIVE");
-      try {
-        await operation(adapter as unknown as SQLiteDatabase);
-        raw.exec("COMMIT");
-      } catch (error) {
-        raw.exec("ROLLBACK");
-        throw error;
-      }
-    },
-  };
-  return adapter as unknown as SQLiteDatabase;
-}
 
 type RpcCall = Readonly<{ readonly method: string; readonly params: unknown }>;
 

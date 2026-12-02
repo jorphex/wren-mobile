@@ -2,8 +2,6 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { describe, test } from "node:test";
 
-import type { SQLiteDatabase } from "expo-sqlite";
-
 import { createEvmChain } from "../../domain/chain";
 import {
   deleteCustomEvmChain,
@@ -17,45 +15,7 @@ import {
   setSelectedEvmChain,
 } from "./chains";
 import { migratePublicDatabase } from "./migrations";
-
-function sqliteAdapter(database: DatabaseSync): SQLiteDatabase {
-  const adapter = {
-    async execAsync(sql: string) {
-      database.exec(sql);
-    },
-    async runAsync(sql: string, parameters?: unknown) {
-      const statement = database.prepare(sql);
-      return parameters === undefined
-        ? statement.run()
-        : statement.run(parameters as Record<string, string | number | null>);
-    },
-    async getFirstAsync(sql: string, parameters?: unknown) {
-      const statement = database.prepare(sql);
-      return parameters === undefined
-        ? statement.get()
-        : statement.get(parameters as Record<string, string | number | null>);
-    },
-    async getAllAsync(sql: string, parameters?: unknown) {
-      const statement = database.prepare(sql);
-      return parameters === undefined
-        ? statement.all()
-        : statement.all(parameters as Record<string, string | number | null>);
-    },
-    async withExclusiveTransactionAsync(
-      operation: (transaction: SQLiteDatabase) => Promise<void>,
-    ) {
-      database.exec("BEGIN EXCLUSIVE");
-      try {
-        await operation(adapter as unknown as SQLiteDatabase);
-        database.exec("COMMIT");
-      } catch (error) {
-        database.exec("ROLLBACK");
-        throw error;
-      }
-    },
-  };
-  return adapter as unknown as SQLiteDatabase;
-}
+import { sqliteAdapter } from "./testing/sqliteAdapter";
 
 function customChain(enabled = true) {
   return createEvmChain({

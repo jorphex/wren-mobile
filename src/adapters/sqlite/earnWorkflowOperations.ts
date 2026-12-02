@@ -652,29 +652,6 @@ async function attachEarnWorkflowStepInTransaction(
   return persisted;
 }
 
-export async function attachEarnWorkflowStep(
-  database: SQLiteDatabase,
-  input: {
-    readonly workflowId: string;
-    readonly stepIndex: number;
-    readonly profile: EarnWorkflowProfile;
-    readonly preflightFingerprint: string;
-    readonly anchor: Readonly<{
-      readonly number: string;
-      readonly hash: string;
-    }>;
-    readonly operationId: string;
-    readonly createdAt: number;
-  },
-): Promise<EarnWorkflowStepRecord> {
-  let persisted: EarnWorkflowStepRecord | undefined;
-  await database.withExclusiveTransactionAsync(async (transaction) => {
-    persisted = await attachEarnWorkflowStepInTransaction(transaction, input);
-  });
-  if (!persisted) invalid("step persistence");
-  return persisted;
-}
-
 /**
  * The irreversible native boundary is preceded by one SQLite commit: workflow
  * identity, reviewing outbox row, and immutable fixed-step association.  A

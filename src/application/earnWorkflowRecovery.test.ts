@@ -34,6 +34,7 @@ import {
   recoverEarnWorkflowForegroundReceipts,
   recoverEarnWorkflowStartupState,
 } from "./earnWorkflowRecovery";
+import { sqliteAdapter as adapter } from "../adapters/sqlite/testing/sqliteAdapter";
 
 const SIGNER = new Wallet(
   "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
@@ -61,45 +62,6 @@ const KATANA_REQUEST = Object.freeze({
 });
 const FINGERPRINT = `0x${"a".repeat(64)}` as const;
 const BLOCK_HASH = `0x${"b".repeat(64)}` as const;
-
-function adapter(sqlite: DatabaseSync): SQLiteDatabase {
-  const value = {
-    async execAsync(sql: string) {
-      sqlite.exec(sql);
-    },
-    async runAsync(sql: string, parameters?: unknown) {
-      const statement = sqlite.prepare(sql);
-      return parameters === undefined
-        ? statement.run()
-        : statement.run(parameters as Record<string, string | number | null>);
-    },
-    async getFirstAsync(sql: string, parameters?: unknown) {
-      const statement = sqlite.prepare(sql);
-      return parameters === undefined
-        ? statement.get()
-        : statement.get(parameters as Record<string, string | number | null>);
-    },
-    async getAllAsync(sql: string, parameters?: unknown) {
-      const statement = sqlite.prepare(sql);
-      return parameters === undefined
-        ? statement.all()
-        : statement.all(parameters as Record<string, string | number | null>);
-    },
-    async withExclusiveTransactionAsync(
-      operation: (transaction: SQLiteDatabase) => Promise<void>,
-    ) {
-      sqlite.exec("BEGIN EXCLUSIVE");
-      try {
-        await operation(value as unknown as SQLiteDatabase);
-        sqlite.exec("COMMIT");
-      } catch (error) {
-        sqlite.exec("ROLLBACK");
-        throw error;
-      }
-    },
-  };
-  return value as unknown as SQLiteDatabase;
-}
 
 class Session implements RpcReadSession {
   calls: string[] = [];

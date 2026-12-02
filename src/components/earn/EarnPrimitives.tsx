@@ -27,7 +27,7 @@ import {
 } from "../../design/wren";
 import { AssetMark } from "../assets/AssetMark";
 import { WrenButton } from "../WrenButton";
-import { WrenFactRow, WrenLedgerSection, WrenListSection } from "../WrenLedger";
+import { WrenLedgerSection, WrenListSection } from "../WrenLedger";
 import { WrenIcon } from "../WrenIcon";
 import { WrenListRow } from "../WrenListRow";
 import { WrenNotice as SharedWrenNotice } from "../WrenNotice";
@@ -192,26 +192,6 @@ export function EarnAccountSelector({
         }
       />
     </WrenListSection>
-  );
-}
-
-export function EarnFact({
-  label,
-  value,
-  mono = false,
-  selectable = false,
-}: {
-  readonly label: string;
-  readonly value: ReactNode;
-  readonly mono?: boolean;
-  readonly selectable?: boolean;
-}) {
-  return (
-    <WrenFactRow
-      label={label}
-      value={value}
-      valueRole={mono || selectable ? "technical" : "text"}
-    />
   );
 }
 

@@ -39,46 +39,7 @@ import {
   saveAssetPriceObservations,
 } from "./assetPriceObservations";
 import { deleteCustomEvmChain, saveEvmChainConfig } from "./chains";
-
-function adapter(database: DatabaseSync): SQLiteDatabase {
-  const sqlite = {
-    async execAsync(sql: string) {
-      database.exec(sql);
-    },
-    async runAsync(sql: string, parameters?: unknown) {
-      const statement = database.prepare(sql);
-      return parameters === undefined
-        ? statement.run()
-        : statement.run(parameters as Record<string, string | number | null>);
-    },
-    async getFirstAsync(sql: string, parameters?: unknown) {
-      const statement = database.prepare(sql);
-      return parameters === undefined
-        ? statement.get()
-        : statement.get(parameters as Record<string, string | number | null>);
-    },
-    async getAllAsync(sql: string, parameters?: unknown) {
-      const statement = database.prepare(sql);
-      if (Array.isArray(parameters)) return statement.all(...parameters);
-      return parameters === undefined
-        ? statement.all()
-        : statement.all(parameters as Record<string, string | number | null>);
-    },
-    async withExclusiveTransactionAsync(
-      operation: (transaction: SQLiteDatabase) => Promise<void>,
-    ) {
-      database.exec("BEGIN EXCLUSIVE");
-      try {
-        await operation(sqlite as unknown as SQLiteDatabase);
-        database.exec("COMMIT");
-      } catch (error) {
-        database.exec("ROLLBACK");
-        throw error;
-      }
-    },
-  };
-  return sqlite as unknown as SQLiteDatabase;
-}
+import { sqliteAdapter as adapter } from "./testing/sqliteAdapter";
 
 async function openDatabase(context: TestContext) {
   const native = new DatabaseSync(":memory:");

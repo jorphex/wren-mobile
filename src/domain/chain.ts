@@ -129,8 +129,6 @@ export function canonicalizeEip155ChainId(value: unknown): Eip155ChainId {
   return value as Eip155ChainId;
 }
 
-export const canonicalizeEvmChainId = canonicalizeEip155ChainId;
-
 export function isCanonicalEip155ChainId(
   value: unknown,
 ): value is Eip155ChainId {

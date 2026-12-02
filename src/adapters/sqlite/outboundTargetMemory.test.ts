@@ -1,55 +1,15 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import type { SQLiteDatabase } from "expo-sqlite";
-
 import { migratePublicDatabase } from "./migrations";
 import {
   hasSubmittedOutboundTarget,
   rememberSubmittedOutboundTarget,
 } from "./outboundTargetMemory";
+import { sqliteAdapter as adapter } from "./testing/sqliteAdapter";
 
 const ACCOUNT = `local:${"1".repeat(32)}:0x000000000000000000000000000000000000dead`;
 const TARGET = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045";
-
-function adapter(sqlite: DatabaseSync): SQLiteDatabase {
-  const value = {
-    async execAsync(sql: string) {
-      sqlite.exec(sql);
-    },
-    async runAsync(sql: string, parameters?: unknown) {
-      const statement = sqlite.prepare(sql);
-      return parameters === undefined
-        ? statement.run()
-        : statement.run(parameters as Record<string, string | number | null>);
-    },
-    async getFirstAsync(sql: string, parameters?: unknown) {
-      const statement = sqlite.prepare(sql);
-      return parameters === undefined
-        ? statement.get()
-        : statement.get(parameters as Record<string, string | number | null>);
-    },
-    async getAllAsync(sql: string, parameters?: unknown) {
-      const statement = sqlite.prepare(sql);
-      return parameters === undefined
-        ? statement.all()
-        : statement.all(parameters as Record<string, string | number | null>);
-    },
-    async withExclusiveTransactionAsync(
-      operation: (transaction: SQLiteDatabase) => Promise<void>,
-    ) {
-      sqlite.exec("BEGIN EXCLUSIVE");
-      try {
-        await operation(value as unknown as SQLiteDatabase);
-        sqlite.exec("COMMIT");
-      } catch (error) {
-        sqlite.exec("ROLLBACK");
-        throw error;
-      }
-    },
-  };
-  return value as unknown as SQLiteDatabase;
-}
 
 test("outbound target memory is absent until submitted settlement and stores no plaintext target", async () => {
   const sqlite = new DatabaseSync(":memory:");

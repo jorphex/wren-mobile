@@ -29,6 +29,7 @@ import {
   type SweepNativeContinuationPort,
   type SweepNativeCallReviewRequest,
 } from "./sweepExecution";
+import { sqliteAdapter as adapter } from "../adapters/sqlite/testing/sqliteAdapter";
 
 const SIGNER = new Wallet(
   "0xac0974bec39a17e36c1d19d4a2e9eb0ce3606eb48b7c4d8f7e53f3d6c92c6f12",
@@ -38,45 +39,6 @@ const TOKEN = "0x00000000000000000000000000000000000000A1";
 const CONFIG = `0x${"a".repeat(64)}` as const;
 const SWEEP_ID = `sweep:${"1".repeat(32)}` as const;
 const SESSION_ID = "00000000-0000-4000-8000-000000000000";
-
-function adapter(sqlite: DatabaseSync): SQLiteDatabase {
-  const value = {
-    async execAsync(sql: string) {
-      sqlite.exec(sql);
-    },
-    async runAsync(sql: string, parameters?: unknown) {
-      const statement = sqlite.prepare(sql);
-      return parameters === undefined
-        ? statement.run()
-        : statement.run(parameters as Record<string, string | number | null>);
-    },
-    async getFirstAsync(sql: string, parameters?: unknown) {
-      const statement = sqlite.prepare(sql);
-      return parameters === undefined
-        ? statement.get()
-        : statement.get(parameters as Record<string, string | number | null>);
-    },
-    async getAllAsync(sql: string, parameters?: unknown) {
-      const statement = sqlite.prepare(sql);
-      return parameters === undefined
-        ? statement.all()
-        : statement.all(parameters as Record<string, string | number | null>);
-    },
-    async withExclusiveTransactionAsync(
-      operation: (transaction: SQLiteDatabase) => Promise<void>,
-    ) {
-      sqlite.exec("BEGIN EXCLUSIVE");
-      try {
-        await operation(value as unknown as SQLiteDatabase);
-        sqlite.exec("COMMIT");
-      } catch (error) {
-        sqlite.exec("ROLLBACK");
-        throw error;
-      }
-    },
-  };
-  return value as unknown as SQLiteDatabase;
-}
 
 function evidence(): SweepEvidence {
   return createSweepEvidence({

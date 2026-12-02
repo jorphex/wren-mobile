@@ -15,7 +15,6 @@ import {
   readTransactionNotificationPreference,
 } from "./transactionNotificationPreference";
 import {
-  createWrenMobileSettingsRestoreRequest,
   revalidateWrenMobileSettingsExportSettings,
   revalidateWrenMobileSettingsRestoreRequest,
   revalidateWrenMobileSettingsRestoreTarget,
@@ -438,13 +437,4 @@ export async function applyWrenMobileSettingsBackupRestore(
     }
   }
   return result;
-}
-
-/** Convenience for integrations that already hold archive + target facts. */
-export function createWrenMobileSettingsBackupRestoreRequest(
-  archive: unknown,
-  target: unknown,
-  mode: unknown,
-): WrenMobileSettingsRestoreRequest {
-  return createWrenMobileSettingsRestoreRequest(archive, target, mode);
 }

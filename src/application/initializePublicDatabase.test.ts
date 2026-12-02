@@ -30,45 +30,7 @@ import {
 } from "../adapters/sqlite/transactionOperations";
 import { deriveEarnWorkflowStep } from "../domain/earnWorkflow";
 import { initializePublicDatabase } from "./initializePublicDatabase";
-
-function sqliteAdapter(database: DatabaseSync): SQLiteDatabase {
-  const adapter = {
-    async execAsync(sql: string) {
-      database.exec(sql);
-    },
-    async runAsync(sql: string, parameters?: unknown) {
-      const statement = database.prepare(sql);
-      return parameters === undefined
-        ? statement.run()
-        : statement.run(parameters as Record<string, string | number | null>);
-    },
-    async getFirstAsync(sql: string, parameters?: unknown) {
-      const statement = database.prepare(sql);
-      return parameters === undefined
-        ? statement.get()
-        : statement.get(parameters as Record<string, string | number | null>);
-    },
-    async getAllAsync(sql: string, parameters?: unknown) {
-      const statement = database.prepare(sql);
-      return parameters === undefined
-        ? statement.all()
-        : statement.all(parameters as Record<string, string | number | null>);
-    },
-    async withExclusiveTransactionAsync(
-      operation: (transaction: SQLiteDatabase) => Promise<void>,
-    ) {
-      database.exec("BEGIN EXCLUSIVE");
-      try {
-        await operation(adapter as unknown as SQLiteDatabase);
-        database.exec("COMMIT");
-      } catch (error) {
-        database.exec("ROLLBACK");
-        throw error;
-      }
-    },
-  };
-  return adapter as unknown as SQLiteDatabase;
-}
+import { sqliteAdapter } from "../adapters/sqlite/testing/sqliteAdapter";
 
 const signer = new Wallet(
   "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",

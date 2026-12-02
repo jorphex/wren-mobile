@@ -17,50 +17,12 @@ import {
   MAX_PENDING_CUSTOM_ERC20_ADMISSIONS,
   type CustomErc20AdmissionDependencies,
 } from "./customErc20Admission";
+import { sqliteAdapter } from "../adapters/sqlite/testing/sqliteAdapter";
 
 const chain = DEFAULT_EVM_CHAINS[0]!;
 const contractAddress = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
 const blockHash = `0x${"11".repeat(32)}`;
 const NOW = 1_700_000_000_000;
-
-function sqliteAdapter(database: DatabaseSync): SQLiteDatabase {
-  const adapter = {
-    async execAsync(sql: string) {
-      database.exec(sql);
-    },
-    async runAsync(sql: string, parameters?: unknown) {
-      const statement = database.prepare(sql);
-      return parameters === undefined
-        ? statement.run()
-        : statement.run(parameters as Record<string, string | number | null>);
-    },
-    async getFirstAsync(sql: string, parameters?: unknown) {
-      const statement = database.prepare(sql);
-      return parameters === undefined
-        ? statement.get()
-        : statement.get(parameters as Record<string, string | number | null>);
-    },
-    async getAllAsync(sql: string, parameters?: unknown) {
-      const statement = database.prepare(sql);
-      return parameters === undefined
-        ? statement.all()
-        : statement.all(parameters as Record<string, string | number | null>);
-    },
-    async withExclusiveTransactionAsync(
-      operation: (transaction: SQLiteDatabase) => Promise<void>,
-    ) {
-      database.exec("BEGIN EXCLUSIVE");
-      try {
-        await operation(adapter as unknown as SQLiteDatabase);
-        database.exec("COMMIT");
-      } catch (error) {
-        database.exec("ROLLBACK");
-        throw error;
-      }
-    },
-  };
-  return adapter as unknown as SQLiteDatabase;
-}
 
 async function database(): Promise<{
   raw: DatabaseSync;

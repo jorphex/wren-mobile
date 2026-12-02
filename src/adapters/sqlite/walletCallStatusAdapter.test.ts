@@ -2,50 +2,10 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
-import type { SQLiteDatabase } from "expo-sqlite";
-
 import { migratePublicDatabase } from "./migrations";
 import { readWalletCallOperationStatus } from "./walletCallOperations";
 import { createSqliteWalletCallStatusAdapter } from "./walletCallStatusAdapter";
-
-function sqlite(database: DatabaseSync): SQLiteDatabase {
-  const value = {
-    async execAsync(sql: string) {
-      database.exec(sql);
-    },
-    async runAsync(sql: string, parameters?: unknown) {
-      const statement = database.prepare(sql);
-      return parameters === undefined
-        ? statement.run()
-        : statement.run(parameters as Record<string, string | number | null>);
-    },
-    async getFirstAsync(sql: string, parameters?: unknown) {
-      const statement = database.prepare(sql);
-      return parameters === undefined
-        ? statement.get()
-        : statement.get(parameters as Record<string, string | number | null>);
-    },
-    async getAllAsync(sql: string, parameters?: unknown) {
-      const statement = database.prepare(sql);
-      return parameters === undefined
-        ? statement.all()
-        : statement.all(parameters as Record<string, string | number | null>);
-    },
-    async withExclusiveTransactionAsync(
-      operation: (transaction: SQLiteDatabase) => Promise<void>,
-    ) {
-      database.exec("BEGIN EXCLUSIVE");
-      try {
-        await operation(value as unknown as SQLiteDatabase);
-        database.exec("COMMIT");
-      } catch (error) {
-        database.exec("ROLLBACK");
-        throw error;
-      }
-    },
-  };
-  return value as unknown as SQLiteDatabase;
-}
+import { sqliteAdapter as sqlite } from "./testing/sqliteAdapter";
 
 test("SQLite wallet-call adapter admits pending and settles only off-chain failure", async () => {
   const source = new DatabaseSync(":memory:");

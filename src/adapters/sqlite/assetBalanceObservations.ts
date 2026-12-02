@@ -3,7 +3,7 @@ import type { SQLiteDatabase } from "expo-sqlite";
 import { computeRpcConfigFingerprint } from "../rpc/router";
 import { createErc20BalanceSnapshot } from "../../domain/asset";
 import { createNativeBalanceSnapshot } from "../../domain/balance";
-import { nativeAssetId } from "../../domain/nativeAssetPrice";
+import { nativeAssetId } from "../../domain/nativeAssetId";
 import {
   assetPortfolioTokenDefinition,
   type AssetPortfolioAuthority,

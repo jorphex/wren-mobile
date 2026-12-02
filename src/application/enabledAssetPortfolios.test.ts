@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { describe, test } from "node:test";
 
-import type { SQLiteDatabase } from "expo-sqlite";
 import { getAddress, toBeHex } from "ethers";
 
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
@@ -28,6 +27,7 @@ import {
   createEnabledAssetPortfoliosReader,
   EnabledAssetPortfoliosError,
 } from "./enabledAssetPortfolios";
+import { sqliteAdapter } from "../adapters/sqlite/testing/sqliteAdapter";
 
 const NOW = 1_787_116_000_000;
 const HASH = `0x${"ab".repeat(32)}` as const;
@@ -39,45 +39,6 @@ const base = createEvmChain({
 const account = createWatchOnlyAccount(
   "0x1111111111111111111111111111111111111111",
 );
-
-function sqliteAdapter(database: DatabaseSync): SQLiteDatabase {
-  const adapter = {
-    async execAsync(sql: string) {
-      database.exec(sql);
-    },
-    async runAsync(sql: string, parameters?: unknown) {
-      const statement = database.prepare(sql);
-      return parameters === undefined
-        ? statement.run()
-        : statement.run(parameters as Record<string, string | number | null>);
-    },
-    async getFirstAsync(sql: string, parameters?: unknown) {
-      const statement = database.prepare(sql);
-      return parameters === undefined
-        ? statement.get()
-        : statement.get(parameters as Record<string, string | number | null>);
-    },
-    async getAllAsync(sql: string, parameters?: unknown) {
-      const statement = database.prepare(sql);
-      return parameters === undefined
-        ? statement.all()
-        : statement.all(parameters as Record<string, string | number | null>);
-    },
-    async withExclusiveTransactionAsync(
-      operation: (transaction: SQLiteDatabase) => Promise<void>,
-    ) {
-      database.exec("BEGIN EXCLUSIVE");
-      try {
-        await operation(adapter as unknown as SQLiteDatabase);
-        database.exec("COMMIT");
-      } catch (error) {
-        database.exec("ROLLBACK");
-        throw error;
-      }
-    },
-  };
-  return adapter as unknown as SQLiteDatabase;
-}
 
 function observation(chain: EvmChainConfig, index: number) {
   const contractAddress = getAddress(toBeHex(index, 20));

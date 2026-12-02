@@ -2,43 +2,12 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 
-import type { SQLiteDatabase } from "expo-sqlite";
-
 import {
   readAppPrivacyCoverPreference,
   setAppPrivacyCoverPreference,
   subscribeToAppPrivacyCoverPreference,
 } from "./appPrivacyCoverPreferences";
-
-function sqliteAdapter(database: DatabaseSync): SQLiteDatabase {
-  const adapter = {
-    async getAllAsync(sql: string, parameters?: unknown) {
-      const statement = database.prepare(sql);
-      return parameters === undefined
-        ? statement.all()
-        : statement.all(parameters as Record<string, string | number | null>);
-    },
-    async runAsync(sql: string, parameters?: unknown) {
-      const statement = database.prepare(sql);
-      return parameters === undefined
-        ? statement.run()
-        : statement.run(parameters as Record<string, string | number | null>);
-    },
-    async withExclusiveTransactionAsync(
-      operation: (transaction: SQLiteDatabase) => Promise<void>,
-    ) {
-      database.exec("BEGIN EXCLUSIVE");
-      try {
-        await operation(adapter as unknown as SQLiteDatabase);
-        database.exec("COMMIT");
-      } catch (error) {
-        database.exec("ROLLBACK");
-        throw error;
-      }
-    },
-  };
-  return adapter as unknown as SQLiteDatabase;
-}
+import { sqliteAdapter } from "./testing/sqliteAdapter";
 
 test("persists only the singleton cover preference and signals committed changes", async () => {
   const native = new DatabaseSync(":memory:");
@@ -60,7 +29,16 @@ test("persists only the singleton cover preference and signals committed changes
   assert.equal(await setAppPrivacyCoverPreference(database, "off"), "off");
   unsubscribe();
   assert.equal(calls, 2);
-  await assert.rejects(() => setAppPrivacyCoverPreference(database, "always"));
+  for (const value of [
+    "always",
+    undefined,
+    true,
+    "hidden",
+    "ON",
+    { preference: "on" },
+  ]) {
+    await assert.rejects(() => setAppPrivacyCoverPreference(database, value));
+  }
   native.close();
 });
 

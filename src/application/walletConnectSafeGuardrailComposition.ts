@@ -13,7 +13,7 @@ import {
   type Eip155ChainId,
   type EvmChainConfig,
 } from "../domain/chain";
-import { nativeAssetId } from "../domain/nativeAssetPrice";
+import { nativeAssetId } from "../domain/nativeAssetId";
 import type { WalletConnectAddEthereumChainRequest } from "../domain/walletConnectSafeMethods";
 import { retireSigningProfile } from "../adapters/nativeVault/signingProfiles";
 import { nativeAuthorityCoordinator } from "./nativeSecretAccounts";

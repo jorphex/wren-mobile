@@ -6,8 +6,6 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { Transaction, Wallet } from "ethers";
-import type { SQLiteDatabase } from "expo-sqlite";
-
 import {
   computeRpcConfigFingerprint,
   RpcAdapterError,
@@ -31,6 +29,7 @@ import {
   SweepRuntimeError,
   type SweepRuntimeNativeReviewPort,
 } from "./sweepRuntime.native";
+import { sqliteAdapter } from "../adapters/sqlite/testing/sqliteAdapter";
 
 const SIGNER = new Wallet(
   "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
@@ -41,45 +40,6 @@ const ANCHOR_HASH = `0x${"2".repeat(64)}` as const;
 const SIMULATION_HASH = `0x${"3".repeat(64)}` as const;
 const SWEEP_ID = `sweep:${"4".repeat(32)}` as const;
 const SESSION_ID = "00000000-0000-4000-8000-000000000000";
-
-function sqliteAdapter(sqlite: DatabaseSync): SQLiteDatabase {
-  const adapter = {
-    async execAsync(sql: string) {
-      sqlite.exec(sql);
-    },
-    async runAsync(sql: string, parameters?: unknown) {
-      const statement = sqlite.prepare(sql);
-      return parameters === undefined
-        ? statement.run()
-        : statement.run(parameters as Record<string, string | number | null>);
-    },
-    async getFirstAsync(sql: string, parameters?: unknown) {
-      const statement = sqlite.prepare(sql);
-      return parameters === undefined
-        ? statement.get()
-        : statement.get(parameters as Record<string, string | number | null>);
-    },
-    async getAllAsync(sql: string, parameters?: unknown) {
-      const statement = sqlite.prepare(sql);
-      return parameters === undefined
-        ? statement.all()
-        : statement.all(parameters as Record<string, string | number | null>);
-    },
-    async withExclusiveTransactionAsync(
-      operation: (transaction: SQLiteDatabase) => Promise<void>,
-    ) {
-      sqlite.exec("BEGIN EXCLUSIVE");
-      try {
-        await operation(adapter as unknown as SQLiteDatabase);
-        sqlite.exec("COMMIT");
-      } catch (error) {
-        sqlite.exec("ROLLBACK");
-        throw error;
-      }
-    },
-  };
-  return adapter as unknown as SQLiteDatabase;
-}
 
 async function fixture(sqlite = new DatabaseSync(":memory:")) {
   const database = sqliteAdapter(sqlite);

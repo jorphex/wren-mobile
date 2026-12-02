@@ -8,6 +8,7 @@ import {
   createEvmNativeCurrency,
   DEFAULT_EVM_CHAINS,
 } from "./chain";
+import { nativeAssetId } from "./nativeAssetId";
 
 const validInput = () => ({
   id: "eip155:1",
@@ -23,6 +24,10 @@ const validInput = () => ({
 describe("EVM chain configuration", () => {
   test("accepts only canonical, non-zero uint256 CAIP-2 EIP-155 identifiers", () => {
     assert.equal(canonicalizeEip155ChainId("eip155:1"), "eip155:1");
+    assert.equal(nativeAssetId("eip155:42161"), "eip155:42161/native");
+    assert.throws(() => nativeAssetId(`eip155:${"1".repeat(58)}`), {
+      name: "NativeAssetPriceValidationError",
+    });
     assert.equal(
       canonicalizeEip155ChainId(`eip155:${(1n << 256n) - 1n}`),
       `eip155:${(1n << 256n) - 1n}`,

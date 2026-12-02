@@ -93,24 +93,34 @@ export function retainEligiblePriceChains(
   chains: readonly BatchedAssetPortfolioPriceChain[],
   deferPoolPrices = false,
 ): readonly BatchedAssetPortfolioPriceChain[] {
-  return chains.map((chain) => ({
-    ...chain,
-    assets: chain.assets.map((asset) => {
-      if (asset.phase !== "observed") return asset;
-      const { assetId, kind, entry } = asset;
-      if (!canRetainPortfolioPrice(chain.chainId, entry)) {
-        return { assetId, kind, phase: "unavailable" };
-      }
+  let changed: BatchedAssetPortfolioPriceChain[] | undefined;
+  for (let chainIndex = 0; chainIndex < chains.length; chainIndex++) {
+    const chain = chains[chainIndex]!;
+    let assets: AssetPriceEvidence[] | undefined;
+    for (let assetIndex = 0; assetIndex < chain.assets.length; assetIndex++) {
+      const asset = chain.assets[assetIndex]!;
       if (
-        deferPoolPrices &&
-        entry.phase === "priced" &&
-        entry.source === "geckoterminal"
+        asset.phase !== "observed" ||
+        asset.entry.phase !== "priced" ||
+        asset.entry.source !== "geckoterminal"
       ) {
-        return { assetId, kind, phase: "pending" };
+        continue;
       }
-      return asset;
-    }),
-  }));
+      const eligible = canRetainPortfolioPrice(chain.chainId, asset.entry);
+      if (eligible && !deferPoolPrices) continue;
+      assets ??= [...chain.assets];
+      assets[assetIndex] = {
+        assetId: asset.assetId,
+        kind: asset.kind,
+        phase: eligible ? "pending" : "unavailable",
+      };
+    }
+    if (assets) {
+      changed ??= [...chains];
+      changed[chainIndex] = { ...chain, assets };
+    }
+  }
+  return changed ?? chains;
 }
 
 /** Combines disk and in-memory quotes for the same selected-network request. */
