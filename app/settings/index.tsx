@@ -98,8 +98,9 @@ export default function SettingsScreen() {
             {recentRecipients.error}
           </Text>
         ) : null}
-      </WrenListSection>
-      <WrenListSection title="External services">
+        <Text accessibilityRole="header" style={styles.privacyGroupHeading}>
+          External services
+        </Text>
         {services ? (
           <>
             <WrenSwitch
@@ -207,6 +208,12 @@ export default function SettingsScreen() {
 }
 
 const styles = StyleSheet.create({
+  privacyGroupHeading: {
+    ...wrenTextStyles.caption,
+    color: wrenColors.textSecondary,
+    paddingHorizontal: wrenSpace[3],
+    paddingVertical: wrenSpace[2],
+  },
   value: { ...wrenTextStyles.small, color: wrenColors.textMuted },
   error: {
     ...wrenTextStyles.small,

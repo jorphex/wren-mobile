@@ -221,9 +221,9 @@ change on-chain assets, balance evidence, transaction admission, or signing auth
 
 ### External services
 
-**Settings → External services** pauses optional USD price and Yearn catalog requests. Both
-services default on. Pausing them together preserves the individual choices. A pause also
-cancels active requests and scheduled price refreshes.
+**Settings → Privacy → External services** pauses optional USD price and Yearn catalog
+requests. Both services default on. Pausing them together preserves the individual choices.
+A pause also cancels active requests and scheduled price refreshes.
 
 Wallet and Assets omit USD quotes while prices are paused. Earn shows the local catalog and
 uses the configured RPC for positions and eligible actions. These switches are stored on this
