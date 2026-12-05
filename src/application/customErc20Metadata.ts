@@ -1,3 +1,4 @@
+import { safeCancel, safeClose } from "./rpcLifecycle";
 import {
   getAddress,
   getBytes,
@@ -225,22 +226,6 @@ function readTime(nowMs: () => number): number {
     fail("invalid-clock");
   }
   return value;
-}
-
-function safeClose(session: RpcReadSession | undefined): void {
-  try {
-    session?.close();
-  } catch {
-    // Cleanup cannot alter public evidence or disclose adapter failures.
-  }
-}
-
-function safeCancel(rpc: RpcPort): void {
-  try {
-    rpc.cancelPending();
-  } catch {
-    // Cleanup cannot alter public evidence or disclose adapter failures.
-  }
 }
 
 function assertNotCancelled(signal: AbortSignal | undefined): void {

@@ -1,8 +1,3 @@
-import type { Eip712Review } from "../domain/eip712";
-import {
-  recognizeEip712Authority,
-  type Eip712AuthorityRecognition,
-} from "../domain/eip712Authority";
 import {
   createDappGuardrailIntent,
   createDappGuardrailScope,
@@ -507,27 +502,3 @@ export function createSessionGuardrailApplication(
 export type SessionGuardrailApplication = ReturnType<
   typeof createSessionGuardrailApplication
 >;
-
-export interface Eip712V4AuthorityPresentation {
-  readonly version: "V4";
-  readonly displayOnly: true;
-  readonly authorizesSigning: false;
-  readonly recognition: Eip712AuthorityRecognition;
-}
-
-/**
- * Adds exact recognizer facts to an already-admitted V4 review. It neither
- * changes signed bytes nor advertises/creates a signing capability. V3 is
- * intentionally absent from this V4-only presentation combiner.
- */
-export function presentEip712V4AuthorityRecognition(
-  review: Eip712Review,
-  nowSeconds: number,
-): Eip712V4AuthorityPresentation {
-  return Object.freeze({
-    version: "V4",
-    displayOnly: true,
-    authorizesSigning: false,
-    recognition: recognizeEip712Authority(review, nowSeconds),
-  });
-}

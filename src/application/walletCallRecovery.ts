@@ -1,6 +1,7 @@
 import type { SQLiteDatabase } from "expo-sqlite";
 
 import { computeRpcConfigFingerprint, RpcRouter } from "../adapters/rpc/router";
+import { safeClose } from "./rpcLifecycle";
 import {
   listWalletCallReconciliationCandidates,
   reconcileWalletCallOperation,
@@ -92,14 +93,6 @@ function anchoredBlock(value: unknown, expected: WalletCallReceipt): boolean {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const row = value as Record<string, unknown>;
   return row.number === expected.blockNumber && row.hash === expected.blockHash;
-}
-
-function safeClose(session: RpcReadSession | undefined) {
-  try {
-    session?.close();
-  } catch {
-    /* cancellation is best effort */
-  }
 }
 
 const activeBundles = new Set<string>();

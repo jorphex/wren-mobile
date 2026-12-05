@@ -131,33 +131,6 @@ export async function convergeNativeMaxPreflight(
   throw new NativeMaxAuthorityError("not-converged");
 }
 
-/** Rebuilds ordinary preflight and rejects a quote whose exact Max changed. */
-export async function revalidateNativeMaxForPreflight(
-  database: SQLiteDatabase,
-  rpc: RpcPort,
-  quote: NativeMaxQuote,
-  recipient: ResolvedSendRecipient,
-  nowMs: () => number = Date.now,
-): Promise<NativeTransferPreflight> {
-  return revalidateNativeMaxQuote(quote, recipient, nowMs, async () => {
-    let preflight: NativeTransferPreflight;
-    try {
-      preflight = await buildNativeTransferPreflight(
-        database,
-        rpc,
-        request(quote.signerId, recipient, quote.amountBaseUnits),
-        nowMs,
-      );
-      return Object.freeze({
-        quote: createNativeMaxQuote(preflight),
-        preflight,
-      });
-    } catch {
-      throw new NativeMaxAuthorityError("stale");
-    }
-  });
-}
-
 /** Exact quote binding seam; tests can exercise expiry and authority drift. */
 export async function revalidateNativeMaxQuote(
   quote: NativeMaxQuote,

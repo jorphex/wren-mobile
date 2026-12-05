@@ -1,5 +1,6 @@
 import { getAddress, ZeroAddress } from "ethers";
 
+import { isValidUnicode as validUnicode } from "./textSafety";
 import { MAX_WALLET_CALL_STATUS_ID_BYTES } from "./walletCallStatus";
 
 export const MAX_WALLET_CALL_CAPABILITY_CHAINS = 32;
@@ -47,20 +48,6 @@ function exactArray(
     if (error instanceof WalletCallRpcError) throw error;
     fail("invalid-params");
   }
-}
-
-function validUnicode(value: string): boolean {
-  for (let index = 0; index < value.length; index += 1) {
-    const unit = value.charCodeAt(index);
-    if (unit >= 0xd800 && unit <= 0xdbff) {
-      const next = value.charCodeAt(index + 1);
-      if (next < 0xdc00 || next > 0xdfff) return false;
-      index += 1;
-    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
-      return false;
-    }
-  }
-  return true;
 }
 
 export function parseWalletCallStatusParams(candidate: unknown): string {

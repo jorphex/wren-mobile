@@ -1,5 +1,6 @@
 import { getAddress, toUtf8Bytes } from "ethers";
 
+import { isValidUnicode } from "./textSafety";
 import type { Eip712Field, Eip712Requester, Eip712SignedData } from "./eip712";
 import {
   MAX_EIP712_FIELDS_PER_TYPE,
@@ -104,20 +105,6 @@ export class Eip712V3CompatibilityError extends Error {
 
 function fail(code: Eip712V3CompatibilityFailureCode): never {
   throw new Eip712V3CompatibilityError(code);
-}
-
-function isValidUnicode(value: string) {
-  for (let index = 0; index < value.length; index += 1) {
-    const unit = value.charCodeAt(index);
-    if (unit >= 0xd800 && unit <= 0xdbff) {
-      const low = value.charCodeAt(index + 1);
-      if (!(low >= 0xdc00 && low <= 0xdfff)) return false;
-      index += 1;
-    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
-      return false;
-    }
-  }
-  return true;
 }
 
 function bytes(value: string, code: Eip712V3CompatibilityFailureCode) {

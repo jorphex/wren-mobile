@@ -1,4 +1,5 @@
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
+import { safeCancel, safeClose } from "./rpcLifecycle";
 import type { Account } from "../domain/account";
 import {
   createErc20BalanceSnapshot,
@@ -51,22 +52,6 @@ function calldata(address: string): `0x${string}` {
   return `0x${BALANCE_OF_SELECTOR}${"0".repeat(24)}${address
     .slice(2)
     .toLowerCase()}`;
-}
-
-function safeClose(session: RpcReadSession | undefined): void {
-  try {
-    session?.close();
-  } catch {
-    // Cleanup does not change public evidence.
-  }
-}
-
-function safeCancel(rpc: RpcPort): void {
-  try {
-    rpc.cancelPending();
-  } catch {
-    // Cleanup does not change public evidence.
-  }
 }
 
 function readTime(nowMs: () => number): number {

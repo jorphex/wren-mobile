@@ -1,6 +1,8 @@
+import { createListenerSet } from "../domain/listenerSet";
+
 export type EarnWorkflowListener = () => void;
 
-const listeners = new Set<EarnWorkflowListener>();
+const events = createListenerSet();
 
 /**
  * Process-local wake-up only. Durable workflow/outbox rows remain the sole
@@ -9,16 +11,9 @@ const listeners = new Set<EarnWorkflowListener>();
 export function subscribeToEarnWorkflowChanges(
   listener: EarnWorkflowListener,
 ): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+  return events.subscribe(listener);
 }
 
 export function notifyEarnWorkflowChanged(): void {
-  for (const listener of listeners) {
-    try {
-      listener();
-    } catch {
-      // One mounted recovery observer cannot block another presentation view.
-    }
-  }
+  events.notify();
 }

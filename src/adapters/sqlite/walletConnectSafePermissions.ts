@@ -357,13 +357,6 @@ export async function listWalletConnectSafePermissions(
 }
 
 /** Validates all non-expired stored grants and purges expiry in this transaction. */
-export async function validateWalletConnectSafePermissionsInTransaction(
-  database: SQLiteDatabase,
-  nowSeconds: number,
-): Promise<void> {
-  await listWalletConnectSafePermissionsInTransaction(database, nowSeconds);
-}
-
 export async function readWalletConnectSafePermissionInTransaction(
   database: SQLiteDatabase,
   scope: Pick<DappGuardrailScope, "sessionScope" | "account">,

@@ -1,6 +1,7 @@
+import { hasUnsafeText } from "./textSafety";
+
 const EIP155_CHAIN_ID = /^eip155:([1-9][0-9]*)$/;
 const MAX_EVM_CHAIN_ID = (1n << 256n) - 1n;
-const UNSAFE_TEXT = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
 const ENDPOINT_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
 
 export const MAX_CHAIN_NAME_LENGTH = 128;
@@ -70,23 +71,6 @@ function fail(message: string): never {
 
 function textLength(value: string): number {
   return Array.from(value).length;
-}
-
-function isNoncharacter(codePoint: number): boolean {
-  return (
-    (codePoint >= 0xfdd0 && codePoint <= 0xfdef) ||
-    (codePoint & 0xffff) === 0xfffe ||
-    (codePoint & 0xffff) === 0xffff
-  );
-}
-
-function hasUnsafeText(value: string): boolean {
-  return (
-    UNSAFE_TEXT.test(value) ||
-    Array.from(value).some((character) =>
-      isNoncharacter(character.codePointAt(0) ?? 0),
-    )
-  );
 }
 
 function canonicalizeText(

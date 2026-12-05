@@ -1,6 +1,8 @@
 import { getAddress, toUtf8Bytes, toUtf8String } from "ethers";
 import { SiweMessage } from "siwe";
 
+import { isValidUnicode } from "./textSafety";
+
 /** A review must be short-lived enough that a stale approval cannot be reused. */
 export const MAX_PERSONAL_SIGN_TTL_SECONDS = 15 * 60;
 /** Limits the signed payload and the amount of untrusted content a review can render. */
@@ -101,20 +103,6 @@ export class PersonalSignReviewError extends Error {
 
 function fail(code: PersonalSignReviewFailureCode): never {
   throw new PersonalSignReviewError(code);
-}
-
-function isValidUnicode(value: string) {
-  for (let index = 0; index < value.length; index += 1) {
-    const unit = value.charCodeAt(index);
-    if (unit >= 0xd800 && unit <= 0xdbff) {
-      const next = value.charCodeAt(index + 1);
-      if (!(next >= 0xdc00 && next <= 0xdfff)) return false;
-      index += 1;
-    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
-      return false;
-    }
-  }
-  return true;
 }
 
 function canonicalChainId(value: string) {

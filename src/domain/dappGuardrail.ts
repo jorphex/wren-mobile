@@ -551,14 +551,3 @@ export function reviewDappGuardrail(
   };
   return deepFreeze(result) as DappGuardrailDecision;
 }
-
-/** Re-evaluation must exactly match the previously acknowledged evidence. */
-export function isDappGuardrailReviewStable(
-  expected: Pick<DappGuardrailDecision, "mode" | "fingerprint">,
-  current: DappGuardrailDecision,
-) {
-  return (
-    expected.mode === current.mode &&
-    expected.fingerprint === current.fingerprint
-  );
-}

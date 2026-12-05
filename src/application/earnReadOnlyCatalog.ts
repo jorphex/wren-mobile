@@ -5,7 +5,6 @@ import {
   type EarnCatalogDefinition,
   type EarnVariantId,
 } from "../domain/earn";
-import type { EarnVaultPositionSnapshot } from "../domain/earnPosition";
 import type {
   EarnCatalogMetadataEvidence,
   EarnProductMetadataEvidence,
@@ -49,30 +48,6 @@ export function earnVariantObservation(
     item.metadata.variants.find(({ id }) => id === selected)?.observation ??
     null
   );
-}
-
-export function visibleEarnPositionVariants(
-  snapshot: EarnVaultPositionSnapshot,
-) {
-  return Object.freeze(
-    snapshot.variants.filter(
-      ({ sharesBaseUnits, cooldown }) =>
-        sharesBaseUnits > 0n || (cooldown?.sharesBaseUnits ?? 0n) > 0n,
-    ),
-  );
-}
-
-export function formatEarnDuration(seconds: bigint): string {
-  if (seconds < 0n) throw new Error("Invalid Earn duration");
-  if (seconds % 86_400n === 0n) {
-    const days = seconds / 86_400n;
-    return `${days.toString()} day${days === 1n ? "" : "s"}`;
-  }
-  if (seconds % 3_600n === 0n) {
-    const hours = seconds / 3_600n;
-    return `${hours.toString()} hour${hours === 1n ? "" : "s"}`;
-  }
-  return `${seconds.toString()} seconds`;
 }
 
 export function earnVaultExternalUrls(
@@ -160,41 +135,6 @@ export function createEarnReadOnlyCatalogView(
       : ("unavailable" as const),
     metadataFetchedAtMs: acceptedMetadata?.fetchedAtMs ?? null,
   });
-}
-
-export function formatEarnBaseUnits(
-  value: bigint,
-  decimals: number,
-  maximumFractionDigits = 6,
-): string {
-  if (
-    value < 0n ||
-    !Number.isInteger(decimals) ||
-    decimals < 0 ||
-    decimals > 255 ||
-    !Number.isInteger(maximumFractionDigits) ||
-    maximumFractionDigits < 0 ||
-    maximumFractionDigits > 12
-  ) {
-    throw new Error("Invalid Earn amount");
-  }
-  if (decimals === 0) return value.toString();
-  const scale = 10n ** BigInt(decimals);
-  const whole = value / scale;
-  const fraction = (value % scale).toString().padStart(decimals, "0");
-  const retained = fraction.slice(0, maximumFractionDigits).replace(/0+$/u, "");
-  if (retained.length === 0) {
-    if (value !== 0n && whole === 0n && /[1-9]/u.test(fraction)) {
-      return maximumFractionDigits === 0
-        ? "<1"
-        : `<0.${"0".repeat(Math.max(0, maximumFractionDigits - 1))}1`;
-    }
-    return whole.toString();
-  }
-  const truncated =
-    fraction.slice(maximumFractionDigits).includes("1") ||
-    /[2-9]/u.test(fraction.slice(maximumFractionDigits));
-  return `${truncated ? "~" : ""}${whole}.${retained}`;
 }
 
 export function formatUntrustedEarnPercent(value: number | null): string {

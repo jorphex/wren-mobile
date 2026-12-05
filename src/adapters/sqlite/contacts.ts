@@ -236,11 +236,12 @@ export async function mergeImportedContacts(
     const existingLabels = new Set(
       existing.map((contact) => contact.label.toLocaleLowerCase()),
     );
+    const existingIds = new Set(existing.map((contact) => contact.id));
     const inserted = canonical.filter(
       (contact) =>
         !existingAddresses.has(contactAddressKey(contact.address)) &&
         !existingLabels.has(contact.label.toLocaleLowerCase()) &&
-        !existing.some((other) => other.id === contact.id),
+        !existingIds.has(contact.id),
     );
     if (existing.length + inserted.length > MAX_CONTACTS) {
       throw new Error("Contact import exceeds capacity");
@@ -264,9 +265,10 @@ export async function mergeImportedContacts(
     assertImportAuthority(authority);
     const after = await listContactsInTransaction(transaction);
     assertImportAuthority(authority);
-    const persisted = inserted.map((contact) =>
-      after.find((candidate) => candidate.id === contact.id),
+    const afterById = new Map(
+      after.map((candidate) => [candidate.id, candidate]),
     );
+    const persisted = inserted.map((contact) => afterById.get(contact.id));
     if (
       persisted.some(
         (contact, index) =>

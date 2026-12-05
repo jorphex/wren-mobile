@@ -224,14 +224,8 @@ export function formatBaseUnits(baseUnits: bigint, decimals: number): string {
   }
   if (decimals === 0) return baseUnits.toString();
 
-  const scale = 10n ** BigInt(decimals);
-  const whole = baseUnits / scale;
-  const remainder = baseUnits % scale;
-  if (remainder === 0n) return whole.toString();
-
-  const fraction = remainder
-    .toString()
-    .padStart(decimals, "0")
-    .replace(/0+$/, "");
-  return `${whole}.${fraction}`;
+  const padded = baseUnits.toString().padStart(decimals + 1, "0");
+  const whole = padded.slice(0, -decimals);
+  const fraction = padded.slice(-decimals).replace(/0+$/, "");
+  return fraction.length === 0 ? whole : `${whole}.${fraction}`;
 }

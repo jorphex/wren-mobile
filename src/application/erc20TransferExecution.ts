@@ -1,6 +1,7 @@
 import type { Eip155ChainId } from "../domain/chain";
 import { chainSigningProfile } from "../domain/chainSigningProfiles";
 import type { SQLiteDatabase } from "expo-sqlite";
+import { bindRpcCancellation } from "./rpcLifecycle";
 import { assessOutboundAddresses } from "./addressSafety";
 import type { AddressSafetyHint } from "../domain/addressSafety";
 
@@ -270,28 +271,6 @@ async function tokenBalances(
   } finally {
     session?.close();
   }
-}
-
-/**
- * Production-owned builder seam. The capability is intentionally dormant, so
- * it rejects before reading authority, opening RPC, writing an outbox row, or
- * crossing the native boundary. This keeps WC/generic contract-call requests
- * outside ERC-20 execution intake until native provenance-union admission is
- * complete.
- */
-export async function buildProductionErc20TransferPreflight(
-  database: SQLiteDatabase,
-  rpc: RpcPort,
-  input: Erc20TransferExecutionInput,
-  qualificationBuild = false,
-): Promise<Erc20TransferPreflight> {
-  if (
-    ERC20_TRANSFER_EXECUTION_ENABLED !== true &&
-    qualificationBuild !== true
-  ) {
-    throw new Erc20TransferExecutionError("unavailable");
-  }
-  return buildAdmittedErc20TransferPreflight(database, rpc, input);
 }
 
 /** Testable post-admission builder; production reaches it only through false gate. */
@@ -591,19 +570,6 @@ function executionLifecycle(options: Erc20TransferExecutionOptions): Readonly<{
   } catch {
     throw new Erc20TransferExecutionError("invalid-request");
   }
-}
-
-function bindRpcCancellation(rpc: RpcPort, signal: AbortSignal): () => void {
-  const cancel = () => {
-    try {
-      rpc.cancelPending();
-    } catch {
-      // Cancellation is a fence even if a transport cannot be interrupted.
-    }
-  };
-  signal.addEventListener("abort", cancel, { once: true });
-  if (signal.aborted) cancel();
-  return () => signal.removeEventListener("abort", cancel);
 }
 
 async function awaitNativeResult<T>(

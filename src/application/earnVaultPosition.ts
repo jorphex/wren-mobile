@@ -1,4 +1,5 @@
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
+import { safeCancel, safeClose } from "./rpcLifecycle";
 import type { Account } from "../domain/account";
 import type { EvmChainConfig } from "../domain/chain";
 import { getEarnVariants, getEarnVault } from "../domain/earn";
@@ -66,22 +67,6 @@ function uint256ArgumentCalldata(
 ): `0x${string}` {
   parseEarnPositionUint256Word(word);
   return `0x${selector}${(word as string).slice(2)}`;
-}
-
-function safeClose(session: RpcReadSession | undefined): void {
-  try {
-    session?.close();
-  } catch {
-    // Cleanup does not change public evidence.
-  }
-}
-
-function safeCancel(rpc: RpcPort): void {
-  try {
-    rpc.cancelPending();
-  } catch {
-    // Cleanup does not change public evidence.
-  }
 }
 
 function readTime(nowMs: () => number): number {

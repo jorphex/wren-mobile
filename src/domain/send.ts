@@ -1,10 +1,11 @@
 import { getAddress } from "ethers";
 
 import { createSecretAccount } from "./account";
-import type {
-  EthereumBlockTag,
-  EthereumBlockReference,
-  NativeBalanceSnapshot,
+import {
+  formatBaseUnits,
+  type EthereumBlockTag,
+  type EthereumBlockReference,
+  type NativeBalanceSnapshot,
 } from "./balance";
 import {
   canonicalizeEip155ChainId,
@@ -17,12 +18,12 @@ import {
   MAX_CONTACT_LABEL_LENGTH,
   type ContactId,
 } from "./contact";
+import { hasUnsafeText } from "./textSafety";
 
 const MAX_UINT256 = (1n << 256n) - 1n;
 const MAX_DATE_MILLISECONDS = 8_640_000_000_000_000;
 const MAX_AMOUNT_INPUT_LENGTH = 512;
 const DECIMAL_AMOUNT = /^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/;
-const UNSAFE_TEXT = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 const BLOCK_TAGS = new Set([
   "latest",
@@ -240,23 +241,6 @@ function canonicalText(
   return canonical;
 }
 
-function isNoncharacter(codePoint: number): boolean {
-  return (
-    (codePoint >= 0xfdd0 && codePoint <= 0xfdef) ||
-    (codePoint & 0xffff) === 0xfffe ||
-    (codePoint & 0xffff) === 0xffff
-  );
-}
-
-function hasUnsafeText(value: string): boolean {
-  return (
-    UNSAFE_TEXT.test(value) ||
-    Array.from(value).some((character) =>
-      isNoncharacter(character.codePointAt(0) ?? 0),
-    )
-  );
-}
-
 function canonicalAddress(
   value: unknown,
   code: NativeSendValidationCode,
@@ -325,14 +309,6 @@ export function parseNativeSendAmount(
     if (error instanceof NativeSendValidationError) throw error;
     fail(NATIVE_SEND_VALIDATION.AmountInvalid);
   }
-}
-
-function formatBaseUnits(value: bigint, decimals: number): string {
-  if (decimals === 0) return value.toString();
-  const padded = value.toString().padStart(decimals + 1, "0");
-  const whole = padded.slice(0, -decimals);
-  const fraction = padded.slice(-decimals).replace(/0+$/, "");
-  return fraction.length === 0 ? whole : `${whole}.${fraction}`;
 }
 
 function canonicalSigner(record: Record<string, unknown>) {

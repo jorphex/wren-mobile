@@ -1,22 +1,17 @@
+import { createListenerSet } from "../domain/listenerSet";
+
 export type AccountRegistryListener = () => void;
 
-const listeners = new Set<AccountRegistryListener>();
+const events = createListenerSet();
 
 export function subscribeToAccountRegistry(
   listener: AccountRegistryListener,
 ): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+  return events.subscribe(listener);
 }
 
 export function notifyAccountRegistryChanged(): void {
-  for (const listener of listeners) {
-    try {
-      listener();
-    } catch {
-      // One mounted consumer cannot prevent another from withdrawing stale state.
-    }
-  }
+  events.notify();
 }
 
 /** Holds one presentation refresh until a native action and route transition settle. */

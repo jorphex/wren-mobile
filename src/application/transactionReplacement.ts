@@ -1,12 +1,10 @@
-import { keccak256, toUtf8Bytes, Transaction } from "ethers";
+import { keccak256, Transaction } from "ethers";
 
 import {
   createEip1559ReplacementIntent,
-  editEip1559EnvelopeFees,
   Eip1559EnvelopeError,
   snapshotEip1559Envelope,
   type Eip1559Envelope,
-  type Eip1559FeeEditInput,
   type Eip1559ReplacementIntent,
 } from "../domain/eip1559Envelope";
 import { createSecretAccount } from "../domain/account";
@@ -217,25 +215,6 @@ export interface TransactionReplacementReceiptPort {
     readonly originalTransactionHash: string;
     readonly signal?: AbortSignal;
   }): Promise<TransactionReplacementReceiptRecoveryEvidence>;
-}
-
-export interface TransactionFeeEditPreflightPort {
-  rebuildFeeEdit(input: {
-    readonly original: Eip1559Envelope;
-    readonly signal?: AbortSignal;
-  }): Promise<unknown>;
-}
-
-export interface TransactionFeeEditCommitment {
-  readonly kind: "eip1559-fee-edit-review";
-  readonly semantics: "new-reviewed-commitment";
-  readonly original: Eip1559Envelope;
-  readonly edited: Eip1559Envelope;
-  readonly configFingerprint: string;
-  readonly preflightFingerprint: string;
-  readonly observedAtMs: number;
-  readonly expiresAtMs: number;
-  readonly broadcastable: false;
 }
 
 export type PrepareTransactionReplacementResult =
@@ -1585,73 +1564,6 @@ export async function reconcileTransactionReplacement(
             ? "confirmed-success"
             : "receipted-reverted",
       attempt: stored,
-    });
-  } finally {
-    deadline.dispose();
-  }
-}
-
-/**
- * A fee edit creates a fresh review commitment. It has no native signing or
- * broadcast seam, so callers must route it through a separate reviewed flow.
- */
-export async function prepareTransactionFeeEditReview(
-  preflight: TransactionFeeEditPreflightPort,
-  input: Readonly<{
-    original: Eip1559Envelope;
-    fees: Eip1559FeeEditInput;
-    signal?: AbortSignal;
-  }>,
-): Promise<TransactionFeeEditCommitment> {
-  const deadline = replacementDeadline(input.signal);
-  try {
-    const rebuilt = exact(
-      await boundedPortCall(deadline.signal, (portSignal) =>
-        preflight.rebuildFeeEdit({
-          original: input.original,
-          signal: portSignal,
-        }),
-      ),
-      ["original", "configFingerprint", "observedAtMs", "expiresAtMs"],
-    );
-    if (
-      !rebuilt.original ||
-      typeof rebuilt.original !== "object" ||
-      (rebuilt.original as { readonly fingerprint?: unknown }).fingerprint !==
-        input.original.fingerprint ||
-      typeof rebuilt.configFingerprint !== "string" ||
-      !HASH.test(rebuilt.configFingerprint) ||
-      !Number.isSafeInteger(rebuilt.observedAtMs) ||
-      !Number.isSafeInteger(rebuilt.expiresAtMs) ||
-      (rebuilt.expiresAtMs as number) <= (rebuilt.observedAtMs as number) ||
-      (rebuilt.expiresAtMs as number) - (rebuilt.observedAtMs as number) >
-        60_000
-    ) {
-      throw new TransactionReplacementApplicationError("invalid-port-result");
-    }
-    const edited = editEip1559EnvelopeFees(input.original, input.fees);
-    const preflightFingerprint = keccak256(
-      toUtf8Bytes(
-        [
-          "wren.eip1559-fee-edit-review.v1",
-          input.original.fingerprint,
-          edited.fingerprint,
-          rebuilt.configFingerprint,
-          String(rebuilt.observedAtMs),
-          String(rebuilt.expiresAtMs),
-        ].join("\u0000"),
-      ),
-    );
-    return Object.freeze({
-      kind: "eip1559-fee-edit-review",
-      semantics: "new-reviewed-commitment",
-      original: input.original,
-      edited,
-      configFingerprint: rebuilt.configFingerprint,
-      preflightFingerprint,
-      observedAtMs: rebuilt.observedAtMs as number,
-      expiresAtMs: rebuilt.expiresAtMs as number,
-      broadcastable: false,
     });
   } finally {
     deadline.dispose();

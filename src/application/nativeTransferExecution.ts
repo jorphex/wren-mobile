@@ -1,5 +1,6 @@
 import type { SQLiteDatabase } from "expo-sqlite";
 import { assessOutboundAddresses } from "./addressSafety";
+import { bindRpcCancellation } from "./rpcLifecycle";
 
 import {
   beginTransactionReview,
@@ -143,19 +144,6 @@ function executionLifecycle(options: NativeTransferExecutionOptions): Readonly<{
       options.signal?.removeEventListener("abort", relay);
     },
   });
-}
-
-function bindRpcCancellation(rpc: RpcPort, signal: AbortSignal): () => void {
-  const cancel = () => {
-    try {
-      rpc.cancelPending();
-    } catch {
-      /* The abort fence remains authoritative. */
-    }
-  };
-  signal.addEventListener("abort", cancel, { once: true });
-  if (signal.aborted) cancel();
-  return () => signal.removeEventListener("abort", cancel);
 }
 
 async function awaitNativeResult<T>(

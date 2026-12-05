@@ -8,6 +8,7 @@ import {
 import { getAddress, keccak256, toUtf8Bytes, Transaction } from "ethers";
 
 import { createSecretAccount, type SecretAccount } from "./account";
+import { formatBaseUnits } from "./balance";
 import { canonicalizeEip155ChainId, type Eip155ChainId } from "./chain";
 import { createContact, type ContactId } from "./contact";
 import {
@@ -479,15 +480,6 @@ function multiply(
   const result = left * right;
   if (result > MAX_UINT256) fail(code);
   return result;
-}
-
-function formatBaseUnits(value: bigint, decimals: number): string {
-  if (decimals === 0) return value.toString();
-  const padded = value.toString().padStart(decimals + 1, "0");
-  const fraction = padded.slice(-decimals).replace(/0+$/, "");
-  return fraction
-    ? `${padded.slice(0, -decimals)}.${fraction}`
-    : padded.slice(0, -decimals);
 }
 
 function canonicalAuthority(input: Record<string, unknown>): CanonicalDraft {

@@ -1,6 +1,7 @@
 import type { SQLiteDatabase } from "expo-sqlite";
 
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
+import { safeCancel, safeClose } from "./rpcLifecycle";
 import {
   readEvmChainRegistry,
   readEvmChainRegistryInTransaction,
@@ -102,22 +103,6 @@ function fingerprint(chain: EvmChainConfig): string {
     chainId: chain.id,
     endpoints: chain.rpcEndpoints,
   });
-}
-
-function safeCancel(port: Pick<RpcPort, "cancelPending"> | undefined): void {
-  try {
-    port?.cancelPending();
-  } catch {
-    // Cancellation is cleanup only; authority is decided by persisted state.
-  }
-}
-
-function safeClose(session: RpcReadSession | undefined): void {
-  try {
-    session?.close();
-  } catch {
-    // Session closure is idempotent cleanup only.
-  }
 }
 
 function cancelPorts(ports: CleanupPorts): void {

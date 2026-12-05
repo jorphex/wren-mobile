@@ -10,12 +10,9 @@ import {
   defaultEarnDisplayVariant,
   earnVariantObservation,
   earnVaultExternalUrls,
-  formatEarnDuration,
-  formatEarnBaseUnits,
   formatUntrustedEarnPercent,
   formatUntrustedEarnRisk,
   formatUntrustedEarnUsd,
-  visibleEarnPositionVariants,
 } from "./earnReadOnlyCatalog";
 
 function metadataEvidence(): EarnCatalogMetadataEvidence {
@@ -93,10 +90,7 @@ test("missing chain stays visible without silently enabling it", () => {
   assert.equal(base?.chain, null);
 });
 
-test("amount and untrusted-rate formatting avoids false zeroes", () => {
-  assert.equal(formatEarnBaseUnits(1n, 18), "<0.000001");
-  assert.equal(formatEarnBaseUnits(1_234_567n, 6), "1.234567");
-  assert.equal(formatEarnBaseUnits(1_234_567_890n, 6, 4), "~1234.5678");
+test("untrusted-rate formatting avoids false zeroes", () => {
   assert.equal(formatUntrustedEarnPercent(null), "Unavailable");
   assert.equal(formatUntrustedEarnPercent(0), "0%");
   assert.equal(formatUntrustedEarnPercent(0.12345), "12.35%");
@@ -157,51 +151,8 @@ test("product presentation selects the intended local variant", () => {
   assert.equal(earnVariantObservation(item, "direct")?.name, "direct");
 });
 
-test("position and external-link helpers stay local and exact", () => {
+test("external-link helpers stay local and exact", () => {
   const vault = EARN_CATALOG[0]!;
-  const variants = visibleEarnPositionVariants({
-    kind: "yearn-vault-position",
-    catalogVersion: 2,
-    vaultId: vault.id,
-    chainId: vault.chainId,
-    vaultAddress: vault.address,
-    accountAddress: "0x1111111111111111111111111111111111111111",
-    assetAddress: vault.asset.address,
-    assetBalanceBaseUnits: 0n,
-    variants: [
-      {
-        id: "unlocked",
-        address: vault.address,
-        assetAddress: vault.asset.address,
-        sharesBaseUnits: 0n,
-        assetsBaseUnits: 0n,
-        cooldown: null,
-      },
-      {
-        id: "locked",
-        address: vault.companions![0]!.address,
-        assetAddress: vault.address,
-        sharesBaseUnits: 0n,
-        assetsBaseUnits: 0n,
-        cooldown: {
-          status: "cooling-down",
-          sharesBaseUnits: 1n,
-          cooldownEnd: 1n,
-          windowEnd: 2n,
-          cooldownDuration: 14n * 86_400n,
-          withdrawalWindow: 5n * 86_400n,
-        },
-      },
-    ],
-    hasPosition: true,
-    anchor: { number: 1n, hash: `0x${"11".repeat(32)}` },
-    retrievedAtMs: 1,
-  });
-  assert.deepEqual(
-    variants.map(({ id }) => id),
-    ["locked"],
-  );
-  assert.equal(formatEarnDuration(14n * 86_400n), "14 days");
   assert.deepEqual(earnVaultExternalUrls(vault, DEFAULT_EVM_CHAINS[0]!), {
     yearn: `https://yearn.fi/vaults/1/${vault.address}`,
     explorer: `https://etherscan.io/address/${vault.address}`,

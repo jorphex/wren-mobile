@@ -1,5 +1,6 @@
 import type { SQLiteDatabase } from "expo-sqlite";
 import { Transaction } from "ethers";
+import { safeCancel, safeClose } from "./rpcLifecycle";
 
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
 import {
@@ -99,22 +100,6 @@ interface NetworkObservation {
 
 function fail(code: TransactionActivityObserverErrorCode): never {
   throw new TransactionActivityObserverError(code);
-}
-
-function safeClose(session: RpcReadSession | undefined): void {
-  try {
-    session?.close();
-  } catch {
-    // Cleanup cannot change public evidence.
-  }
-}
-
-function safeCancel(rpc: RpcPort | undefined): void {
-  try {
-    rpc?.cancelPending();
-  } catch {
-    // Cleanup cannot change public evidence.
-  }
 }
 
 function fingerprint(chain: EvmChainConfig): `0x${string}` {

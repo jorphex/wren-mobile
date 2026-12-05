@@ -1,21 +1,14 @@
-type Listener = () => void;
+import { createListenerSet } from "../domain/listenerSet";
 
-const listeners = new Set<Listener>();
+const events = createListenerSet();
 
 /** Signals that local token composition changed; consumers re-read SQLite. */
 export function subscribeToAssetPortfolioRegistry(
-  listener: Listener,
+  listener: () => void,
 ): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+  return events.subscribe(listener);
 }
 
 export function notifyAssetPortfolioRegistryChanged(): void {
-  for (const listener of listeners) {
-    try {
-      listener();
-    } catch {
-      // Registry fan-out cannot turn a committed local token change into a failure.
-    }
-  }
+  events.notify();
 }

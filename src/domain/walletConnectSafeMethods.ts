@@ -42,7 +42,6 @@ export const MAX_WALLETCONNECT_SAFE_PERMISSION_METHOD_HINTS = 16;
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/u;
 const EIP1193_CHAIN = /^0x(?:[1-9a-fA-F][0-9a-fA-F]*)$/u;
-const UINT = /^(?:0|[1-9][0-9]*)$/u;
 const UNSAFE_TEXT = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
 const MAX_UINT256 = (1n << 256n) - 1n;
 const MAX_TEXT = 128;
@@ -563,32 +562,6 @@ export function createWalletConnectSafePermissionGrant(input: {
   });
 }
 
-export function walletConnectSafePermissionMethodOrder(
-  methods: readonly WalletConnectSafePermissionMethod[],
-): readonly WalletConnectSafePermissionMethod[] {
-  return Object.freeze(
-    WALLETCONNECT_SAFE_PERMISSION_METHODS.filter((method) =>
-      methods.includes(method),
-    ),
-  );
-}
-
-export function walletConnectSafePermissionChainsOrder(
-  chains: readonly Eip155ChainId[],
-): readonly Eip155ChainId[] {
-  return Object.freeze(
-    [...chains].sort((left, right) => {
-      const leftNumeric = BigInt(left.slice("eip155:".length));
-      const rightNumeric = BigInt(right.slice("eip155:".length));
-      return leftNumeric < rightNumeric
-        ? -1
-        : leftNumeric > rightNumeric
-          ? 1
-          : 0;
-    }),
-  );
-}
-
 export function walletConnectSafePermissionCovers(
   grant: WalletConnectSafePermissionGrant,
   input: {
@@ -648,13 +621,4 @@ export function isWalletConnectSafePermissionMethod(
   return WALLETCONNECT_SAFE_PERMISSION_METHODS.includes(
     value as WalletConnectSafePermissionMethod,
   );
-}
-
-export function isCanonicalWalletConnectSafeQuantity(value: unknown): boolean {
-  if (typeof value !== "string" || !UINT.test(value)) return false;
-  try {
-    return BigInt(value) <= MAX_UINT256;
-  } catch {
-    return false;
-  }
 }

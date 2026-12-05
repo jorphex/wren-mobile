@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { createEip712Review } from "../domain/eip712";
 import {
   createDappGuardrailScope,
   createDappGuardrailSessionScopeId,
@@ -15,7 +14,6 @@ import type {
 import {
   SessionGuardrailAdmissionError,
   createSessionGuardrailApplication,
-  presentEip712V4AuthorityRecognition,
 } from "./sessionGuardrails";
 
 const topic = "a".repeat(64);
@@ -170,56 +168,6 @@ describe("session guardrail application integration", () => {
           error.jsonRpcCode === 4100,
       );
     }
-
-    const review = createEip712Review(
-      {
-        identity: `${topic}:1`,
-        chainId: "eip155:1",
-        selectedAddress: account,
-        params: [
-          account,
-          JSON.stringify({
-            types: {
-              EIP712Domain: [
-                { name: "name", type: "string" },
-                { name: "version", type: "string" },
-                { name: "chainId", type: "uint256" },
-                { name: "verifyingContract", type: "address" },
-              ],
-              Permit: [
-                { name: "owner", type: "address" },
-                { name: "spender", type: "address" },
-                { name: "value", type: "uint256" },
-                { name: "nonce", type: "uint256" },
-                { name: "deadline", type: "uint256" },
-              ],
-            },
-            primaryType: "Permit",
-            domain: {
-              name: "Token",
-              version: "1",
-              chainId: 1,
-              verifyingContract: target,
-            },
-            message: {
-              owner: account,
-              spender: otherTarget,
-              value: "1",
-              nonce: "0",
-              deadline: "101",
-            },
-          }),
-        ],
-        requester: { label: "Example", url: "https://example.test" },
-        expiresAt: 101,
-      },
-      100,
-    );
-    const presentation = presentEip712V4AuthorityRecognition(review, 100);
-    assert.equal(presentation.version, "V4");
-    assert.equal(presentation.displayOnly, true);
-    assert.equal(presentation.authorizesSigning, false);
-    assert.equal(presentation.recognition.recognized, true);
   });
 
   test("requires active-session re-admission and removes policies before session revocation starts", async () => {

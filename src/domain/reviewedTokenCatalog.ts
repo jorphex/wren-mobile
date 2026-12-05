@@ -146,6 +146,25 @@ function validateGeneratedCatalog(): readonly ReviewedTokenCatalogEntry[] {
 }
 
 const entries = validateGeneratedCatalog();
+const EMPTY_ENTRIES: readonly ReviewedTokenCatalogEntry[] = Object.freeze([]);
+const entriesByChain = new Map<
+  Eip155ChainId,
+  readonly ReviewedTokenCatalogEntry[]
+>();
+const entriesByIdentity = new Map<string, ReviewedTokenCatalogEntry>();
+{
+  const grouped = new Map<Eip155ChainId, ReviewedTokenCatalogEntry[]>();
+  for (const entry of entries) {
+    const { chainId, contractAddress } = entry.definition;
+    entriesByIdentity.set(`${chainId}/${contractAddress.toLowerCase()}`, entry);
+    const bucket = grouped.get(chainId);
+    if (bucket) bucket.push(entry);
+    else grouped.set(chainId, [entry]);
+  }
+  for (const [chainId, bucket] of grouped) {
+    entriesByChain.set(chainId, Object.freeze(bucket));
+  }
+}
 
 /**
  * A small local candidate set. It has no runtime fetch, artwork, indexer, or
@@ -154,19 +173,12 @@ const entries = validateGeneratedCatalog();
 export function reviewedTokenCatalogForChain(
   chainId: Eip155ChainId,
 ): readonly ReviewedTokenCatalogEntry[] {
-  return Object.freeze(
-    entries.filter(({ definition }) => definition.chainId === chainId),
-  );
+  return entriesByChain.get(chainId) ?? EMPTY_ENTRIES;
 }
 
 export function findReviewedTokenCatalogEntry(
   chainId: Eip155ChainId,
   contractAddress: string,
 ): ReviewedTokenCatalogEntry | undefined {
-  const key = contractAddress.toLowerCase();
-  return entries.find(
-    ({ definition }) =>
-      definition.chainId === chainId &&
-      definition.contractAddress.toLowerCase() === key,
-  );
+  return entriesByIdentity.get(`${chainId}/${contractAddress.toLowerCase()}`);
 }

@@ -164,10 +164,6 @@ function fingerprint(value: unknown): `0x${string}` | undefined {
   }
 }
 
-function canonicalChainQuantity(chainId: string): `0x${string}` {
-  return `0x${BigInt(chainId.slice("eip155:".length)).toString(16)}`;
-}
-
 class WalletCallTransportSnapshotError extends Error {
   constructor(
     readonly code: WalletCallTransportProtocolErrorCode,
@@ -446,10 +442,4 @@ export async function resolveWalletCallTransportRequest(
       message: "Wallet-call state is unavailable.",
     });
   }
-}
-
-export function walletCallEnvelopeChainQuantity(
-  chainId: string,
-): `0x${string}` {
-  return canonicalChainQuantity(canonicalizeEip155ChainId(chainId));
 }

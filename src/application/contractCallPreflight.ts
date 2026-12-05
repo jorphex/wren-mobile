@@ -1,3 +1,4 @@
+import { safeCancel, safeClose } from "./rpcLifecycle";
 import {
   chainSigningProfile,
   signingChainForConfig,
@@ -391,22 +392,6 @@ async function readAuthority(
   }
   assertNotCancelled(signal);
   return Object.freeze({ ...snapshot, reviewChain });
-}
-
-function safeClose(session: RpcReadSession | undefined): void {
-  try {
-    session?.close();
-  } catch {
-    // Cleanup cannot change the returned public evidence.
-  }
-}
-
-function safeCancel(rpc: RpcPort): void {
-  try {
-    rpc.cancelPending();
-  } catch {
-    // Cleanup cannot change the returned public evidence.
-  }
 }
 
 async function request(

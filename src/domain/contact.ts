@@ -1,7 +1,8 @@
 import { getAddress } from "ethers";
 
+import { hasUnsafeText } from "./textSafety";
+
 const CONTACT_ID = /^contact:[0-9a-f]{32}$/;
-const UNSAFE_TEXT = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
 const WHITESPACE = /\p{White_Space}+/gu;
 const CONTACT_KEYS = new Set([
   "id",
@@ -52,23 +53,6 @@ export type ContactBook = Readonly<Record<ContactId, Contact>>;
 
 function fail(message: string): never {
   throw new Error(`Invalid contact: ${message}`);
-}
-
-function isNoncharacter(codePoint: number): boolean {
-  return (
-    (codePoint >= 0xfdd0 && codePoint <= 0xfdef) ||
-    (codePoint & 0xffff) === 0xfffe ||
-    (codePoint & 0xffff) === 0xffff
-  );
-}
-
-function hasUnsafeText(value: string): boolean {
-  return (
-    UNSAFE_TEXT.test(value) ||
-    Array.from(value).some((character) =>
-      isNoncharacter(character.codePointAt(0) ?? 0),
-    )
-  );
 }
 
 function normalizeText(

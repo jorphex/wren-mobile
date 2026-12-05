@@ -1,6 +1,7 @@
 import { getAddress, ZeroAddress } from "ethers";
 
 import { canonicalizeEip155ChainId, type Eip155ChainId } from "./chain";
+import { isNoncharacter } from "./textSafety";
 
 const MAX_ASSET_NAME_LENGTH = 128;
 const MAX_ASSET_SYMBOL_LENGTH = 32;
@@ -117,14 +118,6 @@ function captureExactRecord(
     }
     fail(message);
   }
-}
-
-function isNoncharacter(codePoint: number): boolean {
-  return (
-    (codePoint >= 0xfdd0 && codePoint <= 0xfdef) ||
-    (codePoint & 0xffff) === 0xfffe ||
-    (codePoint & 0xffff) === 0xffff
-  );
 }
 
 function canonicalText(

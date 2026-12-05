@@ -1,6 +1,8 @@
+import { createListenerSet } from "../domain/listenerSet";
+
 export type AccountProfileListener = () => void;
 
-const listeners = new Set<AccountProfileListener>();
+const events = createListenerSet();
 
 /**
  * Presentation-only account profile changes deliberately do not refresh the
@@ -10,16 +12,9 @@ const listeners = new Set<AccountProfileListener>();
 export function subscribeToAccountProfiles(
   listener: AccountProfileListener,
 ): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+  return events.subscribe(listener);
 }
 
 export function notifyAccountProfilesChanged(): void {
-  for (const listener of listeners) {
-    try {
-      listener();
-    } catch {
-      // A single view must not prevent other label projections from updating.
-    }
-  }
+  events.notify();
 }

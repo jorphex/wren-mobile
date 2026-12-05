@@ -174,15 +174,28 @@ export default function ManageLocalTokensScreen() {
     }, [load]),
   );
 
+  const chainsById = useMemo(
+    () => new Map((state?.chains ?? []).map((chain) => [chain.id, chain])),
+    [state],
+  );
+  const recordsByAssetId = useMemo(
+    () =>
+      new Map(
+        (state?.records ?? []).map((record) => [
+          record.observation.definition.assetId,
+          record,
+        ]),
+      ),
+    [state],
+  );
+
   const rows = useMemo<readonly ManagedTokenRow[]>(
     () =>
       Object.freeze(
         state?.accountId
           ? state.records.map((record) => {
               const definition = record.observation.definition;
-              const chain = state.chains.find(
-                (candidate) => candidate.id === definition.chainId,
-              );
+              const chain = chainsById.get(definition.chainId);
               const network = chain
                 ? `${networkPresentationName(chain.id, chain.name)}${chain.enabled ? "" : " · disabled"}`
                 : definition.chainId;
@@ -211,7 +224,7 @@ export default function ManageLocalTokensScreen() {
             })
           : [],
       ),
-    [state],
+    [chainsById, state],
   );
   const privacyScopes = useMemo<readonly BalancePrivacyScope[]>(
     () =>
@@ -225,14 +238,9 @@ export default function ManageLocalTokensScreen() {
         (state?.hiddenScopes ?? [])
           .filter((scope) => privacy.hiddenAssetIds.has(scope.assetId))
           .map((scope) => {
-            const record = state?.records.find(
-              (candidate) =>
-                candidate.observation.definition.assetId === scope.assetId,
-            );
+            const record = recordsByAssetId.get(scope.assetId);
             const definition = record?.observation.definition;
-            const chain = state?.chains.find(
-              (candidate) => candidate.id === scope.chainId,
-            );
+            const chain = chainsById.get(scope.chainId);
             const contractAddress =
               definition?.contractAddress ??
               scope.assetId.slice(scope.assetId.lastIndexOf(":") + 1);
@@ -269,7 +277,7 @@ export default function ManageLocalTokensScreen() {
             });
           }),
       ),
-    [privacy.hiddenAssetIds, state],
+    [chainsById, privacy.hiddenAssetIds, recordsByAssetId, state],
   );
   const addedRows = useMemo(
     () => rows.filter((row) => !privacy.hiddenAssetIds.has(row.scope.assetId)),

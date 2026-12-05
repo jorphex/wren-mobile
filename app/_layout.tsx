@@ -15,7 +15,6 @@ import { AppState, StyleSheet, Text, View } from "react-native";
 
 import WrenVaultModule from "../modules/wren-vault";
 import { readProductState } from "../src/adapters/sqlite/productState";
-import { BOOTSTRAP_WATCHDOG_MS } from "../src/application/bootstrapWatchdog";
 import { navigationSingleFlight } from "../src/application/navigationSingleFlight";
 import { AssetPortfolioPresentationProvider } from "../src/application/assetPortfolioPresentation";
 import { subscribeToProductState } from "../src/application/productOnboarding";
@@ -46,6 +45,8 @@ void SystemUI.setBackgroundColorAsync(wrenColors.walletCanvas).catch(
 // SDK 57 requires this at module scope so the native splash cannot disappear
 // before the local, fail-closed bootstrap decision is usable.
 void SplashScreen.preventAutoHideAsync();
+
+const BOOTSTRAP_WATCHDOG_MS = 5_000;
 
 export default function RootLayout() {
   const qualificationBuild = WrenVaultModule.qualificationBuild === true;

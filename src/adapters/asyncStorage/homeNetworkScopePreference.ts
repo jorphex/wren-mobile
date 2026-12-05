@@ -1,18 +1,16 @@
 import { canonicalizeEip155ChainId } from "../../domain/chain";
+import { createListenerSet } from "../../domain/listenerSet";
 import type { NetworkScope } from "../../components/assets/networkScopePresentation";
 
 export const HOME_NETWORK_SCOPE_STORAGE_KEY = "wren.wallet.network-scope.v2";
 
-const listeners = new Set<(scope: NetworkScope) => void>();
+const events = createListenerSet<[NetworkScope]>();
 
 /** Keeps mounted Wallet routes consistent with the current session's scope choice. */
 export function subscribeToWalletNetworkScopePreference(
   listener: (scope: NetworkScope) => void,
 ): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
+  return events.subscribe(listener);
 }
 
 export type HomeNetworkScopeStorage = Readonly<{
@@ -42,13 +40,7 @@ export async function writeWalletNetworkScopePreference(
 ): Promise<boolean> {
   // Session presentation must settle before returning to another mounted Wallet,
   // even when preference persistence is slow or unavailable.
-  for (const listener of listeners) {
-    try {
-      listener(scope);
-    } catch {
-      // A detached presentation consumer cannot invalidate the scope choice.
-    }
-  }
+  events.notify(scope);
   try {
     await storage.setItem(HOME_NETWORK_SCOPE_STORAGE_KEY, scope);
     return true;

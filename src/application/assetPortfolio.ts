@@ -1,5 +1,6 @@
 import type { SQLiteDatabase } from "expo-sqlite";
 import { parseRpcBlockAnchor, parseRpcQuantity } from "../domain/rpcEvidence";
+import { safeCancel, safeClose } from "./rpcLifecycle";
 
 import { RpcRouter, computeRpcConfigFingerprint } from "../adapters/rpc/router";
 import {
@@ -127,22 +128,6 @@ function fail(code: AssetPortfolioErrorCode): never {
 
 function assertNotCancelled(signal: AbortSignal | undefined): void {
   if (signal?.aborted) fail("cancelled");
-}
-
-function safeClose(session: RpcReadSession | undefined): void {
-  try {
-    session?.close();
-  } catch {
-    // Cleanup cannot make already validated public evidence authoritative.
-  }
-}
-
-function safeCancel(rpc: RpcPort): void {
-  try {
-    rpc.cancelPending();
-  } catch {
-    // Cleanup failure is deliberately not exposed to the screen.
-  }
 }
 
 function readTime(nowMs: () => number): number {

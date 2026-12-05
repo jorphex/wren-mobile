@@ -4,13 +4,14 @@ import {
   revalidateAppPrivacyCoverPreference,
   type AppPrivacyCoverPreference,
 } from "../../domain/appPrivacyCover";
+import { createListenerSet } from "../../domain/listenerSet";
 
 interface PreferenceRow {
   readonly singleton: unknown;
   readonly preference: unknown;
 }
 
-const listeners = new Set<() => void>();
+const events = createListenerSet();
 
 function fail(): never {
   throw new Error("App privacy cover preference is corrupt");
@@ -39,19 +40,12 @@ async function read(
 export function subscribeToAppPrivacyCoverPreference(
   listener: () => void,
 ): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+  return events.subscribe(listener);
 }
 
 /** For one larger caller-owned transaction that has already committed. */
 export function notifyAppPrivacyCoverPreferenceChanged(): void {
-  for (const listener of listeners) {
-    try {
-      listener();
-    } catch {
-      // A presentation listener must not stop other consumers refreshing.
-    }
-  }
+  events.notify();
 }
 
 export async function readAppPrivacyCoverPreference(

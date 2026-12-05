@@ -1,6 +1,7 @@
 import { Interface, keccak256 } from "ethers";
 
 import { computeRpcConfigFingerprint } from "../adapters/rpc/router";
+import { safeCancel, safeClose } from "./rpcLifecycle";
 import type { Account } from "../domain/account";
 import {
   createErc20BalanceSnapshot,
@@ -81,22 +82,6 @@ function assertActive(
 ): void {
   if (caller?.aborted) fail("cancelled");
   if (deadline.aborted) fail(timedOut ? "timed-out" : "cancelled");
-}
-
-function safeClose(session: RpcReadSession | undefined): void {
-  try {
-    session?.close();
-  } catch {
-    // Cleanup cannot turn rejected public evidence into a balance.
-  }
-}
-
-function safeCancel(rpc: RpcPort): void {
-  try {
-    rpc.cancelPending();
-  } catch {
-    // The caller still fails closed when acquisition cancellation is ignored.
-  }
 }
 
 function parseAnchor(candidate: unknown): Anchor {
