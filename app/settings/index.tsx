@@ -98,6 +98,13 @@ export default function SettingsScreen() {
             {recentRecipients.error}
           </Text>
         ) : null}
+        <WrenListRow
+          accessibilityHint="Opens local notification settings"
+          onPress={() => void navigateOnce("/settings/notifications")}
+          showChevron
+          subtitle="Opt-in local alerts via your configured RPC."
+          title="Notifications"
+        />
       </WrenListSection>
       <WrenListSection>
         {services ? (
@@ -161,19 +168,6 @@ export default function SettingsScreen() {
         visible={recentRecipientDeletionReviewVisible}
       />
       <WrenListSection title="App">
-        <WrenListRow
-          accessibilityHint="Opens notification settings"
-          leading={
-            <WrenIcon
-              color={wrenColors.textSecondary}
-              name="notifications"
-              size={19}
-            />
-          }
-          onPress={() => void navigateOnce("/settings/notifications")}
-          showChevron
-          title="Notifications"
-        />
         <WrenListRow
           accessibilityHint="Opens local diagnostics"
           leading={

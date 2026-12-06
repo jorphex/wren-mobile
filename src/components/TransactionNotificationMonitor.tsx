@@ -4,6 +4,9 @@ import { useEffect, useRef } from "react";
 import { AppState } from "react-native";
 
 import { usePublicDatabase } from "./PublicDatabaseProvider";
+import { activityNotificationPreferences } from "./activityNotificationPreferences";
+import { anyActivityNotificationCategoryEnabled } from "../adapters/asyncStorage/notificationPreferences";
+import { readAccountRegistry } from "../adapters/sqlite/accountRegistry";
 import {
   readTransactionNotificationPreference,
   reserveTerminalTransactionNotification,
@@ -21,8 +24,13 @@ import {
 import {
   canPostTransactionNotification,
   installTransactionNotificationHandler,
+  postActivityNotification,
   postTransactionNotification,
 } from "../application/transactionNotificationRuntime.native";
+import {
+  isLocalActivityNotificationData,
+  processActivityNotificationCycle,
+} from "../application/activityNotifications";
 import {
   isLocalTransactionNotificationData,
   processTransactionNotificationCycle,
@@ -47,10 +55,15 @@ export function TransactionNotificationMonitor() {
   useEffect(() => {
     if (!lastResponse || handledResponse.current === lastResponse) return;
     const data = lastResponse.notification.request.content.data;
+    const route = isLocalTransactionNotificationData(data)
+      ? data.route
+      : isLocalActivityNotificationData(data)
+        ? data.route
+        : undefined;
     if (
       lastResponse.actionIdentifier !==
         Notifications.DEFAULT_ACTION_IDENTIFIER ||
-      !isLocalTransactionNotificationData(data)
+      !route
     ) {
       return;
     }
@@ -63,7 +76,7 @@ export function TransactionNotificationMonitor() {
         !navigation.isReady()
       )
         return;
-      if (navigateOnce(data.route)) {
+      if (navigateOnce(route)) {
         handledResponse.current = lastResponse;
         void Notifications.clearLastNotificationResponseAsync().catch(
           () => undefined,
@@ -109,9 +122,13 @@ export function TransactionNotificationMonitor() {
       try {
         recipientEnabled = await recentRecipientsEnabled(database);
         if (state === "background") {
+          const [txPreference, activityPrefs] = await Promise.all([
+            readTransactionNotificationPreference(database),
+            activityNotificationPreferences.readPreferences(),
+          ]);
           notificationEnabled =
-            (await readTransactionNotificationPreference(database))
-              .preference === "on";
+            txPreference.preference === "on" ||
+            anyActivityNotificationCategoryEnabled(activityPrefs);
           if (notificationEnabled) {
             notificationEnabled = await canPostTransactionNotification();
           }
@@ -155,17 +172,37 @@ export function TransactionNotificationMonitor() {
           const controller = new AbortController();
           cycleController?.abort();
           cycleController = controller;
-          void processTransactionNotificationCycle(snapshot, state, {
-            readPreference: () =>
-              readTransactionNotificationPreference(database),
-            canPost: canPostTransactionNotification,
-            reserve: (reservation) =>
-              reserveTerminalTransactionNotification(database, reservation),
-            post: postTransactionNotification,
-            isBackground: () =>
-              state === "background" && notificationPostingEnabled,
-            signal: controller.signal,
-          }).finally(() => {
+          void Promise.all([
+            processTransactionNotificationCycle(snapshot, state, {
+              readPreference: () =>
+                readTransactionNotificationPreference(database),
+              canPost: canPostTransactionNotification,
+              reserve: (reservation) =>
+                reserveTerminalTransactionNotification(database, reservation),
+              post: postTransactionNotification,
+              isBackground: () =>
+                state === "background" && notificationPostingEnabled,
+              signal: controller.signal,
+            }),
+            processActivityNotificationCycle(snapshot, state, {
+              readPreferences: activityNotificationPreferences.readPreferences,
+              readAccountTypes: async () => {
+                const registry = await readAccountRegistry(database);
+                return new Map(
+                  registry.accounts.map((account) => [
+                    account.address.toLowerCase(),
+                    account.type === "watch" ? "watch" : "local",
+                  ]),
+                );
+              },
+              canPost: canPostTransactionNotification,
+              reserve: activityNotificationPreferences.reserve,
+              post: postActivityNotification,
+              isBackground: () =>
+                state === "background" && notificationPostingEnabled,
+              signal: controller.signal,
+            }),
+          ]).finally(() => {
             if (cycleController === controller) cycleController = undefined;
           });
         },
@@ -181,6 +218,8 @@ export function TransactionNotificationMonitor() {
     const unsubscribePreference = subscribeToTransactionNotificationPreference(
       () => void reconcile(),
     );
+    const unsubscribeActivityPreferences =
+      activityNotificationPreferences.subscribe(() => void reconcile());
     const unsubscribeRecentRecipients = subscribeToRecentRecipients(
       () => void reconcile(),
     );
@@ -190,6 +229,7 @@ export function TransactionNotificationMonitor() {
       generation += 1;
       appStateSubscription.remove();
       unsubscribePreference();
+      unsubscribeActivityPreferences();
       unsubscribeRecentRecipients();
       stop();
     };

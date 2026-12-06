@@ -2,6 +2,10 @@ import * as Notifications from "expo-notifications";
 import { AppState, Platform } from "react-native";
 
 import {
+  LOCAL_ACTIVITY_NOTIFICATION_KIND,
+  type LocalActivityNotification,
+} from "./activityNotifications";
+import {
   LOCAL_TRANSACTION_NOTIFICATION_KIND,
   type LocalTransactionNotification,
 } from "./transactionNotifications";
@@ -100,6 +104,27 @@ export async function postTransactionNotification(
       body: notification.body,
       data: {
         kind: LOCAL_TRANSACTION_NOTIFICATION_KIND,
+        route: notification.route,
+      },
+      sound: false,
+    },
+    trigger:
+      Platform.OS === "android"
+        ? { channelId: TRANSACTION_NOTIFICATION_CHANNEL_ID }
+        : null,
+  });
+}
+
+export async function postActivityNotification(
+  notification: LocalActivityNotification,
+): Promise<void> {
+  await ensureTransactionNotificationChannel();
+  await Notifications.scheduleNotificationAsync({
+    content: {
+      title: notification.title,
+      body: notification.body,
+      data: {
+        kind: LOCAL_ACTIVITY_NOTIFICATION_KIND,
         route: notification.route,
       },
       sound: false,

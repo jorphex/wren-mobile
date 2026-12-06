@@ -3,6 +3,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Linking, StyleSheet, Text, View } from "react-native";
 
 import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
+import { activityNotificationPreferences } from "../../src/components/activityNotificationPreferences";
+import {
+  anyActivityNotificationCategoryEnabled,
+  type ActivityNotificationCategory,
+  type ActivityNotificationPreferences,
+} from "../../src/adapters/asyncStorage/notificationPreferences";
 import {
   readTransactionNotificationPreference,
   setTransactionNotificationPreference,
@@ -28,22 +34,31 @@ export default function NotificationSettingsScreen() {
   const openSettingsAction = useSingleAction();
   const [preference, setPreference] =
     useState<TransactionNotificationPreference>();
+  const [activityPrefs, setActivityPrefs] =
+    useState<ActivityNotificationPreferences>();
   const [loadError, setLoadError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [permissionIssue, setPermissionIssue] =
     useState<Exclude<TransactionNotificationPermissionOutcome, "granted">>();
   const [mutationMessage, setMutationMessage] = useState<string>();
   const generation = useRef(0);
+
   const load = useCallback(async () => {
     const current = ++generation.current;
     try {
-      const next = await readTransactionNotificationPreference(database);
-      const permission =
-        next.preference === "off"
-          ? "granted"
-          : await readTransactionNotificationPermission();
+      const [nextTx, nextActivity] = await Promise.all([
+        readTransactionNotificationPreference(database),
+        activityNotificationPreferences.readPreferences(),
+      ]);
+      const anyEnabled =
+        nextTx.preference === "on" ||
+        anyActivityNotificationCategoryEnabled(nextActivity);
+      const permission = anyEnabled
+        ? await readTransactionNotificationPermission()
+        : "granted";
       if (current !== generation.current) return;
-      setPreference(next.preference);
+      setPreference(nextTx.preference);
+      setActivityPrefs(nextActivity);
       setLoadError(false);
       setPermissionIssue(permission === "granted" ? undefined : permission);
       setMutationMessage(undefined);
@@ -52,6 +67,7 @@ export default function NotificationSettingsScreen() {
       setLoadError(true);
     }
   }, [database]);
+
   useFocusEffect(
     useCallback(() => {
       void load();
@@ -60,13 +76,15 @@ export default function NotificationSettingsScreen() {
       };
     }, [load]),
   );
+
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {
       if (nextState === "active") void load();
     });
     return () => subscription.remove();
   }, [load]);
-  const toggle = useCallback(async () => {
+
+  const toggleSubmittedTransactions = useCallback(async () => {
     if (!preference || saving) return;
     const current = ++generation.current;
     setSaving(true);
@@ -98,9 +116,47 @@ export default function NotificationSettingsScreen() {
       if (current === generation.current) setSaving(false);
     }
   }, [database, preference, saving]);
+
+  const toggleActivityCategory = useCallback(
+    async (category: ActivityNotificationCategory) => {
+      if (!activityPrefs || saving) return;
+      const current = ++generation.current;
+      setSaving(true);
+      setPermissionIssue(undefined);
+      setMutationMessage(undefined);
+      try {
+        const next = !activityPrefs[category].enabled;
+        if (next) {
+          const permission = await requestTransactionNotificationPermission();
+          if (permission !== "granted") {
+            if (current === generation.current) setPermissionIssue(permission);
+            return;
+          }
+        }
+        if (current !== generation.current) return;
+        const persisted = await activityNotificationPreferences.setCategory(
+          category,
+          next,
+        );
+        if (current === generation.current) {
+          setActivityPrefs(persisted);
+          setMutationMessage(undefined);
+        }
+      } catch {
+        if (current === generation.current) {
+          setMutationMessage("That notification setting could not be saved.");
+        }
+      } finally {
+        if (current === generation.current) setSaving(false);
+      }
+    },
+    [activityPrefs, saving],
+  );
+
   const openSystemSettings = useCallback(() => {
     openSettingsAction.run(() => Linking.openSettings());
   }, [openSettingsAction]);
+
   const permissionMessage =
     permissionIssue === "declined"
       ? "Notifications remain off. Turn them on in system settings."
@@ -109,6 +165,7 @@ export default function NotificationSettingsScreen() {
         : permissionIssue === "unavailable"
           ? "System notifications are unavailable."
           : undefined;
+
   return (
     <WrenScreen
       backLabel="Settings"
@@ -118,13 +175,16 @@ export default function NotificationSettingsScreen() {
       subtitle="Stored only on this device."
       title="Notifications"
     >
-      {preference === undefined && !loadError ? (
+      {(preference === undefined || activityPrefs === undefined) &&
+      !loadError ? (
         <WrenStateView
           kind="loading"
           message="Reading local notification settings."
           title="Loading notifications…"
         />
-      ) : loadError ? (
+      ) : loadError ||
+        preference === undefined ||
+        activityPrefs === undefined ? (
         <WrenStateView
           actionLabel="Try again"
           kind="error"
@@ -137,7 +197,8 @@ export default function NotificationSettingsScreen() {
           <WrenListSection
             footer={
               <Text style={styles.supportingCopy}>
-                Best-effort local checks. Alerts hide wallet details.
+                Best-effort local checks via your configured RPC. Alerts hide
+                wallet details.
               </Text>
             }
             title="Local alerts"
@@ -146,9 +207,39 @@ export default function NotificationSettingsScreen() {
               accessibilityHint="Asks the device for permission when you turn this on."
               checked={preference === "on"}
               disabled={saving}
-              description="Get local status updates for submitted transactions."
-              label="Transaction status updates"
-              onCheckedChange={toggle}
+              description="Status updates for transactions sent from Wren."
+              label="Submitted transactions"
+              onCheckedChange={toggleSubmittedTransactions}
+            />
+            <WrenSwitch
+              accessibilityHint="Asks the device for permission when you turn this on."
+              checked={activityPrefs.incomingTransfers.enabled}
+              disabled={saving}
+              description="Alert when local accounts receive transfers."
+              label="Incoming transfers"
+              onCheckedChange={() =>
+                void toggleActivityCategory("incomingTransfers")
+              }
+            />
+            <WrenSwitch
+              accessibilityHint="Asks the device for permission when you turn this on."
+              checked={activityPrefs.externalActivity.enabled}
+              disabled={saving}
+              description="Alert when a local account acts outside Wren."
+              label="External account activity"
+              onCheckedChange={() =>
+                void toggleActivityCategory("externalActivity")
+              }
+            />
+            <WrenSwitch
+              accessibilityHint="Asks the device for permission when you turn this on."
+              checked={activityPrefs.watchAddresses.enabled}
+              disabled={saving}
+              description="Alert on activity for watch-only addresses."
+              label="Watch addresses"
+              onCheckedChange={() =>
+                void toggleActivityCategory("watchAddresses")
+              }
             />
           </WrenListSection>
           {permissionMessage ? (
@@ -177,6 +268,7 @@ export default function NotificationSettingsScreen() {
     </WrenScreen>
   );
 }
+
 const styles = StyleSheet.create({
   section: { gap: wrenSpace[3] },
   supportingCopy: {
