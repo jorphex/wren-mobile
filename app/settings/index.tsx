@@ -58,8 +58,8 @@ export default function SettingsScreen() {
       <WrenListSection title="Privacy">
         <WrenSwitch
           accessibilityHint="Changes the balance display across Wren on this device"
+          busy={privacy.saving}
           checked={hidden}
-          disabled={privacy.saving}
           description="Mask balances, values, and changes across Wren."
           label="Hide balances everywhere"
           onCheckedChange={privacy.setGlobalHidden}
@@ -78,9 +78,9 @@ export default function SettingsScreen() {
         {recentRecipients.loaded ? (
           <WrenSwitch
             accessibilityHint="Changes this device-only setting."
+            busy={recentRecipients.saving}
             checked={recentRecipients.enabled}
             controlRef={recentRecipientsLauncherRef}
-            disabled={recentRecipients.saving}
             description="Suggest addresses you’ve sent to before. Turning this off clears the list."
             label="Recent recipients"
             onCheckedChange={(next) => void setRecentRecipients(next)}
@@ -110,8 +110,8 @@ export default function SettingsScreen() {
         {services ? (
           <>
             <WrenSwitch
+              busy={savingServices}
               checked={services.enabled}
-              disabled={savingServices}
               description="Configured RPCs and WalletConnect stay active."
               label="External services"
               onCheckedChange={(enabled) =>
@@ -119,8 +119,8 @@ export default function SettingsScreen() {
               }
             />
             <WrenSwitch
+              busy={savingServices}
               checked={services.enabled && services.prices}
-              disabled={savingServices}
               description="DefiLlama and GeckoTerminal. Turning this off hides USD prices."
               label="USD prices"
               onCheckedChange={(enabled) =>
@@ -128,8 +128,8 @@ export default function SettingsScreen() {
               }
             />
             <WrenSwitch
+              busy={savingServices}
               checked={services.enabled && services.earn}
-              disabled={savingServices}
               description="Yearn rates and vault data. Position reads and actions use your RPC."
               label="Yearn vault data"
               onCheckedChange={(enabled) =>
@@ -201,7 +201,11 @@ export default function SettingsScreen() {
 }
 
 const styles = StyleSheet.create({
-  value: { ...wrenTextStyles.small, color: wrenColors.textMuted },
+  value: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textMuted,
+    paddingRight: wrenSpace[1],
+  },
   error: {
     ...wrenTextStyles.small,
     color: wrenColors.danger,

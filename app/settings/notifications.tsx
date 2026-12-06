@@ -205,16 +205,16 @@ export default function NotificationSettingsScreen() {
           >
             <WrenSwitch
               accessibilityHint="Asks the device for permission when you turn this on."
+              busy={saving}
               checked={preference === "on"}
-              disabled={saving}
               description="Status updates for transactions sent from Wren."
               label="Submitted transactions"
               onCheckedChange={toggleSubmittedTransactions}
             />
             <WrenSwitch
               accessibilityHint="Asks the device for permission when you turn this on."
+              busy={saving}
               checked={activityPrefs.incomingTransfers.enabled}
-              disabled={saving}
               description="Alert when local accounts receive transfers."
               label="Incoming transfers"
               onCheckedChange={() =>
@@ -223,8 +223,8 @@ export default function NotificationSettingsScreen() {
             />
             <WrenSwitch
               accessibilityHint="Asks the device for permission when you turn this on."
+              busy={saving}
               checked={activityPrefs.externalActivity.enabled}
-              disabled={saving}
               description="Alert when a local account acts outside Wren."
               label="External account activity"
               onCheckedChange={() =>
@@ -233,8 +233,8 @@ export default function NotificationSettingsScreen() {
             />
             <WrenSwitch
               accessibilityHint="Asks the device for permission when you turn this on."
+              busy={saving}
               checked={activityPrefs.watchAddresses.enabled}
-              disabled={saving}
               description="Alert on activity for watch-only addresses."
               label="Watch addresses"
               onCheckedChange={() =>

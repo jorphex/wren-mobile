@@ -31,6 +31,7 @@ function wrenSwitchThumbTravel(): number {
 }
 
 export type WrenSwitchProps = Readonly<{
+  busy?: boolean;
   checked: boolean;
   compact?: boolean;
   label: string;
@@ -46,6 +47,7 @@ export type WrenSwitchProps = Readonly<{
 /** A labelled native-style switch with an honest, motion-aware state change. */
 export function WrenSwitch({
   accessibilityHint,
+  busy = false,
   checked,
   compact = false,
   controlRef,
@@ -75,8 +77,10 @@ export function WrenSwitch({
     return () => animation.stop();
   }, [checked, progress, reduceMotion]);
 
+  const blocked = disabled || busy;
+
   const requestChange = () => {
-    if (disabled || actionInFlight.current) return;
+    if (blocked || actionInFlight.current) return;
     actionInFlight.current = true;
     try {
       const result = onCheckedChange(!checked);
@@ -102,15 +106,14 @@ export function WrenSwitch({
       accessibilityHint={accessibilityHint}
       accessibilityLabel={label}
       accessibilityRole="switch"
-      accessibilityState={{ checked, disabled }}
-      disabled={disabled}
+      accessibilityState={{ busy, checked, disabled: blocked }}
+      disabled={blocked}
       onPress={requestChange}
       ref={controlRef}
-      style={({ pressed }) => [
+      style={[
         styles.control,
         compact && styles.controlCompact,
         disabled && styles.disabled,
-        pressed && !disabled && styles.pressed,
         style,
       ]}
       testID={testID}
@@ -153,7 +156,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: wrenSpace[3],
     minHeight: 56,
-    paddingHorizontal: wrenSpace[3],
+    paddingHorizontal: 14,
     paddingVertical: wrenSpace[2],
   },
   controlCompact: {
@@ -186,6 +189,5 @@ const styles = StyleSheet.create({
     height: WREN_SWITCH_GEOMETRY.thumb,
     width: WREN_SWITCH_GEOMETRY.thumb,
   },
-  pressed: { backgroundColor: wrenColors.hover },
   disabled: { opacity: 0.48 },
 });

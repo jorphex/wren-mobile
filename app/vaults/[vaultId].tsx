@@ -28,7 +28,6 @@ import {
 import { WrenButton } from "../../src/components/WrenButton";
 import {
   WrenFactRow,
-  WrenFormSection,
   WrenLedgerSection,
   WrenListSection,
 } from "../../src/components/WrenLedger";
@@ -345,39 +344,37 @@ export default function VaultSettingsScreen() {
               />
             </WrenListSection>
           ) : null}
-          <WrenFormSection title="Delete vault">
-            {vaultLifecycle.phase === "error" ? (
-              <View style={styles.retry}>
-                <WrenNotice
-                  message="Try the secure-storage check again."
-                  tone="warning"
-                  title="Could not check secure storage"
-                />
-                <WrenButton
-                  label="Try again"
-                  onPress={vaultLifecycle.refresh}
-                  variant="secondary"
-                />
-              </View>
-            ) : !nativeAvailable ? (
+          {vaultLifecycle.phase === "error" ? (
+            <View style={styles.retry}>
               <WrenNotice
-                message="Secure deletion is unavailable on this device."
+                message="Try the secure-storage check again."
                 tone="warning"
-                title="Cannot delete vault"
+                title="Could not check secure storage"
               />
-            ) : null}
-            <WrenButton
-              accessibilityHint={
-                pending
-                  ? "Opens the protected deletion review again"
-                  : "Opens a protected irreversible deletion review"
-              }
-              disabled={!nativeAvailable}
-              label={pending ? "Retry deletion" : "Review deletion"}
-              onPress={() => void runDeletion()}
-              variant="danger"
+              <WrenButton
+                label="Try again"
+                onPress={vaultLifecycle.refresh}
+                variant="secondary"
+              />
+            </View>
+          ) : !nativeAvailable ? (
+            <WrenNotice
+              message="Secure deletion is unavailable on this device."
+              tone="warning"
+              title="Cannot delete vault"
             />
-          </WrenFormSection>
+          ) : null}
+          <WrenButton
+            accessibilityHint={
+              pending
+                ? "Opens the protected deletion review again"
+                : "Opens a protected irreversible deletion review"
+            }
+            disabled={!nativeAvailable}
+            label={pending ? "Retry deletion" : "Delete vault"}
+            onPress={() => void runDeletion()}
+            variant="danger"
+          />
         </View>
       )}
     </WrenScreen>
@@ -389,6 +386,7 @@ const styles = StyleSheet.create({
   addressValue: {
     ...wrenTextStyles.mono,
     color: wrenColors.textPrimary,
+    textAlign: "right",
   },
   retry: { gap: wrenSpace[2] },
 });

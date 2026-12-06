@@ -187,7 +187,7 @@ export type WrenFactRowProps = Readonly<{
 
 /** A readable label/value fact with enough room for long addresses and fees. */
 export function WrenFactRow({
-  centerVertically = false,
+  centerVertically = true,
   detail,
   emphasis = "default",
   label,

@@ -394,7 +394,7 @@ export default function TokenApprovalsScreen() {
         <WrenNotice title="Check approvals" message={message} tone="warning" />
       ) : null}
       {snapshot?.account && selectedChain?.enabled ? (
-        <WrenLedgerSection title="Find onchain approvals">
+        <WrenLedgerSection flow title="Find onchain approvals">
           <OnchainHistorySearch
             history={history}
             networkName={networkPresentationName(
@@ -725,7 +725,11 @@ const styles = StyleSheet.create({
     color: wrenColors.textSecondary,
   },
   hint: { ...wrenTextStyles.small, color: wrenColors.textMuted },
-  row: { padding: wrenSpace[4], gap: wrenSpace[2] },
+  row: {
+    paddingHorizontal: 14,
+    paddingVertical: wrenSpace[3],
+    gap: wrenSpace[2],
+  },
   token: wrenTextStyles.heading,
   value: wrenTextStyles.mono,
   amountControl: { minHeight: 48, gap: wrenSpace[1], justifyContent: "center" },

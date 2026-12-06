@@ -134,7 +134,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: wrenSpace[3],
     minHeight: 58,
-    paddingHorizontal: wrenSpace[3],
+    paddingHorizontal: 14,
     paddingVertical: wrenSpace[2],
     width: "100%",
   },

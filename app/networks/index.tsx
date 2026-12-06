@@ -259,9 +259,9 @@ export default function NetworksScreen() {
                 ? "Makes this network unavailable and disconnects apps using it"
                 : "Makes this network available in Wren"
             }
+            busy={mutationBusy}
             checked={chain.enabled}
             compact
-            disabled={mutationBusy}
             label={`${chain.enabled ? "Disable" : "Enable"} ${name}${chainBusy && busy?.action === "toggle" ? ", saving" : ""}`}
             onCheckedChange={() => commitToggle(chain)}
           />
