@@ -135,6 +135,7 @@ internal class AndroidNativeTransferSigningFlowController(
 
   fun present() {
     if (expired()) return settle("expired")
+    if (!isSignerAdmitted()) return settle("interrupted")
     if (activity.getSystemService(KeyguardManager::class.java)?.isDeviceSecure != true) {
       return reject(Failure.DEVICE_LOCK)
     }

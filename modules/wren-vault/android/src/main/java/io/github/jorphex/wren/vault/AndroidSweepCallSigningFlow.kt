@@ -199,14 +199,20 @@ internal class AndroidSweepCallSigningFlowController(
           fact(context, "Recipient", request.callTo, mono = true)
         }
         is AndroidSweepPreparedProfile.Erc20 -> {
+          val tokenSymbol = AndroidReviewedTokenPresentationCatalog.symbol(
+            request.chain.id,
+            request.callTo,
+            profile.facts.tokenDecimals,
+          ) ?: "token units"
           fact(context, "Current action", "Transfer the selected token balance", strong = true)
           fact(
             context,
             "Token amount",
-            formatUnits(profile.facts.amount, profile.facts.tokenDecimals, "token units"),
+            formatUnits(profile.facts.amount, profile.facts.tokenDecimals, tokenSymbol),
             mono = true,
             strong = true,
           )
+          fact(context, "Token contract", request.callTo, mono = true)
           fact(context, "Recipient", address(profile.facts.recipient), mono = true)
         }
       }
@@ -238,8 +244,8 @@ internal class AndroidSweepCallSigningFlowController(
         technical.fact(context, "Nonce", request.nonce.toString(), mono = true)
         technical.fact(context, "Gas estimate", request.gasEstimate.toString(), mono = true)
         technical.fact(context, "Gas limit", request.gasLimit.toString(), mono = true)
-        technical.fact(context, "Maximum fee per gas", request.maxFeePerGas.toString(), mono = true)
-        technical.fact(context, "Priority fee per gas", request.maxPriorityFeePerGas.toString(), mono = true)
+        technical.fact(context, "Maximum fee per gas", "${request.maxFeePerGas} wei", mono = true)
+        technical.fact(context, "Priority fee per gas", "${request.maxPriorityFeePerGas} wei", mono = true)
         technical.fact(context, "Simulation", simulationCopy(), mono = request.simulation.source == "eth-simulate-v1")
         technical.fact(context, "Evidence fingerprint", request.evidenceFingerprint, mono = true)
         technical.fact(context, "Unsigned transaction", request.unsignedTransactionHex, mono = true)

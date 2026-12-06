@@ -169,7 +169,7 @@ internal class AndroidEip712V3SigningFlowController(
       }
       initialAnalysis.permit?.let { permit -> permitReview(context, permit) }
       addView(label(context, "Message", 20)); addView(value(context, "Primary type: ${(initialAnalysis.review.get("primaryType") as AndroidEip712V3Json.StringValue).value}"))
-      tree(context, "message", initialAnalysis.review.get("message")!!, 0)
+      tree(context, "message", initialAnalysis.review.get("message")!!, 0, forceExpanded = true)
       addView(label(context, "Fields omitted by V3", 20))
       tree(context, "omittedFields", initialAnalysis.review.get("omittedFields")!!, 0, forceExpanded = true)
       val technicalDetails = LinearLayout(context).apply {
@@ -514,7 +514,7 @@ internal class AndroidEip712V3SigningFlowController(
       ::clear,
       { operation = null },
       { AndroidEip712V3SigningFlowRegistry.remove(sessionId) },
-      { announceThenClose("Typed data signed. This screen will close.") },
+      { closeNow("Typed data signed. This screen will close.") },
       onSettled,
       { promise.resolve(mapOf(
         "outcome" to "signed",
@@ -537,7 +537,7 @@ internal class AndroidEip712V3SigningFlowController(
       { timedOperation = null },
       { if (outcome == "interrupted") coordinator.lock() },
       { AndroidEip712V3SigningFlowRegistry.remove(sessionId) },
-      { announceThenClose(finalAnnouncement(outcome)) },
+      { closeNow(finalAnnouncement(outcome)) },
       onSettled,
       { promise.resolve(mapOf("outcome" to outcome, "identity" to request.identity)) },
     )
@@ -553,7 +553,7 @@ internal class AndroidEip712V3SigningFlowController(
       { timedOperation = null },
       coordinator::lock,
       { AndroidEip712V3SigningFlowRegistry.remove(sessionId) },
-      { announceThenClose("The signing request could not be completed. This screen will close.") },
+      { closeNow("The signing request could not be completed. This screen will close.") },
       onSettled,
       { promise.reject(failure.code, failure.message, null) },
     )
@@ -562,6 +562,7 @@ internal class AndroidEip712V3SigningFlowController(
     expiry?.let { runCatching { mainHandler.removeCallbacks(it) } }; expiry = null
     expiryWarning?.let { runCatching { mainHandler.removeCallbacks(it) } }; expiryWarning = null
     permitExpiry?.let { runCatching { mainHandler.removeCallbacks(it) } }; permitExpiry = null
+    finalClose?.let { runCatching { mainHandler.removeCallbacks(it) } }; finalClose = null
     if (Build.VERSION.SDK_INT >= 34) runCatching { stopCapture?.invoke() }; stopCapture = null
     runCatching { biometric?.cancelAuthentication() }; biometric = null
     runCatching { raw?.text = "" }; raw = null
@@ -667,20 +668,12 @@ internal class AndroidEip712V3SigningFlowController(
     view.isFocusable = true
     view.post { view.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null) }
   }
-  private fun announceThenClose(message: String) {
-    val close = Runnable {
-      runCatching { fragment?.closeFromController() }
-      fragment = null
-      stableAccessibilityRoot = null
-      finalClose = null
-    }
-    val root = stableAccessibilityRoot
-    if (root == null) close.run()
-    else {
-      root.announceForAccessibility(message)
-      finalClose = close
-      mainHandler.postDelayed(close, FINAL_ANNOUNCEMENT_CLOSE_DELAY_MILLIS)
-    }
+  private fun closeNow(message: String) {
+    stableAccessibilityRoot?.announceForAccessibility(message)
+    runCatching { fragment?.closeFromController() }
+    fragment = null
+    stableAccessibilityRoot = null
+    finalClose = null
   }
   private fun finalAnnouncement(outcome: String) = when (outcome) {
     "expired" -> "This signing request expired. This screen will close."

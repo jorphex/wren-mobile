@@ -595,15 +595,27 @@ internal class AndroidSigningFlowController(
   }
 
   fun rejectByUser() {
-    if (!expiryClosePending) settleOutcome("rejected")
+    if (expiryClosePending) {
+      expiryCloseTimeout?.let(mainHandler::removeCallbacks)
+      expiryCloseTimeout = null
+      settleOutcome("expired")
+      return
+    }
+    settleOutcome("rejected")
   }
 
   fun dismissedUnexpectedly() {
-    if (!settled.get() && !expiryClosePending) settleOutcome("interrupted")
+    if (!settled.get()) {
+      expiryCloseTimeout?.let(mainHandler::removeCallbacks)
+      expiryCloseTimeout = null
+      settleOutcome(if (expiryClosePending) "expired" else "interrupted")
+    }
   }
 
   override fun interruptForLifecycle() {
-    if (!expiryClosePending) settleOutcome("interrupted")
+    expiryCloseTimeout?.let(mainHandler::removeCallbacks)
+    expiryCloseTimeout = null
+    settleOutcome(if (expiryClosePending) "expired" else "interrupted")
   }
 
   private fun LinearLayout.addSection(
@@ -652,7 +664,7 @@ internal class AndroidSigningFlowController(
       settleOutcome("interrupted")
       return
     }
-    approveButton?.isEnabled = false
+    approveButton?.let { AndroidWrenSigningUi.setActionEnabled(it, false) }
     when (val started = coordinator.beginOpen(request.vaultId)) {
       is AndroidVaultOpenStart.Failed -> reject(mapFailure(started.reason))
       is AndroidVaultOpenStart.Authorize -> {
@@ -1054,7 +1066,7 @@ internal class AndroidSigningFlowController(
     timedOpenAuthorization = null
     biometricPrompt?.cancelAuthentication()
     biometricPrompt = null
-    approveButton?.isEnabled = false
+    approveButton?.let { AndroidWrenSigningUi.setActionEnabled(it, false) }
     approvalGuidance?.visibility = View.GONE
     announceReviewStatus("This signing request expired.")
     val close = Runnable {

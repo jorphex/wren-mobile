@@ -228,8 +228,8 @@ internal class AndroidErc20TransferSigningFlowController(
           }
           addFact(context, "Nonce", facts.nonce.toString(), mono = true)
           addFact(context, "Gas limit", facts.gasLimit.toString(), mono = true)
-          addFact(context, "Maximum fee per gas", facts.maxFeePerGas.toString(), mono = true)
-          addFact(context, "Priority fee per gas", facts.maxPriorityFeePerGas.toString(), mono = true)
+          addFact(context, "Maximum fee per gas", "${facts.maxFeePerGas} wei", mono = true)
+          addFact(context, "Priority fee per gas", "${facts.maxPriorityFeePerGas} wei", mono = true)
         }
       },
       onCancel = ::rejectByUser,
@@ -469,6 +469,7 @@ internal class AndroidErc20TransferSigningFlowController(
   private fun settle(outcome: String) {
     if (!settled.compareAndSet(false, true)) return
     cleanup()
+    if (outcome == "interrupted") runCatching(coordinator::lock)
     review.interruptForLifecycle()
     promise.resolve(mapOf("outcome" to outcome, "identity" to request.operationId))
   }
@@ -476,6 +477,7 @@ internal class AndroidErc20TransferSigningFlowController(
   private fun reject(code: String, message: String) {
     if (!settled.compareAndSet(false, true)) return
     cleanup()
+    runCatching(coordinator::lock)
     review.authenticationFailed()
     promise.reject(code, message, null)
   }

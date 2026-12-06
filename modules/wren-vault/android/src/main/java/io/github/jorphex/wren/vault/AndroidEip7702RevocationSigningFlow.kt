@@ -109,7 +109,7 @@ internal class AndroidEip7702RevocationSigningFlowController(
       fact(context, "Account", request.signer.address, technical = true)
       fact(context, "Network", request.chainId)
       fact(context, "Current delegate", request.currentDelegate, technical = true)
-      fact(context, "Maximum native fee", request.maximumNativeFee.toString(), technical = true)
+      fact(context, "Maximum native fee", AndroidNativeTransferReviewPolicy.formatUnits(request.maximumNativeFee, 18, "ETH"), technical = true)
       if (request.warnings.isNotEmpty()) {
         addView(AndroidWrenSigningUi.notice(context, "Before you continue", request.warnings))
       }
@@ -141,14 +141,30 @@ internal class AndroidEip7702RevocationSigningFlowController(
   override fun interruptForLifecycle() = settle("interrupted")
 
   private fun approve() {
-    if (settled.get() || expired() || !isSignerAdmitted()) return settle("interrupted")
-    approve?.isEnabled = false
+    if (settled.get()) return
+    if (expired()) return settle("expired")
+    if (!isSignerAdmitted()) return settle("interrupted")
+    approve?.let {
+      it.text = "Signing…"
+      AndroidWrenSigningUi.setActionEnabled(it, false)
+    }
     when (val opened = coordinator.beginOpen(request.signer.vaultId)) {
       is AndroidVaultOpenStart.Failed -> reject(Failure.FAILED)
       is AndroidVaultOpenStart.AuthenticateTimed -> { timedOperation = opened.operation; authenticateTimed(opened.operation) }
       is AndroidVaultOpenStart.Authorize -> { operation = opened.operation; authenticate(opened.operation) }
       is AndroidVaultOpenStart.Ready -> finishAuthorized(opened.operation)
     }
+  }
+
+  private fun handleAuthError(code: Int) {
+    if (code == BiometricPrompt.ERROR_USER_CANCELED || code == BiometricPrompt.ERROR_NEGATIVE_BUTTON || code == BiometricPrompt.ERROR_CANCELED) {
+      approve?.let {
+        it.text = "Remove delegation"
+        AndroidWrenSigningUi.setActionEnabled(it, true)
+      }
+      return
+    }
+    settle("interrupted")
   }
 
   private fun authenticateTimed(ticket: AndroidVaultTimedOpenAuthorization) {
@@ -169,11 +185,15 @@ internal class AndroidEip7702RevocationSigningFlowController(
       }
       override fun onAuthenticationError(code: Int, message: CharSequence) {
         biometric = null
-        if (!settled.get()) { coordinator.cancel(ticket); timedOperation = null; settle("interrupted") }
+        if (!settled.get()) { coordinator.cancel(ticket); timedOperation = null; handleAuthError(code) }
       }
     })
     biometric = prompt
-    prompt.authenticate(authenticationPrompt())
+    try {
+      prompt.authenticate(authenticationPrompt())
+    } catch (_: RuntimeException) {
+      biometric = null; coordinator.cancel(ticket); timedOperation = null; reject(Failure.FAILED)
+    }
   }
 
   private fun authenticate(open: AndroidVaultOpenAuthorization) {
@@ -183,10 +203,17 @@ internal class AndroidEip7702RevocationSigningFlowController(
         if (settled.get() || result.cryptoObject?.cipher !== open.cipher || !active()) { coordinator.cancel(open); operation = null; return settle("interrupted") }
         finishAuthorized(open)
       }
-      override fun onAuthenticationError(code: Int, message: CharSequence) { biometric = null; if (!settled.get()) settle("interrupted") }
+      override fun onAuthenticationError(code: Int, message: CharSequence) {
+        biometric = null
+        if (!settled.get()) { coordinator.cancel(open); operation = null; handleAuthError(code) }
+      }
     })
     biometric = prompt
-    prompt.authenticate(authenticationPrompt(), BiometricPrompt.CryptoObject(open.cipher))
+    try {
+      prompt.authenticate(authenticationPrompt(), BiometricPrompt.CryptoObject(open.cipher))
+    } catch (_: RuntimeException) {
+      biometric = null; coordinator.cancel(open); operation = null; reject(Failure.FAILED)
+    }
   }
 
   private fun finishAuthorized(open: AndroidVaultOpenAuthorization) {
@@ -212,8 +239,8 @@ internal class AndroidEip7702RevocationSigningFlowController(
     AndroidEip7702RevocationFinalizer.clear(value); clear(); close(); promise.resolve(result)
   }
 
-  private fun settle(outcome: String) { if (!settled.compareAndSet(false, true)) return; clear(); operation?.let { runCatching { coordinator.cancel(it) } }; operation = null; timedOperation?.let { runCatching { coordinator.cancel(it) } }; timedOperation = null; close(); promise.resolve(mapOf("outcome" to outcome, "identity" to request.operationId)) }
-  private fun reject(failure: Failure) { if (!settled.compareAndSet(false, true)) return; clear(); operation?.let { runCatching { coordinator.cancel(it) } }; operation = null; timedOperation?.let { runCatching { coordinator.cancel(it) } }; timedOperation = null; close(); promise.reject(failure.code, failure.message, null) }
+  private fun settle(outcome: String) { if (!settled.compareAndSet(false, true)) return; clear(); operation?.let { runCatching { coordinator.cancel(it) } }; operation = null; timedOperation?.let { runCatching { coordinator.cancel(it) } }; timedOperation = null; if (outcome == "interrupted") runCatching(coordinator::lock); close(); promise.resolve(mapOf("outcome" to outcome, "identity" to request.operationId)) }
+  private fun reject(failure: Failure) { if (!settled.compareAndSet(false, true)) return; clear(); operation?.let { runCatching { coordinator.cancel(it) } }; operation = null; timedOperation?.let { runCatching { coordinator.cancel(it) } }; timedOperation = null; runCatching(coordinator::lock); close(); promise.reject(failure.code, failure.message, null) }
   private fun clear() { expiry?.let(handler::removeCallbacks); expiry = null; biometric?.cancelAuthentication(); biometric = null; stopCapture?.let { runCatching(it) }; stopCapture = null; approve = null; AndroidEip7702RevocationAnalyzer.clear(analysis); request.clear() }
   private fun close() { AndroidEip7702RevocationSigningFlowRegistry.remove(sessionId); runCatching { fragment?.closeFromController() }; fragment = null; runCatching(onSettled) }
   private fun expired() = request.evidenceExpiresAtMs <= System.currentTimeMillis()

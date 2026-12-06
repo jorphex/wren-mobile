@@ -286,21 +286,46 @@ internal class AndroidContractCallSigningFlowController(
     return view.root
   }
 
-  fun rejectByUser() = settle("rejected")
+  fun rejectByUser() {
+    if (delayedClose != null) {
+      delayedClose?.let(mainHandler::removeCallbacks)
+      delayedClose = null
+      finishOutcome("expired")
+      return
+    }
+    settle("rejected")
+  }
 
   fun cancelForApplication(operationId: String): Boolean {
     if (operationId != request.operationId || settled.get()) return false
     settle("interrupted", lockCoordinator = false)
     return true
   }
-  fun dismissedUnexpectedly() { if (!settled.get()) settle("interrupted") }
-  override fun interruptForLifecycle() = settle("interrupted")
+  fun dismissedUnexpectedly() {
+    if (delayedClose != null) {
+      delayedClose?.let(mainHandler::removeCallbacks)
+      delayedClose = null
+      finishOutcome("expired")
+      return
+    }
+    if (!settled.get()) settle("interrupted")
+  }
+  override fun interruptForLifecycle() {
+    if (delayedClose != null) {
+      delayedClose?.let(mainHandler::removeCallbacks)
+      delayedClose = null
+      runCatching(coordinator::lock)
+      finishOutcome("expired")
+      return
+    }
+    settle("interrupted")
+  }
 
   private fun approve() {
     if (!ready()) return updateApproval(announce = true)
     if (expired()) return settle("expired")
     if (!securityActive() || !isSignerAdmitted()) return settle("interrupted")
-    approve?.isEnabled = false
+    approve?.let { AndroidWrenSigningUi.setActionEnabled(it, false) }
     when (val opened = coordinator.beginOpen(request.signer.vaultId)) {
       is AndroidVaultOpenStart.Failed -> reject(mapFailure(opened.reason))
       is AndroidVaultOpenStart.Authorize -> {
@@ -474,7 +499,7 @@ internal class AndroidContractCallSigningFlowController(
   }
 
   private fun revealDetails(context: Context, container: LinearLayout) {
-    container.addView(AndroidWrenSigningUi.label(context, "Rust transaction facts", 18, heading = true))
+    container.addView(AndroidWrenSigningUi.label(context, "Transaction facts", 18, heading = true))
     review.feeEdit?.let { fee ->
       section(context, "Execution fee cap edited", "${fee.originalMaximumNetworkFee} → ${fee.newMaximumNetworkFee}", mono = true, receiver = container)
     }
@@ -495,8 +520,8 @@ internal class AndroidContractCallSigningFlowController(
     section(context, "Review expires", formatExpiry(request.evidenceExpiresAtMs), receiver = container)
     section(context, "Transaction calldata hash", hex(initialAnalysis.calldataHash), true, receiver = container)
     section(context, "Unsigned transaction digest", hex(initialAnalysis.digest), true, receiver = container)
-    section(context, "Rust review commitment", hex(initialAnalysis.reviewCommitment), true, receiver = container)
-    container.addView(AndroidWrenSigningUi.label(context, "App/configured-RPC advisory evidence", 18, heading = true))
+    section(context, "Review commitment", hex(initialAnalysis.reviewCommitment), true, receiver = container)
+    container.addView(AndroidWrenSigningUi.label(context, "Advisory evidence", 18, heading = true))
     section(context, "Advisory anchored balance", request.anchoredBalance.toString(), true, receiver = container)
     section(context, "Advisory pending balance", request.pendingBalance.toString(), true, receiver = container)
     section(context, "Advisory gas estimate", request.gasEstimated.toString(), true, receiver = container)
@@ -515,7 +540,8 @@ internal class AndroidContractCallSigningFlowController(
       }
     }
     section(context, "Advisory target code hash", hex(initialAnalysis.targetCodeHash), true, receiver = container)
-    section(context, "Advisory full target bytecode", request.targetCodeHex, true, receiver = container)
+    val targetCodeBytes = ((request.targetCodeHex.removePrefix("0x").length) / 2)
+    section(context, "Advisory target code size", "$targetCodeBytes bytes", true, receiver = container)
     section(
       context,
       "Preflight fingerprint · recomputed by Wren from advisory inputs",
@@ -573,6 +599,7 @@ internal class AndroidContractCallSigningFlowController(
 
   private fun announceExpiryAndDelayClose(): Boolean {
     val root = reviewRoot ?: return false
+    approve?.let { AndroidWrenSigningUi.setActionEnabled(it, false) }
     announce(root, "This contract-call review expired. It will close shortly.")
     val task = Runnable {
       delayedClose = null

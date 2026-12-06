@@ -174,17 +174,17 @@ internal class AndroidEip1559ReplacementSigningFlowController(
       addView(AndroidWrenSigningUi.notice(context, "Effect", listOf(AndroidEip1559ReplacementReviewCopy.consequence(initialFacts.kind))))
       section(context, "Network", "eip155:${request.admission.chainId}")
       section(context, "From", request.signer.address, mono = true)
-      section(context, "Parent max fee per gas", initialFacts.parentMaxFee, mono = true)
-      section(context, "Replacement max fee per gas", initialFacts.replacementMaxFee, mono = true, strong = true)
+      section(context, "Parent max fee per gas", "${initialFacts.parentMaxFee} wei", mono = true)
+      section(context, "Replacement max fee per gas", "${initialFacts.replacementMaxFee} wei", mono = true, strong = true)
       request.additionalL1Fee?.let { l1Fee ->
         val maximumExecutionFee = runCatching {
           BigInteger(initialFacts.replacementGasLimit)
             .multiply(BigInteger(initialFacts.replacementMaxFee))
         }.getOrNull()
         maximumExecutionFee?.let {
-          section(context, "Execution fee cap", it.toString(), mono = true, strong = true)
+          section(context, "Execution fee cap", AndroidNativeTransferReviewPolicy.formatUnits(it, 18, "ETH"), mono = true, strong = true)
         }
-        section(context, "Estimated Base L1 data fee", l1Fee.toString(), mono = true)
+        section(context, "Estimated L1 data fee", AndroidNativeTransferReviewPolicy.formatUnits(l1Fee, 18, "ETH"), mono = true)
       }
 
       val technical = vertical(context).apply {
@@ -393,9 +393,9 @@ internal class AndroidEip1559ReplacementSigningFlowController(
     section(context, "Parent value (base units)", initialFacts.parentValue, mono = true, receiver = container)
     section(context, "Parent calldata · full", initialFacts.parentCalldataHex, mono = true, receiver = container)
     section(context, "Replacement calldata · full", initialFacts.replacementCalldataHex, mono = true, receiver = container)
-    section(context, "Parent priority fee per gas", initialFacts.parentPriorityFee, mono = true, receiver = container)
+    section(context, "Parent priority fee per gas", "${initialFacts.parentPriorityFee} wei", mono = true, receiver = container)
     section(context, "Parent gas limit", initialFacts.parentGasLimit, mono = true, receiver = container)
-    section(context, "Replacement priority fee per gas", initialFacts.replacementPriorityFee, mono = true, receiver = container)
+    section(context, "Replacement priority fee per gas", "${initialFacts.replacementPriorityFee} wei", mono = true, receiver = container)
     section(context, "Replacement gas limit", initialFacts.replacementGasLimit, mono = true, receiver = container)
     section(context, "Replacement destination", initialFacts.replacementDestination, mono = true, receiver = container)
     section(context, "Replacement value (base units)", initialFacts.replacementValue, mono = true, receiver = container)

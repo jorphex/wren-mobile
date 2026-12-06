@@ -113,10 +113,14 @@ internal class AndroidEarnWorkflowSigningFlowController(
     }
     return AndroidWrenSigningUi.rootWithPinnedActions(context, 2) {
       addView(text(context, review.title, 28, true))
+      if (request.stepIndex > 0) {
+        fact(context, "Step", "Step ${request.stepIndex + 1}")
+      }
       fact(context, "Amount", review.amount.substringBefore(" · "), strong = true)
       fact(context, "Vault", vaultLabel)
       fact(context, "Network", review.networkName)
       fact(context, "From", call.signer.address, mono = true)
+      call.destinationAddress?.let { fact(context, "Contract", it, mono = true) }
       fact(context, if (opStack == null) "Maximum fee" else "Execution fee cap", nativeAmount(maximumExecutionFee), mono = true)
       opStack?.let {
         fact(context, "Estimated L1 data fee", nativeAmount(it.l1Fee), mono = true)
@@ -132,16 +136,55 @@ internal class AndroidEarnWorkflowSigningFlowController(
             .also { broadAcknowledgment = it })
         }
       }
+      val technicalDetails = AndroidWrenSigningUi.vertical(context).apply {
+        visibility = View.GONE
+        fact(context, "Nonce", call.nonce.toString(), mono = true)
+        fact(context, "Gas limit", call.gasLimit.toString(), mono = true)
+        fact(context, "Max fee per gas", "${call.maxFeePerGas} wei", mono = true)
+        fact(context, "Priority fee", "${call.maxPriorityFeePerGas} wei", mono = true)
+      }
+      lateinit var technicalButton: Button
+      technicalButton = button(context, "Show technical details", true) {
+        technicalButton.visibility = View.GONE
+        technicalDetails.visibility = View.VISIBLE
+      }
+      addView(technicalButton)
+      addView(technicalDetails)
       addView(AndroidWrenSigningUi.divider(context))
       addView(button(context, "Cancel", true, ::rejectByUser))
-      approval = button(context, "Continue", false, ::approve).also(::addView)
+      approval = button(context, "Sign step", false, ::approve).also(::addView)
       updateApproval()
     }.also { root = it }
   }
 
-  fun rejectByUser() = settle("rejected")
-  fun dismissedUnexpectedly() { if (!settled.get()) settle("interrupted") }
-  override fun interruptForLifecycle() = settle("interrupted")
+  fun rejectByUser() {
+    if (delayedClose != null) {
+      delayedClose?.let(handler::removeCallbacks)
+      delayedClose = null
+      finish("expired")
+      return
+    }
+    settle("rejected")
+  }
+  fun dismissedUnexpectedly() {
+    if (delayedClose != null) {
+      delayedClose?.let(handler::removeCallbacks)
+      delayedClose = null
+      finish("expired")
+      return
+    }
+    if (!settled.get()) settle("interrupted")
+  }
+  override fun interruptForLifecycle() {
+    if (delayedClose != null) {
+      delayedClose?.let(handler::removeCallbacks)
+      delayedClose = null
+      runCatching(coordinator::lock)
+      finish("expired")
+      return
+    }
+    settle("interrupted")
+  }
   fun cancelForApplication(operationId: String): Boolean {
     if (operationId != request.contractCall.operationId) return false
     settle("interrupted", lockVaultOnInterrupt = false)
@@ -152,7 +195,10 @@ internal class AndroidEarnWorkflowSigningFlowController(
     if (broadAcknowledgment?.isChecked == false) return updateApproval()
     if (expired()) return settle("expired")
     if (!securityActive() || !admissionIsCurrent()) return settle("interrupted")
-    approval?.isEnabled = false
+    approval?.let {
+      it.text = "Signing…"
+      AndroidWrenSigningUi.setActionEnabled(it, false)
+    }
     when (val open = coordinator.beginOpen(request.contractCall.signer.vaultId)) {
       is AndroidVaultOpenStart.Failed -> reject("E_EARN_WORKFLOW_AUTHENTICATION", "Wren could not authenticate this Earn step.")
       is AndroidVaultOpenStart.AuthenticateTimed -> { timedOperation = open.operation; authenticateTimed(open.operation) }
@@ -240,7 +286,12 @@ internal class AndroidEarnWorkflowSigningFlowController(
     if (!settled.compareAndSet(false, true)) return
     operation?.let(::cancel); operation = null; timedOperation?.let { runCatching { coordinator.cancel(it) } }; timedOperation = null
     if (outcome == "interrupted" && lockVaultOnInterrupt) runCatching(coordinator::lock)
-    if (outcome == "expired" && root != null) { root?.announceForAccessibility("This Earn review expired. It will close shortly."); delayedClose = Runnable { finish(outcome) }.also { handler.postDelayed(it, 2_000) }; return }
+    if (outcome == "expired" && root != null) {
+      approval?.let { AndroidWrenSigningUi.setActionEnabled(it, false) }
+      root?.announceForAccessibility("This Earn review expired. It will close shortly.")
+      delayedClose = Runnable { finish(outcome) }.also { handler.postDelayed(it, 2_000) }
+      return
+    }
     finish(outcome)
   }
   private fun finish(outcome: String) {
@@ -251,7 +302,13 @@ internal class AndroidEarnWorkflowSigningFlowController(
       "contractCall" to mapOf("outcome" to outcome, "identity" to request.contractCall.operationId),
     ))
   }
-  private fun reject(code: String, message: String) { if (!settled.compareAndSet(false, true)) return; clear(); close(); promise.reject(code, message, null) }
+  private fun reject(code: String, message: String) {
+    if (!settled.compareAndSet(false, true)) return
+    operation?.let(::cancel); operation = null
+    timedOperation?.let { runCatching { coordinator.cancel(it) } }; timedOperation = null
+    runCatching(coordinator::lock)
+    clear(); close(); promise.reject(code, message, null)
+  }
   private fun cancel(open: AndroidVaultOpenAuthorization) { runCatching { coordinator.cancel(open) }; operation = null }
   private fun close() { AndroidEarnWorkflowSigningFlowRegistry.remove(sessionId); runCatching { fragment?.closeFromController() }; fragment = null; runCatching(onSettled) }
   private fun clear() {
@@ -263,7 +320,12 @@ internal class AndroidEarnWorkflowSigningFlowController(
   private fun scheduleExpiry() { expiry = Runnable { if (!settled.get()) settle("expired") }.also { handler.postDelayed(it, (request.contractCall.evidenceExpiresAtMs - System.currentTimeMillis()).coerceAtLeast(0)) } }
   private fun expired() = request.contractCall.evidenceExpiresAtMs <= System.currentTimeMillis()
   private fun securityActive() = !captureDetected.get() && !expired() && admissionIsCurrent() && activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && ((fragment?.dialog?.window?.attributes?.flags ?: 0) and WindowManager.LayoutParams.FLAG_SECURE) != 0
-  private fun updateApproval() { approval?.isEnabled = broadAcknowledgment?.isChecked != false }
+  private fun updateApproval() {
+    approval?.let {
+      it.text = "Sign step"
+      AndroidWrenSigningUi.setActionEnabled(it, broadAcknowledgment?.isChecked != false)
+    }
+  }
   private fun LinearLayout.fact(
     context: Context,
     label: String,

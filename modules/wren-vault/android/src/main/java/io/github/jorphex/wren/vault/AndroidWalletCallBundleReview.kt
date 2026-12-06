@@ -128,6 +128,8 @@ internal class AndroidWalletCallBundleReviewController(
         }
         AndroidTokenAuthorization.parse(call.data)?.let { authorization ->
           addView(AndroidWrenSigningUi.fact(activity, "Action", authorization.title(request.chainId, call.to)))
+          val amount = authorization.amountLabel(request.chainId, call.to)
+          addView(AndroidWrenSigningUi.fact(activity, amount.first, amount.second, monospace = true, strong = true))
           addView(AndroidWrenSigningUi.fact(
             activity, if (authorization.operator) "Operator" else "Spender", authorization.spender,
             monospace = true, addressSafety = addressSafety,
@@ -171,8 +173,14 @@ internal class AndroidWalletCallBundleReviewController(
       setContentView(reviewRoot)
     }
     this.dialog = dialog
-    dialog.setOnCancelListener { settle("interrupted") }
-    dialog.show()
+    dialog.setOnCancelListener { settle("rejected") }
+    dialog.setOnDismissListener { if (!settled.get()) settle("interrupted") }
+    try {
+      dialog.show()
+    } catch (_: RuntimeException) {
+      settle("interrupted")
+      return
+    }
     dialog.window?.apply {
       addFlags(WindowManager.LayoutParams.FLAG_SECURE)
       AndroidWrenSigningUi.configureFullScreen(this)
