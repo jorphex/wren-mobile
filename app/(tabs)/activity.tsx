@@ -308,15 +308,15 @@ export default function ActivityRoute() {
         valuesHidden={privacy.accountValuesHidden}
       />
       <WrenReviewOverlay
-        confirmLabel="Clear local records"
-        consequence="Deletes eligible local transfer or review records for this account, including records hidden by filters. Also clears received-token, app-request and onchain search records, plus recent-recipient memory for every account on this device. Pending work and on-chain history stay unchanged."
+        confirmLabel="Clear history"
+        consequence="Removes completed activity and recent recipients from this device. Pending transactions and your on-chain history won’t be affected."
         kind="destructive"
         onCancel={() => setClearCandidates(undefined)}
         onConfirm={confirmClear}
         pending={clearing}
-        pendingLabel="Clearing local history…"
+        pendingLabel="Clearing history…"
         restoreFocusRef={clearLauncherRef}
-        title="Clear local records on this device?"
+        title="Clear history on this device?"
         visible={clearCandidates !== undefined}
       />
     </>

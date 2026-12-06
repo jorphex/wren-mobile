@@ -335,7 +335,7 @@ export default function ContactsScreen() {
             actionLabel="Try again"
             icon="alert"
             kind="error"
-            message="Wren could not validate the local contact list."
+            message="Couldn’t load your saved contacts. Try again."
             onAction={() => void refresh()}
             title="Contacts unavailable"
           />
@@ -489,7 +489,7 @@ export default function ContactsScreen() {
       </WrenScreen>
       <WrenReviewOverlay
         confirmLabel="Continue to share"
-        consequence="Shares names, addresses, notes, and source details as plain text. Wallet secrets are not included."
+        consequence="Shares names, addresses, notes, and source details as unencrypted text. Wallet secrets are not included."
         onCancel={() => {
           if (exportGeneration !== undefined) {
             finishArchive(exportGeneration);
@@ -497,7 +497,7 @@ export default function ContactsScreen() {
         }}
         onConfirm={confirmExport}
         restoreFocusRef={exportLauncherRef}
-        title="Export plaintext contacts?"
+        title="Export unencrypted contacts?"
         visible={exportGeneration !== undefined}
       />
       <WrenReviewOverlay

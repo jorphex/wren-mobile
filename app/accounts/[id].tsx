@@ -840,9 +840,9 @@ function Eip7702AwarenessFacts({
 
   const detail =
     observation.status === "nested"
-      ? "The first delegate also has a delegation marker. Wren does not follow further delegations."
+      ? "This delegate also points to another delegate. Wren only shows the first one."
       : observation.status === "empty-delegate-code"
-        ? "The configured RPC returned empty code for this delegate. This can also be a precompile."
+        ? "No contract code was found at this address. It may be a built-in network address."
         : null;
   return (
     <AwarenessSurface>
@@ -1017,16 +1017,16 @@ function Eip7702RevocationAction({
   return (
     <View style={styles.revocationAction}>
       <WrenButton
-        accessibilityHint="Opens the protected native review"
+        accessibilityHint="Opens confirmation screen"
         busy={busy}
-        busyLabel="Preparing secure review…"
+        busyLabel="Preparing…"
         label="Remove delegation"
         onPress={() => void run()}
         variant="danger"
       />
       {failed ? (
         <WrenNotice
-          message="The secure removal did not finish."
+          message="Nothing was changed. Check your connection and try again."
           tone="danger"
           title="Delegation not removed"
         />

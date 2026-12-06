@@ -365,11 +365,11 @@ export function SettingsDataScreen({
       ) : null}
       <WrenReviewOverlay
         confirmLabel="Continue to share"
-        consequence="Shares preferences and built-in network settings as plain text. Wallets and secrets are not included."
+        consequence="Shares preferences and built-in network settings as unencrypted text. Wallets and secrets are not included."
         onCancel={() => setExportReviewVisible(false)}
         onConfirm={exportSettings}
         restoreFocusRef={exportLauncherRef}
-        title="Export plaintext settings?"
+        title="Export unencrypted settings?"
         visible={exportReviewVisible}
       />
     </WrenScreen>

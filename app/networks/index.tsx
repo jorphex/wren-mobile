@@ -308,10 +308,7 @@ export default function NetworksScreen() {
               : {})}
             icon="network"
             kind={loadError ? "error" : "loading"}
-            message={
-              loadError ??
-              "Loading the validated network registry on this device…"
-            }
+            message={loadError ?? "Loading your saved networks…"}
             title={loadError ? "Networks unavailable" : "Loading networks…"}
           />
         ) : (
@@ -344,7 +341,7 @@ export default function NetworksScreen() {
       </WrenScreen>
       <WrenReviewOverlay
         confirmLabel="Delete network"
-        consequence="Deletes this network, its RPC endpoints, and its local token definitions. It removes any imported signing profile from use and disconnects apps that need this network. Your on-chain assets and history stay."
+        consequence="Removes this network, its custom URLs, and added tokens from this device, and disconnects apps using it. Your on-chain funds and history stay safe."
         kind="destructive"
         {...(deleteSucceeded ? { dismissRestoreFocusRef: addNetworkRef } : {})}
         onCancel={() => setDeleteCandidate(undefined)}

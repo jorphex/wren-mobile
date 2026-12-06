@@ -136,7 +136,7 @@ export default function DiagnosticsScreen() {
       onBack={() =>
         router.canGoBack() ? router.back() : router.replace("/settings")
       }
-      subtitle="A local support bundle with private data excluded."
+      subtitle="Troubleshooting info without any private data."
       title="Diagnostics"
     >
       {!facts && !error ? (

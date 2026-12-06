@@ -88,17 +88,13 @@ function DerivationUnavailableScreen() {
     });
   };
   return (
-    <WrenScreen
-      backLabel="Accounts"
-      onBack={leave}
-      title="Account derivation unavailable"
-    >
+    <WrenScreen backLabel="Accounts" onBack={leave} title="Can’t add account">
       <WrenStateView
         actionLabel="Back to accounts"
         kind="empty"
-        message="Account derivation is not available in this build. Nothing was changed."
+        message="Adding another address from a recovery phrase isn’t available in this version. Nothing was changed."
         onAction={leave}
-        title="Unavailable in this build"
+        title="Not available"
       />
     </WrenScreen>
   );

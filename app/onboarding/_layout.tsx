@@ -17,10 +17,10 @@ export default function OnboardingLayout() {
         <WrenStateView
           icon="alert"
           kind="error"
-          message="This onboarding link is not supported. Open Wren normally to continue."
+          message="This link isn’t supported during setup. Start over to continue."
           actionLabel="Start over"
           onAction={() => navigateOnce("/onboarding")}
-          title="Start over"
+          title="Unsupported link"
         />
       </WrenScreen>
     );

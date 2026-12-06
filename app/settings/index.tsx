@@ -81,7 +81,7 @@ export default function SettingsScreen() {
             checked={recentRecipients.enabled}
             controlRef={recentRecipientsLauncherRef}
             disabled={recentRecipients.saving}
-            description="Show successful local send recipients. Turning this off deletes them."
+            description="Suggest addresses you’ve sent to before. Turning this off clears the list."
             label="Recent recipients"
             onCheckedChange={(next) => void setRecentRecipients(next)}
           />
@@ -102,7 +102,7 @@ export default function SettingsScreen() {
           accessibilityHint="Opens local notification settings"
           onPress={() => void navigateOnce("/settings/notifications")}
           showChevron
-          subtitle="Opt-in local alerts via your configured RPC."
+          subtitle="Local alerts checked through your network RPC."
           title="Notifications"
         />
       </WrenListSection>
@@ -121,7 +121,7 @@ export default function SettingsScreen() {
             <WrenSwitch
               checked={services.enabled && services.prices}
               disabled={savingServices}
-              description="DefiLlama and GeckoTerminal. Pausing hides USD quotes."
+              description="DefiLlama and GeckoTerminal. Turning this off hides USD prices."
               label="USD prices"
               onCheckedChange={(enabled) =>
                 externalServicePreferences.set("prices", enabled)
@@ -140,7 +140,7 @@ export default function SettingsScreen() {
         ) : externalServices.phase === "read-error" ? (
           <WrenListRow
             onPress={() => void externalServicePreferences.load()}
-            subtitle="External services are paused until settings load."
+            subtitle="External services stay off until settings load."
             title="Retry loading external service settings"
           />
         ) : (
@@ -149,7 +149,7 @@ export default function SettingsScreen() {
         {externalServices.phase === "save-error" ? (
           <WrenListRow
             onPress={() => void externalServicePreferences.retrySave()}
-            subtitle="Couldn’t save the change. Paused services stay off for this session."
+            subtitle="Couldn’t save. Turned-off services stay off for this session."
             title="Retry saving external service settings"
           />
         ) : null}
@@ -157,7 +157,7 @@ export default function SettingsScreen() {
       <WrenReviewOverlay
         cancelLabel="Keep recipients"
         confirmLabel="Delete recipients"
-        consequence="This deletes every successful local send recipient stored on this device. It cannot be undone."
+        consequence="Deletes your saved recent recipients on this device. This can’t be undone."
         kind="destructive"
         onCancel={() => setRecentRecipientDeletionReviewVisible(false)}
         onConfirm={() => void deleteRecentRecipients()}

@@ -168,7 +168,7 @@ export default function ReceiveScreen() {
   const qrLabel =
     account && (allNetworks || chain)
       ? allNetworks
-        ? `Chain-neutral address QR for ${account.address} across enabled EVM networks`
+        ? `Address QR for ${account.address} across enabled networks`
         : `${qrIsAddressOnly ? "Address-only QR" : "Payment request"} for ${account.address} on ${networkName}${
             qrIsAddressOnly
               ? ""
@@ -512,13 +512,13 @@ export default function ReceiveScreen() {
         visible={networkSheetOpen}
       >
         <Text style={styles.networkChoiceCopy}>
-          All networks shares the address only. Choose one network to add an
-          optional native amount.
+          All networks shares only your address. Pick one network to request an
+          amount.
         </Text>
         <WrenSelectionGroup style={styles.networkOptions}>
           <WrenSelectionOption
-            accessibilityHint="Shares a chain-neutral address request"
-            label="All enabled networks"
+            accessibilityHint="Shares your address without locking to one network"
+            label="All networks"
             onPress={() => chooseNetwork("all")}
             selected={allNetworks}
           />

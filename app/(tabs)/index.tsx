@@ -136,16 +136,16 @@ const MAX_WALLET_ASSET_PREVIEW = 6;
 const WALLET_CALL_STATUS_COPY: Readonly<
   Record<number, Readonly<{ title: string; message: string }>>
 > = {
-  100: { title: "Pending", message: "Completion is not confirmed yet." },
-  200: { title: "Confirmed", message: "Every call completed." },
+  100: { title: "Pending", message: "Still waiting for confirmation." },
+  200: { title: "Confirmed", message: "All actions completed." },
   400: { title: "Not sent", message: "Wren will not retry this request." },
   500: {
-    title: "Reverted",
-    message: "The calls were included but did not complete.",
+    title: "Failed",
+    message: "This request failed on-chain.",
   },
   600: {
     title: "Partially completed",
-    message: "Some calls completed and others did not.",
+    message: "Some actions completed and others failed.",
   },
 };
 
@@ -1381,8 +1381,8 @@ export default function HomeScreen() {
             kind={chainLoadError ? "error" : "loading"}
             message={
               chainLoadError
-                ? "Could not load the saved network registry."
-                : "Loading the saved network registry…"
+                ? "Couldn’t load your saved networks. Try again."
+                : "Loading your networks…"
             }
             title={chainLoadError ? "Networks unavailable" : "Loading network"}
           />
@@ -1566,20 +1566,20 @@ export default function HomeScreen() {
             )}
             {displayAccount.type === "watch" ? (
               <Text style={styles.watchHint}>
-                Send and Connect require a local signing account.
+                Watch-only accounts can’t send or connect to apps.
               </Text>
             ) : null}
           </>
         ) : accountRegistryFailed ? (
           <WrenStateView
             kind="error"
-            message="Could not load the saved account registry."
+            message="Couldn’t load your saved accounts. Try again."
             title="Accounts unavailable"
           />
         ) : !accountRegistryReady ? (
           <WrenStateView
             kind="loading"
-            message="Loading the saved account registry…"
+            message="Loading your accounts…"
             title="Loading accounts"
           />
         ) : (
@@ -1619,7 +1619,7 @@ export default function HomeScreen() {
           activeSheet === "accounts"
             ? "Accounts"
             : activeSheet === "network"
-              ? "Network scope"
+              ? "Network"
               : activeSheet === "wallet-call-status"
                 ? "Request status"
                 : "Wallet"
@@ -1657,7 +1657,7 @@ export default function HomeScreen() {
               <WrenStateView
                 actionLabel="Open Accounts"
                 kind="empty"
-                message="Open Accounts to add a watch account."
+                message="Open Accounts to create, import, or track an account."
                 onAction={() => {
                   setActiveSheet(null);
                   if (sheet) router.setParams({ origin: "", sheet: "" });

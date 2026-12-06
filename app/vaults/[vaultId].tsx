@@ -246,7 +246,7 @@ export default function VaultSettingsScreen() {
       {!resolved ? (
         <WrenStateView
           kind="loading"
-          message="Reading public vault details."
+          message="Loading vault details…"
           title="Loading vault…"
         />
       ) : !snapshot ? (

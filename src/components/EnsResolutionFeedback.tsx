@@ -43,9 +43,7 @@ export function EnsResolutionFeedback({
         <Text selectable style={styles.address}>
           {resolution.observation.address}
         </Text>
-        <Text style={styles.secondary}>
-          Ethereum Mainnet · configured RPC observation
-        </Text>
+        <Text style={styles.secondary}>Resolved on Ethereum Mainnet</Text>
         <Text style={styles.secondary}>
           ENS names can change. Confirm the address before adding.
         </Text>

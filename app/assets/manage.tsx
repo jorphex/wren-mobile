@@ -420,7 +420,7 @@ export default function ManageLocalTokensScreen() {
             !state && !message ? (
               <WrenStateView
                 kind="loading"
-                message="Reading validated local token records."
+                message="Loading your saved tokens…"
                 title="Loading tokens…"
               />
             ) : message ? (
@@ -449,8 +449,8 @@ export default function ManageLocalTokensScreen() {
             addedRows.length + hiddenRows.length > 0 ? (
               <View style={styles.footer}>
                 <Text style={styles.footnote}>
-                  Token labels are reported by their contracts through your
-                  configured RPC.
+                  Custom token names and symbols come from their contracts and
+                  aren’t verified.
                 </Text>
               </View>
             ) : null
