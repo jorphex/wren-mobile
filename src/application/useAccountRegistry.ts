@@ -38,7 +38,7 @@ export function useAccountRegistry(database: SQLiteDatabase, active = true) {
   const load = useCallback(async () => {
     const requestGeneration = ++generation.current;
     if (!active || !focused.current || AppState.currentState !== "active") {
-      setState({ phase: "loading" });
+      if (!active) setState({ phase: "loading" });
       return;
     }
     setState((current) =>

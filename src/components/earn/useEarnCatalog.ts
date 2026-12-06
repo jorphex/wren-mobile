@@ -96,10 +96,21 @@ export function useEarnCatalog() {
     if (kong)
       permission?.addEventListener("abort", cancelMetadata, { once: true });
     metadataPort.current = kong;
-    setState({
-      ...INITIAL_STATE,
-      metadataPhase: allowed ? "loading" : "unavailable",
-    });
+    setState((current) =>
+      current.phase === "ready"
+        ? {
+            ...current,
+            metadataPhase: retainedMetadata
+              ? "ready"
+              : allowed
+                ? current.metadataPhase
+                : "unavailable",
+          }
+        : {
+            ...INITIAL_STATE,
+            metadataPhase: allowed ? "loading" : "unavailable",
+          },
+    );
 
     const localPromise = readEarnReadAuthoritySnapshot(database).then(
       (authority) => {

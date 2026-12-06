@@ -1,5 +1,5 @@
 import { useFonts } from "expo-font";
-import { Stack } from "expo-router";
+import { Stack, useGlobalSearchParams, usePathname } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import * as SystemUI from "expo-system-ui";
 import { StatusBar } from "expo-status-bar";
@@ -15,9 +15,13 @@ import { AppState, StyleSheet, Text, View } from "react-native";
 
 import WrenVaultModule from "../modules/wren-vault";
 import { readProductState } from "../src/adapters/sqlite/productState";
-import { navigationSingleFlight } from "../src/application/navigationSingleFlight";
+import {
+  navigationLocationKey,
+  navigationSingleFlight,
+} from "../src/application/navigationSingleFlight";
 import { AssetPortfolioPresentationProvider } from "../src/application/assetPortfolioPresentation";
 import { subscribeToProductState } from "../src/application/productOnboarding";
+import { WrenBackground } from "../src/components/WrenBackground";
 import { WrenScreen } from "../src/components/WrenScreen";
 import { WrenRouteStack } from "../src/components/WrenRouteStack";
 import { WrenStateView } from "../src/components/WrenStateView";
@@ -226,34 +230,52 @@ function BootstrapGate({
   );
 }
 
+function NavigationLocationObserver() {
+  const pathname = usePathname();
+  const params = useGlobalSearchParams();
+  const locationKey = navigationLocationKey(pathname, params);
+  const previousLocation = useRef(locationKey);
+  useEffect(() => {
+    if (previousLocation.current !== locationKey) {
+      previousLocation.current = locationKey;
+      navigationSingleFlight.reset();
+    }
+  }, [locationKey]);
+  return null;
+}
+
 function ProductStack({
   qualificationBuild,
   returning,
 }: Readonly<{ qualificationBuild: boolean; returning: boolean }>) {
   const database = usePublicDatabase();
   const productStack = (
-    <WrenRouteStack>
-      <Stack.Protected guard={returning}>
-        <Stack.Screen name="(tabs)" />
-        <Stack.Screen name="activity" />
-        <Stack.Screen name="accounts" />
-        <Stack.Screen name="assets" />
-        <Stack.Screen name="contacts" />
-        <Stack.Screen name="earn" />
-        <Stack.Screen name="inspector" />
-        <Stack.Screen name="networks" />
-        <Stack.Screen name="receive" />
-        <Stack.Screen name="send/index" />
-        <Stack.Protected guard={qualificationBuild}>
-          <Stack.Screen name="send/sweep" />
+    <WrenBackground>
+      <NavigationLocationObserver />
+      <WrenRouteStack>
+        <Stack.Protected guard={returning}>
+          <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="activity" />
+          <Stack.Screen name="accounts" />
+          <Stack.Screen name="assets" />
+          <Stack.Screen name="connections" />
+          <Stack.Screen name="contacts" />
+          <Stack.Screen name="earn" />
+          <Stack.Screen name="inspector" />
+          <Stack.Screen name="networks" />
+          <Stack.Screen name="receive" />
+          <Stack.Screen name="send/index" />
+          <Stack.Protected guard={qualificationBuild}>
+            <Stack.Screen name="send/sweep" />
+          </Stack.Protected>
+          <Stack.Screen name="settings" />
+          <Stack.Screen name="vaults" />
         </Stack.Protected>
-        <Stack.Screen name="settings" />
-        <Stack.Screen name="vaults" />
-      </Stack.Protected>
-      <Stack.Protected guard={!returning}>
-        <Stack.Screen name="onboarding" />
-      </Stack.Protected>
-    </WrenRouteStack>
+        <Stack.Protected guard={!returning}>
+          <Stack.Screen name="onboarding" />
+        </Stack.Protected>
+      </WrenRouteStack>
+    </WrenBackground>
   );
   return (
     <AssetPortfolioPresentationProvider>

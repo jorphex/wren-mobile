@@ -24,7 +24,6 @@ import {
   wrenTextStyles,
   wrenType,
 } from "../design/wren";
-import { WrenBackground } from "./WrenBackground";
 import { WrenIcon } from "./WrenIcon";
 
 export type WrenScreenProps = PropsWithChildren<{
@@ -72,8 +71,8 @@ export function WrenScreen({
   const tabRoot = presentation === "tab";
   const fixedShelf = actionShelf ?? footer;
   const hasRouteHeader = !tabRoot && (onBack !== undefined || headerAction);
-  // Tab roots share the navigator's full-height canvas, including its tab bar.
-  const Background = tabRoot ? View : WrenBackground;
+  // All screens share the single static root WrenBackground.
+  const Background = View;
   const content = (
     <View style={[styles.content, tabRoot && styles.tabContent, contentStyle]}>
       {hero ? (

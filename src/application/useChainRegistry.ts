@@ -37,7 +37,9 @@ export function useChainRegistry(database: SQLiteDatabase) {
     ChainRegistrySnapshot | undefined
   > => {
     const requestGeneration = ++generation.current;
-    setState({ phase: "loading" });
+    setState((current) =>
+      current.phase === "ready" ? current : { phase: "loading" },
+    );
     try {
       const snapshot = await readChainRegistry(database);
       if (requestGeneration !== generation.current || !focused.current) {

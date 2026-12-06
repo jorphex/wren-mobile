@@ -1,3 +1,4 @@
+import { memo } from "react";
 import {
   Pressable,
   StyleSheet,
@@ -196,22 +197,32 @@ function accessibilityContextLabel(entry: ActivityTimelineEntry): string {
   return `${activityNetworkLabel(entry.chainId)} · full recipient ${recipient(entry)}`;
 }
 
-function timeLabel(milliseconds: number): string {
+const ACTIVITY_TIME_FORMAT = (() => {
   try {
-    const date = new Date(milliseconds);
-    if (Number.isNaN(date.getTime())) return "Time unavailable";
     return new Intl.DateTimeFormat(undefined, {
       month: "short",
       day: "numeric",
       hour: "numeric",
       minute: "2-digit",
-    }).format(date);
+    });
+  } catch {
+    return undefined;
+  }
+})();
+
+function timeLabel(milliseconds: number): string {
+  try {
+    const date = new Date(milliseconds);
+    if (Number.isNaN(date.getTime())) return "Time unavailable";
+    return ACTIVITY_TIME_FORMAT
+      ? ACTIVITY_TIME_FORMAT.format(date)
+      : date.toLocaleString();
   } catch {
     return "Time unavailable";
   }
 }
 
-export function ActivityTimelineRow({
+export const ActivityTimelineRow = memo(function ActivityTimelineRow({
   entry,
   onOpen,
   valuesHidden = true,
@@ -333,7 +344,7 @@ export function ActivityTimelineRow({
       )}
     </View>
   );
-}
+});
 
 function StatusTile({ entry }: { readonly entry: ActivityTimelineEntry }) {
   const status = entry.status;

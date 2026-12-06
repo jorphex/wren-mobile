@@ -147,21 +147,22 @@ export function WrenSheet({
       }
       backdropProgress.setValue(0);
       sheetProgress.setValue(0);
-      const frame = requestAnimationFrame(() => {
-        Animated.parallel([
-          Animated.timing(backdropProgress, {
-            duration: wrenMotion.standard,
-            toValue: 1,
-            useNativeDriver: true,
-          }),
-          Animated.timing(sheetProgress, {
-            duration: wrenMotion.slow,
-            toValue: 1,
-            useNativeDriver: true,
-          }),
-        ]).start();
-      });
-      return () => cancelAnimationFrame(frame);
+      Animated.parallel([
+        Animated.timing(backdropProgress, {
+          duration: wrenMotion.fast,
+          toValue: 1,
+          useNativeDriver: true,
+        }),
+        Animated.timing(sheetProgress, {
+          duration: wrenMotion.standard,
+          toValue: 1,
+          useNativeDriver: true,
+        }),
+      ]).start();
+      return () => {
+        backdropProgress.stopAnimation();
+        sheetProgress.stopAnimation();
+      };
     }
     if (!mounted) return undefined;
     if (reduceMotion) {
@@ -177,7 +178,7 @@ export function WrenSheet({
         useNativeDriver: true,
       }),
       Animated.timing(sheetProgress, {
-        duration: wrenMotion.standard,
+        duration: wrenMotion.fast,
         toValue: 0,
         useNativeDriver: true,
       }),
@@ -189,6 +190,8 @@ export function WrenSheet({
       sheetProgress.stopAnimation();
     };
   }, [backdropProgress, mounted, reduceMotion, sheetProgress, visible]);
+
+  if (!mounted) return null;
 
   const content = presented.scroll ? (
     <ScrollView

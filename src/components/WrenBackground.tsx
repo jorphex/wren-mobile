@@ -118,7 +118,7 @@ const styles = StyleSheet.create({
   grain: {
     bottom: 0,
     left: 0,
-    mixBlendMode: "overlay",
+    opacity: 0.035,
     position: "absolute",
     right: 0,
     top: 0,
