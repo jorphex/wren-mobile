@@ -83,8 +83,14 @@ export function WalletConnectFeedback({
   if (viewingTransaction && presentedOperationId !== feedbackOperationId) {
     setPresentedOperationId(feedbackOperationId);
   }
+  const overlayVisible = Boolean(
+    controller.state.safeMethodReview ||
+    controller.state.guardrailWarning ||
+    controller.state.chainSwitch,
+  );
   const showTransactionToast =
     !viewingTransaction &&
+    !(overlayVisible && feedback?.phase === "preparing") &&
     (!feedbackOperationId || presentedOperationId !== feedbackOperationId);
   const { dismissTransactionFeedback } = controller;
   useEffect(() => {
@@ -250,6 +256,16 @@ function WalletConnectTransactionNotice({
       title: `Submitted on ${network}`,
       message: undefined,
       tone: "success",
+    },
+    signed: {
+      title: "Signed",
+      message: undefined,
+      tone: "success",
+    },
+    expired: {
+      title: "Review expired",
+      message: feedback.message ?? "Nothing was signed.",
+      tone: "warning",
     },
     uncertain: {
       title: `Submission uncertain on ${network}`,

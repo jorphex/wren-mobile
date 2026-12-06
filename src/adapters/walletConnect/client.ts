@@ -384,6 +384,8 @@ export interface WalletConnectTransactionHandler {
     | Readonly<{
         readonly outcome:
           | "rejected"
+          | "expired"
+          | "interrupted"
           | "unavailable"
           | "uncertain"
           | "invalid-transaction"
@@ -400,7 +402,14 @@ export interface WalletConnectTransactionHandler {
 export type WalletConnectTransactionFeedback = Readonly<{
   accountId: string;
   chainId: string;
-  phase: "preparing" | "submitting" | "submitted" | "uncertain" | "failed";
+  phase:
+    | "preparing"
+    | "submitting"
+    | "submitted"
+    | "signed"
+    | "expired"
+    | "uncertain"
+    | "failed";
   operationId?: string;
   message?: string;
 }>;
@@ -3204,6 +3213,23 @@ export class WalletConnectTransport {
     } catch {
       return qualifiedUnauthorized();
     }
+    const presentBundle = (
+      phase?: WalletConnectTransactionFeedback["phase"],
+      message?: string,
+    ) => {
+      this.emit({
+        type: "transaction-feedback",
+        feedback: phase
+          ? Object.freeze({
+              accountId: authority.account.id,
+              chainId: request.intent.chainId,
+              phase,
+              ...(message && { message }),
+            })
+          : undefined,
+      });
+    };
+    presentBundle("preparing");
     let guardrailFailed = false;
     try {
       const resolution = await this.runSigningReview(
@@ -3256,15 +3282,30 @@ export class WalletConnectTransport {
           return operation();
         },
       );
-      return guardrailFailed ? qualifiedUnauthorized() : resolution;
+      const finalResolution = guardrailFailed
+        ? qualifiedUnauthorized()
+        : resolution;
+      if (finalResolution.outcome === "result") {
+        presentBundle("submitted");
+      } else if (finalResolution.code === 4001) {
+        presentBundle();
+      } else {
+        presentBundle("failed", finalResolution.message);
+      }
+      return finalResolution;
     } catch {
-      return guardrailFailed
+      const failure = guardrailFailed
         ? qualifiedUnauthorized()
         : Object.freeze({
             outcome: "error" as const,
             code: -32603 as const,
             message: "Wallet-call review could not be completed.",
           });
+      presentBundle(
+        "failed",
+        failure.outcome === "error" ? failure.message : undefined,
+      );
+      return failure;
     }
   }
 
@@ -3664,6 +3705,14 @@ export class WalletConnectTransport {
           }),
         );
       }
+      if (result.outcome === "expired") {
+        present("expired", "The review expired before signing.");
+        return qualifiedRejected();
+      }
+      if (result.outcome === "interrupted") {
+        present();
+        return qualifiedRejected();
+      }
       if (result.outcome !== "submitted") {
         present();
         return qualifiedRejected();
@@ -3713,12 +3762,39 @@ export class WalletConnectTransport {
       throw new Error("Signing capability is unavailable");
     }
 
-    return this.runSigningReview(
+    const result = await this.runSigningReview(
       review.identity,
       review.expiresAt,
       handler,
       () => handler.personalSign(account, review),
     );
+    this.emitSigningFeedback(account.id, review.chainId, result.outcome);
+    return result;
+  }
+
+  private emitSigningFeedback(
+    accountId: string,
+    chainId: string,
+    outcome: string,
+  ) {
+    if (outcome === "signed") {
+      this.emit({
+        type: "transaction-feedback",
+        feedback: Object.freeze({ accountId, chainId, phase: "signed" }),
+      });
+    } else if (outcome === "expired") {
+      this.emit({
+        type: "transaction-feedback",
+        feedback: Object.freeze({
+          accountId,
+          chainId,
+          phase: "expired",
+          message: "The review expired before signing.",
+        }),
+      });
+    } else {
+      this.emit({ type: "transaction-feedback", feedback: undefined });
+    }
   }
 
   private async runEip712V4(account: SecretAccount, review: Eip712Review) {
@@ -3752,7 +3828,7 @@ export class WalletConnectTransport {
     } catch {
       throw new Error("EIP-712 guardrail admission is unavailable");
     }
-    return this.runSigningReview(
+    const result = await this.runSigningReview(
       review.identity,
       review.expiresAt,
       handler,
@@ -3778,6 +3854,8 @@ export class WalletConnectTransport {
         return handler.eip712V4!(account, review);
       },
     );
+    this.emitSigningFeedback(account.id, review.chainId, result.outcome);
+    return result;
   }
 
   private async runEip712V3(
@@ -3829,7 +3907,7 @@ export class WalletConnectTransport {
     } catch {
       throw new Error("EIP-712 V3 guardrail admission is unavailable");
     }
-    return this.runSigningReview(
+    const result = await this.runSigningReview(
       review.identity,
       review.expiresAt,
       { cancel: () => cancel(review.identity), exactCancellation: true },
@@ -3855,6 +3933,8 @@ export class WalletConnectTransport {
         return sign(account, review);
       },
     );
+    this.emitSigningFeedback(account.id, review.chainId, result.outcome);
+    return result;
   }
 
   private async runSigningReview<Result>(

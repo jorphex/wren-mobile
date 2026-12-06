@@ -991,10 +991,17 @@ export function useWalletConnect(
   );
   const feedback = state.transactionFeedback;
   useEffect(() => {
-    if (feedback?.phase !== "submitted") return;
+    if (
+      feedback?.phase !== "submitted" &&
+      feedback?.phase !== "signed" &&
+      feedback?.phase !== "expired"
+    ) {
+      return;
+    }
+    const delayMs = feedback.phase === "submitted" ? 8_000 : 6_000;
     const timeout = setTimeout(
       () => dismissTransactionFeedback(feedback),
-      8_000,
+      delayMs,
     );
     return () => clearTimeout(timeout);
   }, [dismissTransactionFeedback, feedback]);

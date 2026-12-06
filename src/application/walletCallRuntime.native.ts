@@ -566,7 +566,14 @@ export function createProductionWalletConnectTransactionHandler(
           return Object.freeze({ outcome: "uncertain" as const });
         }
         return Object.freeze({
-          outcome: terminal?.outcome === "rejected" ? "rejected" : "failed",
+          outcome:
+            terminal?.outcome === "rejected"
+              ? "rejected"
+              : terminal?.outcome === "expired"
+                ? "expired"
+                : terminal?.outcome === "interrupted"
+                  ? "interrupted"
+                  : "failed",
         });
       } catch (error) {
         if (nonceMismatch)
