@@ -12,6 +12,8 @@ import {
 } from "react-native";
 
 import { usePublicDatabase } from "../src/components/PublicDatabaseProvider";
+import { RpcAdapterError } from "../src/adapters/rpc/router";
+import { NativeTransferSubmissionError } from "../src/application/nativeTransferSubmission";
 import { nativeVault } from "../src/adapters/nativeVault/vault";
 import { writeWalletNetworkScopePreference } from "../src/adapters/asyncStorage/homeNetworkScopePreference";
 import { isProtectedNativePresentationActive } from "../src/adapters/nativeVault/nativePresentation";
@@ -95,6 +97,7 @@ export default function TokenApprovalsScreen() {
   const attempt = useRef<
     { controller: AbortController; durable: boolean } | undefined
   >(undefined);
+  const pendingActivityOperationId = useRef<string | undefined>(undefined);
   const selectedChain = snapshot?.chains.find(
     (chain) => chain.id === snapshot.selectedChainId,
   );
@@ -242,11 +245,26 @@ export default function TokenApprovalsScreen() {
       const unsubscribeChain = subscribeToChainRegistry(invalidate);
       const subscription = AppState.addEventListener("change", (state) => {
         if (state === "active") {
+          const pendingOp = pendingActivityOperationId.current;
+          if (pendingOp && focused.current) {
+            pendingActivityOperationId.current = undefined;
+            navigateOnce({
+              pathname: "/activity/[operationId]",
+              params: { operationId: pendingOp },
+            });
+            return;
+          }
           if (!attempt.current) void load();
         } else {
           // Our protected native presenter owns credential interruptions and
-          // its own genuine-background cancellation. Keep its return surface.
-          if (attempt.current && isProtectedNativePresentationActive()) return;
+          // its own genuine-background cancellation. Also preserve the surface
+          // while a durable signed revocation is broadcasting.
+          if (
+            attempt.current &&
+            (isProtectedNativePresentationActive() || attempt.current.durable)
+          ) {
+            return;
+          }
           generation.current += 1;
           readAbort.current?.abort();
           pageReads.current = undefined;
@@ -269,7 +287,7 @@ export default function TokenApprovalsScreen() {
         unsubscribeChain();
         subscription.remove();
       };
-    }, [load, range]),
+    }, [load, navigateOnce, range]),
   );
 
   const revoke = async (entry: ObservedTokenApproval) => {
@@ -277,11 +295,16 @@ export default function TokenApprovalsScreen() {
     const next = { controller: new AbortController(), durable: false };
     let signedOperationId: string | undefined;
     const openActivity = (operationId: string) => {
-      if (focused.current && AppState.currentState === "active")
+      if (!focused.current) return;
+      if (AppState.currentState === "active") {
+        pendingActivityOperationId.current = undefined;
         navigateOnce({
           pathname: "/activity/[operationId]",
           params: { operationId },
         });
+      } else {
+        pendingActivityOperationId.current = operationId;
+      }
     };
     attempt.current = next;
     setWorking(entry.id);
@@ -307,12 +330,17 @@ export default function TokenApprovalsScreen() {
           "The review ended. Check the permission before trying again.",
         );
       }
-    } catch {
+    } catch (error) {
       if (signedOperationId) openActivity(signedOperationId);
-      else if (focused.current && !next.controller.signal.aborted)
-        setMessage(
-          "The revocation review could not open. Refresh the permission and check the Wallet network.",
-        );
+      else if (focused.current && !next.controller.signal.aborted) {
+        const messageText =
+          error instanceof RpcAdapterError
+            ? "Could not reach this network. Check its RPC in Control and try again."
+            : error instanceof NativeTransferSubmissionError
+              ? "The signed revocation could not be submitted. Open Activity to recover it safely."
+              : "The revocation review could not open. Refresh the permission and check the Wallet network.";
+        setMessage(messageText);
+      }
     } finally {
       attempt.current = undefined;
       if (focused.current) {

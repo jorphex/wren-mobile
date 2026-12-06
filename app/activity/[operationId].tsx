@@ -9,6 +9,7 @@ import {
   Text,
 } from "react-native";
 
+import { isProtectedNativePresentationActive } from "../../src/adapters/nativeVault/nativePresentation";
 import { usePublicDatabase } from "../../src/components/PublicDatabaseProvider";
 import { useActivityDetail } from "../../src/application/useActivityDetail";
 import { walletConnectSubmissionInProgress } from "../../src/application/walletConnectSubmissionProgress";
@@ -59,6 +60,7 @@ export default function ActivityDetailRoute() {
   const appActive = useRef(AppState.currentState === "active");
   const recoveryController = useRef<AbortController | undefined>(undefined);
   const replacementController = useRef<AbortController | undefined>(undefined);
+  const replacementSubmitting = useRef(false);
   const replacementGeneration = useRef(0);
   const counterpartyDirectoryGeneration = useRef(0);
   const copyGeneration = useRef(0);
@@ -87,7 +89,16 @@ export default function ActivityDetailRoute() {
   const [replacementAction, setReplacementAction] = useState<
     "speed-up" | "cancel" | "check" | "retry" | "discard"
   >();
-  const [replacementNotice, setReplacementNotice] = useState<string>();
+  const [replacementPhase, setReplacementPhase] = useState<
+    "preparing" | "submitting"
+  >();
+  const [replacementNotice, setReplacementNotice] = useState<
+    | Readonly<{
+        message: string;
+        tone: "danger" | "info" | "success" | "warning";
+      }>
+    | undefined
+  >();
   const [replacementRetryReady, setReplacementRetryReady] = useState(false);
   const [replacementRetryReviewVisible, setReplacementRetryReviewVisible] =
     useState(false);
@@ -266,6 +277,7 @@ export default function ActivityDetailRoute() {
         recoveryController.current = undefined;
         replacementController.current?.abort();
         replacementController.current = undefined;
+        replacementSubmitting.current = false;
         replacementGeneration.current += 1;
         cancelAnimationFrame(frame);
         clearCopyFeedback();
@@ -274,6 +286,7 @@ export default function ActivityDetailRoute() {
         setRetryReviewVisible(false);
         setReplacementView(undefined);
         setReplacementAction(undefined);
+        setReplacementPhase(undefined);
         setReplacementNotice(undefined);
         setReplacementRetryReady(false);
         setReplacementRetryReviewVisible(false);
@@ -294,16 +307,22 @@ export default function ActivityDetailRoute() {
       if (!appActive.current) {
         recoveryController.current?.abort();
         recoveryController.current = undefined;
-        replacementController.current?.abort();
-        replacementController.current = undefined;
-        replacementGeneration.current += 1;
+        if (
+          !isProtectedNativePresentationActive() &&
+          !replacementSubmitting.current
+        ) {
+          replacementController.current?.abort();
+          replacementController.current = undefined;
+          replacementGeneration.current += 1;
+          setReplacementView(undefined);
+          setReplacementAction(undefined);
+          setReplacementPhase(undefined);
+          setReplacementNotice(undefined);
+          setReplacementRetryReady(false);
+          setReplacementRetryReviewVisible(false);
+        }
         setRecoveryAction(undefined);
         setRetryReviewVisible(false);
-        setReplacementView(undefined);
-        setReplacementAction(undefined);
-        setReplacementNotice(undefined);
-        setReplacementRetryReady(false);
-        setReplacementRetryReviewVisible(false);
         tokenPresentationGeneration.current += 1;
         setLoadedTokenPresentation(undefined);
       }
@@ -501,7 +520,9 @@ export default function ActivityDetailRoute() {
       }
       const controller = new AbortController();
       replacementController.current = controller;
+      replacementSubmitting.current = false;
       setReplacementAction(kind);
+      setReplacementPhase("preparing");
       setReplacementNotice(undefined);
       setReplacementRetryReady(false);
       try {
@@ -509,27 +530,39 @@ export default function ActivityDetailRoute() {
           originalOperationId: operationId,
           replacementKind: kind,
           signal: controller.signal,
+          onSubmitting: () => {
+            replacementSubmitting.current = true;
+            if (focused.current) setReplacementPhase("submitting");
+          },
         });
-        if (controller.signal.aborted || !focused.current || !appActive.current)
-          return;
+        if (controller.signal.aborted || !focused.current) return;
         setReplacementNotice(replacementOutcomeCopy(result.outcome, kind));
         await Promise.all([detail.refresh(), refreshReplacement()]);
       } catch {
-        if (
-          !controller.signal.aborted &&
-          focused.current &&
-          appActive.current
-        ) {
+        if (!controller.signal.aborted && focused.current) {
           setReplacementNotice(
-            "Replacement could not be prepared. Nothing new was sent.",
+            replacementSubmitting.current
+              ? {
+                  message:
+                    "Replacement was signed, but submission could not be confirmed. Check replacement status before retrying.",
+                  tone: "warning",
+                }
+              : {
+                  message:
+                    "Replacement could not be prepared. Nothing new was sent.",
+                  tone: "warning",
+                },
           );
           await refreshReplacement();
         }
       } finally {
         if (replacementController.current === controller) {
           replacementController.current = undefined;
-          if (focused.current && appActive.current)
+          replacementSubmitting.current = false;
+          if (focused.current) {
             setReplacementAction(undefined);
+            setReplacementPhase(undefined);
+          }
         }
       }
     },
@@ -552,14 +585,20 @@ export default function ActivityDetailRoute() {
       setReplacementAction(action);
       setReplacementNotice(undefined);
       try {
-        let notice: string;
+        let notice: Readonly<{
+          message: string;
+          tone: "danger" | "info" | "success" | "warning";
+        }>;
         let mayRetry = false;
         if (action === "discard") {
           await discardRecoveredTransactionReplacementProduct(
             database,
             attempt.attemptId,
           );
-          notice = "The unsubmitted replacement was discarded.";
+          notice = {
+            message: "The unsubmitted replacement was discarded.",
+            tone: "info",
+          };
         } else if (action === "retry") {
           const result = await retryUncertainTransactionReplacementProduct(
             database,
@@ -568,8 +607,15 @@ export default function ActivityDetailRoute() {
           );
           notice =
             result.outcome === "submitted"
-              ? "The exact replacement was submitted."
-              : "Submission is still uncertain. Check again before another action.";
+              ? {
+                  message: "The exact replacement was submitted.",
+                  tone: "info",
+                }
+              : {
+                  message:
+                    "Submission is still uncertain. Check again before another action.",
+                  tone: "warning",
+                };
         } else {
           const result = await reconcileTransactionReplacementProduct(
             database,
@@ -592,9 +638,11 @@ export default function ActivityDetailRoute() {
           focused.current &&
           appActive.current
         ) {
-          setReplacementNotice(
-            "Replacement status could not be updated. Nothing was resent.",
-          );
+          setReplacementNotice({
+            message:
+              "Replacement status could not be updated. Nothing was resent.",
+            tone: "warning",
+          });
           await refreshReplacement();
         }
       } finally {
@@ -628,6 +676,7 @@ export default function ActivityDetailRoute() {
         recoveryAction={recoveryAction}
         recoveryNotice={recoveryNotice}
         replacementAction={replacementAction}
+        replacementPhase={replacementPhase}
         replacementNotice={replacementNotice}
         replacementRetryReady={replacementRetryReady}
         replacementView={replacementView}
@@ -680,19 +729,38 @@ function replacementOutcomeCopy(
     | "interrupted"
     | "unavailable",
   kind: "speed-up" | "cancel",
-): string {
+): Readonly<{
+  message: string;
+  tone: "danger" | "info" | "success" | "warning";
+}> {
   if (outcome === "submitted") {
-    return kind === "cancel"
-      ? "Cancellation attempt submitted. The original may still confirm first."
-      : "Speed-up submitted. Either transaction may confirm first.";
+    return {
+      message:
+        kind === "cancel"
+          ? "Cancellation attempt submitted. The original may still confirm first."
+          : "Speed-up submitted. Either transaction may confirm first.",
+      tone: "info",
+    };
   }
   if (outcome === "uncertain")
-    return "Submission is uncertain. Check status before retrying.";
+    return {
+      message: "Submission is uncertain. Check status before retrying.",
+      tone: "warning",
+    };
   if (outcome === "rejected" || outcome === "interrupted")
-    return "Replacement was not signed or sent.";
+    return {
+      message: "Replacement was not signed or sent.",
+      tone: "info",
+    };
   if (outcome === "expired")
-    return "Network fees changed. Start again with current fees.";
-  return "This transaction cannot be replaced right now.";
+    return {
+      message: "Network fees changed. Start again with current fees.",
+      tone: "warning",
+    };
+  return {
+    message: "This transaction cannot be replaced right now.",
+    tone: "warning",
+  };
 }
 
 function replacementRecoveryCopy(
@@ -702,14 +770,25 @@ function replacementRecoveryCopy(
     | "original-confirmed"
     | "pending"
     | "uncertain",
-): string {
-  if (outcome === "confirmed-success") return "The replacement confirmed.";
+): Readonly<{
+  message: string;
+  tone: "danger" | "info" | "success" | "warning";
+}> {
+  if (outcome === "confirmed-success")
+    return { message: "The replacement confirmed.", tone: "success" };
   if (outcome === "receipted-reverted")
-    return "The replacement confirmed but failed.";
+    return { message: "The replacement confirmed but failed.", tone: "danger" };
   if (outcome === "original-confirmed")
-    return "The original transaction confirmed first.";
-  if (outcome === "pending") return "Neither transaction has confirmed yet.";
-  return "Status remains uncertain. Nothing was resent.";
+    return {
+      message: "The original transaction confirmed first.",
+      tone: "success",
+    };
+  if (outcome === "pending")
+    return { message: "Neither transaction has confirmed yet.", tone: "info" };
+  return {
+    message: "Status remains uncertain. Nothing was resent.",
+    tone: "warning",
+  };
 }
 
 function copyFeedbackMessage(label: CopyLabel): string {

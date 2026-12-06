@@ -180,6 +180,7 @@ export async function executeTransactionReplacement(
     originalOperationId: string;
     replacementKind: "speed-up" | "cancel";
     signal?: AbortSignal;
+    onSubmitting?: () => void;
   }>,
 ): Promise<ExecuteTransactionReplacementResult> {
   const operation = await readTransactionOperation(
@@ -227,6 +228,7 @@ export async function executeTransactionReplacement(
     ...(input.signal === undefined ? {} : { signal: input.signal }),
   });
   if (reviewed.outcome !== "signed") return reviewed;
+  input.onSubmitting?.();
   return admitted.submit({
     attemptId: reviewed.attempt.attemptId,
     ...(input.signal === undefined ? {} : { signal: input.signal }),

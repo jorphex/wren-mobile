@@ -136,7 +136,11 @@ export interface SweepRuntime {
     quote: SweepRuntimeQuote,
     sweepId: SweepOperationRecord["sweepId"],
     callIndex: number,
-    options?: Readonly<{ signal?: AbortSignal; timeoutMs?: number }>,
+    options?: Readonly<{
+      signal?: AbortSignal;
+      timeoutMs?: number;
+      onSubmitting?: () => void;
+    }>,
   ): Promise<SweepExecutionResult>;
   canContinue(sweep: SweepOperationRecord): boolean;
   checkReceipt(
@@ -161,7 +165,11 @@ export interface SweepRuntime {
 
 type SweepExecutionDependencyFactory = (
   quote: SweepRuntimeQuote,
-  options: Readonly<{ signal?: AbortSignal; timeoutMs?: number }>,
+  options: Readonly<{
+    signal?: AbortSignal;
+    timeoutMs?: number;
+    onSubmitting?: () => void;
+  }>,
 ) => SweepExecutionDependencies;
 
 interface Authority {
@@ -1522,7 +1530,19 @@ export function createAdmittedSweepRuntime(
           prepared?.operationId ?? null,
         ),
       cancelConfiguredRpc: releaseRpc,
-      submission,
+      submission: options.onSubmitting
+        ? Object.freeze({
+            getChainId: () => submission.getChainId(),
+            getConfigFingerprint: () => submission.getConfigFingerprint(),
+            cancelPending: () => submission.cancelPending(),
+            submitExact: (
+              input: Parameters<typeof submission.submitExact>[0],
+            ) => {
+              options.onSubmitting?.();
+              return submission.submitExact(input);
+            },
+          })
+        : submission,
       nativeReview: dependencies.nativeReview,
       nativeContinuation,
       async quote({ evidence: expected, callIndex, signal }) {

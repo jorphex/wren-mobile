@@ -222,6 +222,7 @@ export function EarnWorkflowActions({
   const [amountUsesMax, setAmountUsesMax] = useState(false);
   const [message, setMessage] = useState<EarnActionMessage>();
   const [busy, setBusy] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const mounted = useRef(false);
   const viewGeneration = useRef(0);
   const attempt = useRef<
@@ -242,7 +243,10 @@ export function EarnWorkflowActions({
     attempt.current?.controller.abort();
     attempt.current = undefined;
     actionGate.release();
-    if (mounted.current) setBusy(false);
+    if (mounted.current) {
+      setBusy(false);
+      setSubmitting(false);
+    }
   }, [actionGate]);
 
   useEffect(() => {
@@ -345,6 +349,7 @@ export function EarnWorkflowActions({
         if (!current()) return;
         attempt.current = undefined;
         setBusy(false);
+        setSubmitting(false);
         actionGate.release();
       };
       if (
@@ -409,7 +414,12 @@ export function EarnWorkflowActions({
               ...(metadata ? { metadata } : {}),
               ...(handoff ? { lockedExitParentWorkflowId: handoff } : {}),
             },
-            { signal: controller.signal },
+            {
+              signal: controller.signal,
+              onSubmitting: () => {
+                if (current()) setSubmitting(true);
+              },
+            },
           );
           if (!current()) return;
           if (
@@ -421,9 +431,19 @@ export function EarnWorkflowActions({
               pathname: "/activity/[operationId]",
               params: { operationId: result.operation.operationId },
             });
+          } else if (result.outcome === "expired") {
+            setMessage({
+              text: "The review expired before signing. Review again to refresh fees.",
+              tone: "neutral",
+            });
+          } else if (result.outcome === "rejected") {
+            setMessage({
+              text: "Step cancelled. Nothing was signed.",
+              tone: "neutral",
+            });
           } else {
             setMessage({
-              text: "This step was not signed.",
+              text: "Review closed before signing.",
               tone: "neutral",
             });
           }
@@ -525,44 +545,60 @@ export function EarnWorkflowActions({
         />
       ) : null}
       {currentAction !== "cancel-cooldown" ? (
-        <View
-          style={[styles.amountRow, compactAmount && styles.amountRowCompact]}
-        >
-          <View style={styles.amountInput}>
-            <WrenInput
-              autoCapitalize="none"
-              inputMode="decimal"
-              keyboardType="decimal-pad"
-              label={`${amountSymbol} amount`}
-              onChangeText={(value) => {
-                setAmountUsesMax(false);
-                setAmount(value);
-              }}
-              placeholder="0"
-              valueRole="technical"
-              value={effectiveAmount}
-            />
+        !childExit && matching ? (
+          <View style={styles.amountRow}>
+            <View style={styles.amountInput}>
+              <WrenInput
+                editable={false}
+                label={`${amountSymbol} amount (active step)`}
+                valueRole="technical"
+                value={formatUnits(
+                  BigInt(matching.workflow.request.amountBaseUnits),
+                  amountAsset.decimals,
+                )}
+              />
+            </View>
           </View>
-          {(currentAction === "deposit" || currentAction === "stake") &&
-          !valuesHidden &&
-          snapshot.assetBalanceBaseUnits > 0n ? (
-            <WrenButton
-              accessibilityLabel={`Use available ${amountSymbol}`}
-              disabled={busy}
-              label="Use max"
-              onPress={() => {
-                setAmountUsesMax(true);
-                setAmount(
-                  formatUnits(
-                    snapshot.assetBalanceBaseUnits,
-                    amountAsset.decimals,
-                  ),
-                );
-              }}
-              variant="secondary"
-            />
-          ) : null}
-        </View>
+        ) : (
+          <View
+            style={[styles.amountRow, compactAmount && styles.amountRowCompact]}
+          >
+            <View style={styles.amountInput}>
+              <WrenInput
+                autoCapitalize="none"
+                inputMode="decimal"
+                keyboardType="decimal-pad"
+                label={`${amountSymbol} amount`}
+                onChangeText={(value) => {
+                  setAmountUsesMax(false);
+                  setAmount(value);
+                }}
+                placeholder="0"
+                valueRole="technical"
+                value={effectiveAmount}
+              />
+            </View>
+            {(currentAction === "deposit" || currentAction === "stake") &&
+            !valuesHidden &&
+            snapshot.assetBalanceBaseUnits > 0n ? (
+              <WrenButton
+                accessibilityLabel={`Use available ${amountSymbol}`}
+                disabled={busy}
+                label="Use max"
+                onPress={() => {
+                  setAmountUsesMax(true);
+                  setAmount(
+                    formatUnits(
+                      snapshot.assetBalanceBaseUnits,
+                      amountAsset.decimals,
+                    ),
+                  );
+                }}
+                variant="secondary"
+              />
+            ) : null}
+          </View>
+        )
       ) : null}
       {waiting ? (
         <EarnNotice
@@ -583,7 +619,7 @@ export function EarnWorkflowActions({
         <WrenButton
           accessibilityHint="Opens one native review for this exact step"
           busy={busy}
-          busyLabel="Preparing…"
+          busyLabel={submitting ? "Submitting…" : "Preparing…"}
           disabled={busy}
           label={
             resumeProfile

@@ -55,6 +55,7 @@ export function ActivityDetailScreen({
   recoveryAction,
   recoveryNotice,
   replacementAction,
+  replacementPhase,
   replacementNotice,
   replacementRetryReady = false,
   replacementView,
@@ -88,7 +89,13 @@ export function ActivityDetailScreen({
     | undefined;
   replacementAction?:
     "speed-up" | "cancel" | "check" | "retry" | "discard" | undefined;
-  replacementNotice?: string | undefined;
+  replacementPhase?: "preparing" | "submitting" | undefined;
+  replacementNotice?:
+    | Readonly<{
+        message: string;
+        tone: "danger" | "info" | "success" | "warning";
+      }>
+    | undefined;
   replacementRetryReady?: boolean;
   replacementView?: TransactionReplacementProductView | undefined;
   retryReady?: boolean;
@@ -119,6 +126,7 @@ export function ActivityDetailScreen({
               onDiscard={onDiscardReplacement}
               onRequestRetry={onRequestReplacementRetry}
               onSpeedUp={onSpeedUp}
+              phase={replacementPhase}
               retryReady={replacementRetryReady}
               view={replacementView}
             />
@@ -178,6 +186,7 @@ function TransactionReplacementShelf({
   onDiscard,
   onRequestRetry,
   onSpeedUp,
+  phase,
   retryReady,
   view,
 }: Readonly<{
@@ -188,6 +197,7 @@ function TransactionReplacementShelf({
   onDiscard: () => void;
   onRequestRetry: () => void;
   onSpeedUp: () => void;
+  phase?: "preparing" | "submitting" | undefined;
   retryReady: boolean;
   view: TransactionReplacementProductView;
 }>) {
@@ -243,14 +253,14 @@ function TransactionReplacementShelf({
     <WrenActionShelf>
       <WrenButton
         busy={action === "speed-up"}
-        busyLabel="Preparing…"
+        busyLabel={phase === "submitting" ? "Submitting…" : "Preparing…"}
         disabled={action !== undefined}
         label="Speed up"
         onPress={onSpeedUp}
       />
       <WrenButton
         busy={action === "cancel"}
-        busyLabel="Preparing…"
+        busyLabel={phase === "submitting" ? "Submitting…" : "Preparing…"}
         disabled={action !== undefined}
         label="Try to cancel"
         onPress={onCancel}
@@ -394,7 +404,12 @@ function DetailContent({
   recoveryNotice?:
     | Readonly<{ message: string; tone: "danger" | "success" | "warning" }>
     | undefined;
-  replacementNotice?: string | undefined;
+  replacementNotice?:
+    | Readonly<{
+        message: string;
+        tone: "danger" | "info" | "success" | "warning";
+      }>
+    | undefined;
   replacementView?: TransactionReplacementProductView | undefined;
   refreshedAtMs: number | null;
   tokenPresentation?: Readonly<{
@@ -447,9 +462,9 @@ function DetailContent({
 
       {replacementNotice ? (
         <WrenNotice
-          message={replacementNotice}
+          message={replacementNotice.message}
           title="Replacement"
-          tone="info"
+          tone={replacementNotice.tone}
         />
       ) : null}
 

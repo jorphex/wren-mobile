@@ -12,6 +12,7 @@ import {
 } from "react-native";
 
 import { isProtectedNativePresentationActive } from "../../adapters/nativeVault/nativePresentation";
+import { useSingleNavigation } from "../useSingleNavigation";
 import { nativeVault } from "../../adapters/nativeVault/vault";
 import { computeRpcConfigFingerprint } from "../../adapters/rpc/router";
 import {
@@ -138,11 +139,14 @@ export function SweepFlow({
   const [readRevision, setReadRevision] = useState(0);
   const [receiptRevision, setReceiptRevision] = useState(0);
   const [checking, setChecking] = useState(false);
+  const [reviewSubmitting, setReviewSubmitting] = useState(false);
   const [nonceConsumedOperationId, setNonceConsumedOperationId] = useState<
     `txop:${string}` | null
   >(null);
   const [foreground, setForeground] = useState(false);
+  const navigateOnce = useSingleNavigation();
   const inFlight = useRef<AbortController | undefined>(undefined);
+  const submittingSigned = useRef(false);
   const focused = useRef(false);
 
   const readLatest = useCallback(
@@ -160,8 +164,13 @@ export function SweepFlow({
       setForeground(AppState.currentState === "active");
       const subscription = AppState.addEventListener("change", (state) => {
         setForeground(state === "active");
-        // Native owns its review and Android's device credential prompt.
-        if (state !== "active" && !isProtectedNativePresentationActive()) {
+        // Native owns its review and Android's device credential prompt; keep
+        // durable signed-call submission running if backgrounded.
+        if (
+          state !== "active" &&
+          !isProtectedNativePresentationActive() &&
+          !submittingSigned.current
+        ) {
           cancel();
           setPlan(undefined);
           setDiscardTarget(undefined);
@@ -170,12 +179,14 @@ export function SweepFlow({
       return () => {
         focused.current = false;
         setForeground(false);
+        submittingSigned.current = false;
+        setReviewSubmitting(false);
         setPlan(undefined);
         setDiscardTarget(undefined);
         subscription.remove();
         cancel();
       };
-    }, [cancel, setDiscardTarget, setPlan]),
+    }, [cancel, setDiscardTarget, setPlan, setReviewSubmitting]),
   );
 
   useEffect(() => {
@@ -416,18 +427,31 @@ export function SweepFlow({
   const review = (candidate: QuotedPlan, index: number) =>
     void runWork("review", async (signal) => {
       setPlan({ ...candidate, started: true });
-      const result = await runtime.executeCall(
-        candidate.quote,
-        candidate.id,
-        index,
-        { signal },
-      );
-      if (signal.aborted) return;
-      if (result.outcome !== "submitted" || !result.sweep) {
-        setPlan(undefined);
-        runtime.cancel();
+      submittingSigned.current = false;
+      setReviewSubmitting(false);
+      try {
+        const result = await runtime.executeCall(
+          candidate.quote,
+          candidate.id,
+          index,
+          {
+            signal,
+            onSubmitting: () => {
+              submittingSigned.current = true;
+              if (focused.current) setReviewSubmitting(true);
+            },
+          },
+        );
+        if (signal.aborted) return;
+        if (result.outcome !== "submitted" || !result.sweep) {
+          setPlan(undefined);
+          runtime.cancel();
+        }
+        setMessage(recoveryMessage(result));
+      } finally {
+        submittingSigned.current = false;
+        if (focused.current) setReviewSubmitting(false);
       }
-      setMessage(recoveryMessage(result));
     });
 
   const startNew = () => {
@@ -449,7 +473,7 @@ export function SweepFlow({
           busyLabel={
             work === "quote"
               ? "Checking balances and fees…"
-              : work === "submit"
+              : work === "submit" || reviewSubmitting
                 ? "Submitting signed call…"
                 : work === "discard"
                   ? "Discarding signed call…"
@@ -458,7 +482,9 @@ export function SweepFlow({
           label="Sweep"
           onPress={() => undefined}
         />
-        <WrenButton label="Cancel" onPress={cancel} variant="secondary" />
+        {work !== "submit" && !reviewSubmitting ? (
+          <WrenButton label="Cancel" onPress={cancel} variant="secondary" />
+        ) : null}
       </>
     );
   } else if (draft) {
@@ -509,11 +535,16 @@ export function SweepFlow({
             label="Submit signed call"
             onPress={() =>
               void runWork("submit", async (signal) => {
-                const result = await runtime.submitSignedCall(
-                  persisted,
-                  signal,
-                );
-                if (!signal.aborted) setMessage(recoveryMessage(result));
+                submittingSigned.current = true;
+                try {
+                  const result = await runtime.submitSignedCall(
+                    persisted,
+                    signal,
+                  );
+                  if (!signal.aborted) setMessage(recoveryMessage(result));
+                } finally {
+                  submittingSigned.current = false;
+                }
               })
             }
           />
@@ -623,6 +654,12 @@ export function SweepFlow({
               <SweepProgress
                 operation={persisted}
                 nonceConsumed={canLeavePending}
+                onOpenOperation={(id) =>
+                  navigateOnce({
+                    pathname: "/activity/[operationId]",
+                    params: { operationId: id },
+                  })
+                }
                 signedRpcChanged={signedRpcChanged}
               />
             ) : null}
@@ -794,10 +831,12 @@ export function SweepFlow({
 function SweepProgress({
   operation,
   nonceConsumed,
+  onOpenOperation,
   signedRpcChanged,
 }: {
   readonly operation: SweepOperationRecord;
   readonly nonceConsumed: boolean;
+  readonly onOpenOperation?: (operationId: string) => void;
   readonly signedRpcChanged: boolean;
 }) {
   const { recovery, evidence } = operation;
@@ -814,7 +853,15 @@ function SweepProgress({
             title="Sweep call could not be confirmed"
             message={`${count} The network has used this call's nonce. Start a new sweep with current balances or check the original call in Activity.`}
             tone="uncertain"
-          />
+          >
+            {recovery.operationId && onOpenOperation ? (
+              <WrenButton
+                label="View in Activity"
+                onPress={() => onOpenOperation(recovery.operationId!)}
+                variant="secondary"
+              />
+            ) : null}
+          </WrenNotice>
         );
       const submitted =
         operation.calls[recovery.nextIndex]?.state === "submitted";

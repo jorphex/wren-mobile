@@ -60,17 +60,20 @@ export async function executeQualificationEarnWorkflowStep(
   options: Readonly<{
     readonly signal?: AbortSignal;
     readonly nowMs?: () => number;
+    readonly onSubmitting?: () => void;
   }> = {},
 ): Promise<EarnWorkflowExecutionResult> {
   const lifecycle = new AbortController();
   const abortLifecycle = () => lifecycle.abort();
   let protectedReviewActive = false;
+  let signedSubmissionActive = false;
   options.signal?.addEventListener("abort", abortLifecycle, { once: true });
   const appStateSubscription = AppState.addEventListener("change", (state) => {
     // Android's credential prompt is part of the protected native review and
-    // temporarily changes AppState. The native flow enforces foreground and
-    // signer authority itself, so aborting here would cancel valid auth.
-    if (state !== "active" && !protectedReviewActive) abortLifecycle();
+    // temporarily changes AppState. Once signed bytes are durable, keep the
+    // broadcast running so backgrounding does not strand the signed step.
+    if (state !== "active" && !protectedReviewActive && !signedSubmissionActive)
+      abortLifecycle();
   });
   let cancelRuntimeWork: (() => void) | undefined;
   if (options.signal?.aborted || AppState.currentState !== "active") {
@@ -181,6 +184,8 @@ export async function executeQualificationEarnWorkflowStep(
         ...(options.nowMs ? { nowMs: options.nowMs } : {}),
         cancelNativeReview: cancel,
         async submit(operationId, signal) {
+          signedSubmissionActive = true;
+          options.onSubmitting?.();
           try {
             await submitSignedTransaction(
               database,

@@ -280,7 +280,35 @@ function nativeTransferFailure(error: unknown): SendMessage {
     );
   }
   if (error instanceof RpcAdapterError) return rpcFailure(error);
+  const nativeFailure = readNativeFailure(error, NATIVE_TRANSFER_FAILURES);
+  if (nativeFailure) return nativeFailure;
+  if (error instanceof NativeTransferSubmissionError) {
+    return submissionFailure(error);
+  }
   return sendError("Check failed", "Could not check this transfer. Try again.");
+}
+
+function submissionFailure(error: NativeTransferSubmissionError): SendMessage {
+  const { code: submissionCode } = error;
+  if (
+    submissionCode === "submission-uncertain" ||
+    submissionCode === "reconciliation-uncertain"
+  ) {
+    return sendError(
+      "Submission uncertain",
+      "The signed transfer may have reached the network. Check Activity before trying again.",
+    );
+  }
+  if (submissionCode === "network-changed") {
+    return sendError(
+      "Network changed",
+      "The network changed before submission. The signed transfer was not sent.",
+    );
+  }
+  return sendError(
+    "Submission stopped",
+    "The signed transfer could not be submitted. Open Activity to recover it safely.",
+  );
 }
 
 function erc20Failure(error: unknown): SendMessage {
@@ -402,29 +430,10 @@ function erc20Failure(error: unknown): SendMessage {
     };
   }
   if (error instanceof RpcAdapterError) return rpcFailure(error);
-  const nativeFailure = readNativeErc20Failure(error);
+  const nativeFailure = readNativeFailure(error, NATIVE_ERC20_FAILURES);
   if (nativeFailure) return nativeFailure;
   if (error instanceof NativeTransferSubmissionError) {
-    const { code: submissionCode } = error;
-    if (
-      submissionCode === "submission-uncertain" ||
-      submissionCode === "reconciliation-uncertain"
-    ) {
-      return sendError(
-        "Submission uncertain",
-        "The signed transfer may have reached the network. Check Activity before trying again.",
-      );
-    }
-    if (submissionCode === "network-changed") {
-      return sendError(
-        "Network changed",
-        "The network changed before submission. The signed transfer was not sent.",
-      );
-    }
-    return sendError(
-      "Submission stopped",
-      "The signed transfer could not be submitted. Open Activity to recover it safely.",
-    );
+    return submissionFailure(error);
   }
   return sendError(
     "Transfer stopped",
@@ -502,13 +511,49 @@ const NATIVE_ERC20_FAILURES = new Map<string, SendMessage>([
   ],
 ]);
 
-function readNativeErc20Failure(error: unknown): SendMessage | undefined {
+const NATIVE_TRANSFER_FAILURES = new Map<string, SendMessage>([
+  [
+    "E_NATIVE_TRANSFER_BUSY",
+    sendError("Wallet busy", "Finish the open secure action, then try again."),
+  ],
+  [
+    "E_NATIVE_TRANSFER_DEVICE_LOCK_REQUIRED",
+    sendError(
+      "Device lock required",
+      "Turn on a device passcode or biometric lock, then try again.",
+    ),
+  ],
+  [
+    "E_NATIVE_TRANSFER_UNAVAILABLE",
+    sendError(
+      "Review unavailable",
+      "Secure transfer review is unavailable on this build.",
+    ),
+  ],
+  [
+    "E_NATIVE_TRANSFER_INVALID_REQUEST",
+    sendError(
+      "Review mismatch",
+      "Secure review rejected the prepared transfer. Review again.",
+    ),
+  ],
+  [
+    "E_NATIVE_TRANSFER_FAILED",
+    sendError(
+      "Authentication did not finish",
+      "Nothing was signed. Try again when ready.",
+    ),
+  ],
+]);
+
+function readNativeFailure(
+  error: unknown,
+  failures: ReadonlyMap<string, SendMessage>,
+): SendMessage | undefined {
   if (typeof error !== "object" || error === null) return undefined;
   try {
     const { code } = error as { readonly code?: unknown };
-    return typeof code === "string"
-      ? NATIVE_ERC20_FAILURES.get(code)
-      : undefined;
+    return typeof code === "string" ? failures.get(code) : undefined;
   } catch {
     return undefined;
   }
@@ -1197,11 +1242,7 @@ export default function SendScreen() {
         afterNativeSigning: async () => {
           protectedReviewActive.current = false;
           signedSubmissionActive.current = true;
-          if (
-            generation === requestGeneration.current &&
-            focused.current &&
-            AppState.currentState === "active"
-          ) {
+          if (generation === requestGeneration.current && focused.current) {
             setLoading("broadcasting");
           }
         },
@@ -1227,7 +1268,7 @@ export default function SendScreen() {
         });
         return;
       }
-      if (!focused.current || AppState.currentState !== "active") return;
+      if (!focused.current) return;
       if (result.outcome === "rejected") {
         setMessage({
           text: "Nothing was signed.",
@@ -2078,11 +2119,7 @@ function Erc20SendScreen({
         afterNativeSigning: async () => {
           protectedReviewActive.current = false;
           signedSubmissionActive.current = true;
-          if (
-            request === generation.current &&
-            focused &&
-            appIsActive.current
-          ) {
+          if (request === generation.current && focused) {
             setLoading("broadcasting");
           }
         },
@@ -2105,7 +2142,7 @@ function Erc20SendScreen({
         onOpenOperation(result.operation.operationId);
         return;
       }
-      if (!focused || !appIsActive.current) return;
+      if (!focused) return;
       if (result.outcome === "rejected") {
         setMessage({
           text: "Nothing was signed.",
@@ -2122,7 +2159,7 @@ function Erc20SendScreen({
         setMessage(undefined);
       }
     } catch (error) {
-      if (request === generation.current && focused && appIsActive.current) {
+      if (request === generation.current && focused) {
         setMessage(erc20Failure(error));
       }
     } finally {
