@@ -1,6 +1,7 @@
 import type { SQLiteDatabase } from "expo-sqlite";
 
 import { RpcRouter, computeRpcConfigFingerprint } from "../adapters/rpc/router";
+import { readCachedAssetPortfolio } from "../adapters/sqlite/assetBalanceObservations";
 import {
   listCustomErc20DefinitionsInTransaction,
   type StoredCustomErc20Definition,
@@ -545,6 +546,66 @@ export function createEnabledAssetPortfoliosReader(
       refreshedAtMs: readTime(nowMs),
     });
   };
+}
+
+export async function readCachedEnabledAssetPortfolios(
+  database: SQLiteDatabase,
+): Promise<EnabledAssetPortfoliosSnapshot | undefined> {
+  const authority = await readAuthority(database);
+  if (!authority.account || authority.chains.length === 0) return undefined;
+  let anyCached = false;
+  let latestRefreshedAtMs = 0;
+  const chains: EnabledChainAssetPortfolio[] = [];
+  for (const chain of authority.chains) {
+    const tokens = authority.tokensByChain.get(chain.id) ?? [];
+    const records: StoredCustomErc20Definition[] = [];
+    const catalog: ReviewedTokenCatalogEntry[] = [];
+    for (const token of tokens) {
+      if ("record" in token) records.push(token.record);
+      else catalog.push(token.catalog);
+    }
+    const cached = await readCachedAssetPortfolio(database, {
+      account: authority.account,
+      chain,
+      records,
+      catalog,
+      identity: authority.identity,
+    });
+    if (cached) {
+      anyCached = true;
+      if (cached.refreshedAtMs > latestRefreshedAtMs) {
+        latestRefreshedAtMs = cached.refreshedAtMs;
+      }
+      chains.push(
+        Object.freeze({
+          chain,
+          nativeBalance: cached.nativeBalance,
+          tokens: cached.tokens,
+          balanceCoverage: cached.balanceCoverage,
+        }),
+      );
+    } else {
+      chains.push(
+        Object.freeze({
+          chain,
+          nativeBalance: unavailable,
+          tokens: Object.freeze(tokens.filter((token) => "record" in token)),
+          balanceCoverage: Object.freeze({
+            native: false,
+            scheduledAssetIds: Object.freeze([]),
+            assetIds: Object.freeze([]),
+          }),
+        }),
+      );
+    }
+  }
+  if (!anyCached) return undefined;
+  return Object.freeze({
+    account: authority.account,
+    selectedChainId: authority.selectedChainId,
+    chains: Object.freeze(chains),
+    refreshedAtMs: latestRefreshedAtMs || Date.now(),
+  });
 }
 
 export const readEnabledAssetPortfolios =

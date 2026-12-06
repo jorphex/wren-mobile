@@ -25,6 +25,7 @@ import { WrenBackground } from "../src/components/WrenBackground";
 import { WrenScreen } from "../src/components/WrenScreen";
 import { WrenRouteStack } from "../src/components/WrenRouteStack";
 import { WrenStateView } from "../src/components/WrenStateView";
+import { releaseActiveNavigationFlight } from "../src/components/useSingleNavigation";
 import {
   PublicDatabaseProvider,
   usePublicDatabase,
@@ -103,10 +104,12 @@ export default function RootLayout() {
 
   if (fontError) {
     return (
-      <BootstrapProblem
-        message="Wren could not load. Restart the app to try again."
-        onVisible={markBootstrapSettled}
-      />
+      <View style={styles.root}>
+        <BootstrapProblem
+          message="Wren could not load. Restart the app to try again."
+          onVisible={markBootstrapSettled}
+        />
+      </View>
     );
   }
   if (!fontsLoaded) {
@@ -238,7 +241,7 @@ function NavigationLocationObserver() {
   useEffect(() => {
     if (previousLocation.current !== locationKey) {
       previousLocation.current = locationKey;
-      navigationSingleFlight.reset();
+      releaseActiveNavigationFlight();
     }
   }, [locationKey]);
   return null;
@@ -390,6 +393,7 @@ const styles = StyleSheet.create({
     ...wrenTextStyles.title,
   },
   watchdog: {
+    backgroundColor: wrenColors.walletCanvas,
     bottom: 0,
     left: 0,
     position: "absolute",

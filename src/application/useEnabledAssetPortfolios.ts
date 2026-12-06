@@ -2,6 +2,7 @@ import type { SQLiteDatabase } from "expo-sqlite";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 
+import { saveAssetBalanceObservations } from "../adapters/sqlite/assetBalanceObservations";
 import { installAssetPortfolioLifecycle } from "./assetPortfolioLifecycle";
 import { subscribeToAssetPortfolioRegistry } from "./assetPortfolioRegistryEvents";
 import {
@@ -17,6 +18,7 @@ import {
 } from "./assetPortfolio";
 import {
   EnabledAssetPortfoliosError,
+  readCachedEnabledAssetPortfolios,
   readEnabledAssetPortfolios,
   type EnabledAssetPortfoliosSnapshot,
 } from "./enabledAssetPortfolios";
@@ -75,7 +77,27 @@ export function useEnabledAssetPortfolios(
         controller.current = undefined;
         return;
       }
-      const current = presentation.getSnapshot().enabled;
+      let current = presentation.getSnapshot().enabled;
+      if (!current?.portfolio) {
+        try {
+          const cached = await readCachedEnabledAssetPortfolios(database);
+          if (
+            cached &&
+            requestGeneration === generation.current &&
+            active &&
+            focused.current &&
+            AppState.currentState === "active"
+          ) {
+            presentation.publishEnabled({
+              phase: "loading",
+              portfolio: cached,
+            });
+            current = presentation.getSnapshot().enabled;
+          }
+        } catch {
+          // Corrupt or mismatched presentation cache is ignored, never authoritative.
+        }
+      }
       if (force || !current?.portfolio) {
         presentation.publishEnabled(
           current?.portfolio
@@ -122,11 +144,32 @@ export function useEnabledAssetPortfolios(
             sameEnabledPortfolioAuthority(current.portfolio, portfolio)
               ? mergeEnabledPortfolioPages(current.portfolio, portfolio)
               : Object.freeze({ portfolio, stale: false });
-          presentation.publishEnabled({
-            phase: "ready",
-            portfolio: merged.portfolio,
-            stale: merged.stale,
-          });
+          for (const chainPortfolio of merged.portfolio.chains) {
+            try {
+              await saveAssetBalanceObservations(database, {
+                account: merged.portfolio.account,
+                chain: chainPortfolio.chain,
+                nativeBalance: chainPortfolio.nativeBalance,
+                tokens: chainPortfolio.tokens,
+                balanceCoverage: chainPortfolio.balanceCoverage,
+                refreshedAtMs: merged.portfolio.refreshedAtMs,
+              });
+            } catch {
+              // Fresh network evidence remains usable if presentation caching fails.
+            }
+          }
+          if (
+            requestGeneration === generation.current &&
+            active &&
+            focused.current &&
+            AppState.currentState === "active"
+          ) {
+            presentation.publishEnabled({
+              phase: "ready",
+              portfolio: merged.portfolio,
+              stale: merged.stale,
+            });
+          }
         }
       } catch (error) {
         if (

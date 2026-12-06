@@ -235,6 +235,32 @@ export default function ActivityRoute() {
     refreshTimeline,
   ]);
 
+  const openEntry = useCallback(
+    (operationId: string) => {
+      void navigateOnce(
+        operationId.startsWith("onchain:")
+          ? {
+              pathname: "/activity/outside/[observationId]" as const,
+              params: {
+                observationId: operationId
+                  .slice("onchain:".length)
+                  .replace("/", "-"),
+              },
+            }
+          : operationId.startsWith("inc20:")
+            ? {
+                pathname: "/activity/received/[receiptId]" as const,
+                params: { receiptId: operationId },
+              }
+            : {
+                pathname: "/activity/[operationId]" as const,
+                params: { operationId },
+              },
+      );
+    },
+    [navigateOnce],
+  );
+
   return (
     <>
       <ActivityScreen
@@ -279,28 +305,7 @@ export default function ActivityRoute() {
           });
         }}
         onClear={clear}
-        onOpen={(operationId) =>
-          void navigateOnce(
-            operationId.startsWith("onchain:")
-              ? {
-                  pathname: "/activity/outside/[observationId]" as const,
-                  params: {
-                    observationId: operationId
-                      .slice("onchain:".length)
-                      .replace("/", "-"),
-                  },
-                }
-              : operationId.startsWith("inc20:")
-                ? {
-                    pathname: "/activity/received/[receiptId]" as const,
-                    params: { receiptId: operationId },
-                  }
-                : {
-                    pathname: "/activity/[operationId]" as const,
-                    params: { operationId },
-                  },
-          )
-        }
+        onOpen={openEntry}
         onRefresh={() => void refresh()}
         {...(notice ? { notice } : {})}
         refreshing={refreshIndicatorVisible}

@@ -202,7 +202,9 @@ export function WrenFactRow({
     <View
       style={[
         styles.fact,
-        stack ? styles.factStacked : centerVertically && styles.factCentered,
+        stack
+          ? styles.factStacked
+          : centerVertically && !detail && styles.factCentered,
         style,
       ]}
     >
