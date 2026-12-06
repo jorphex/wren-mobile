@@ -16,6 +16,7 @@ import { WrenFactRow, WrenFormSection, WrenLedgerSection } from "../WrenLedger";
 import { WrenNotice } from "../WrenNotice";
 import { WrenScreen } from "../WrenScreen";
 import { WrenSelectionGroup, WrenSelectionOption } from "../WrenSelection";
+import { WrenFilmFrame } from "../WrenSurface";
 import {
   useWrenLargeTextLayout,
   wrenColors,
@@ -555,7 +556,10 @@ function TypedDataFacts({
 function CanonicalJson({ value }: Readonly<{ value: string }>) {
   const [expanded, setExpanded] = useState(false);
   return (
-    <View style={styles.canonicalBlock}>
+    <WrenFilmFrame
+      contentStyle={styles.canonicalBlockContent}
+      style={styles.canonicalBlock}
+    >
       <Text style={styles.canonicalLabel}>Canonical JSON</Text>
       {expanded ? (
         <WrenButton
@@ -581,7 +585,7 @@ function CanonicalJson({ value }: Readonly<{ value: string }>) {
           variant="secondary"
         />
       ) : null}
-    </View>
+    </WrenFilmFrame>
   );
 }
 
@@ -637,13 +641,11 @@ const styles = StyleSheet.create({
   },
   canonicalBlock: {
     alignSelf: "stretch",
-    backgroundColor: wrenColors.filmFrame,
-    borderColor: wrenColors.filmFrameBorder,
-    borderRadius: wrenRadii.emphasized,
-    borderWidth: 1,
+    width: "100%",
+  },
+  canonicalBlockContent: {
     gap: wrenSpace[2],
     padding: wrenSpace[3],
-    width: "100%",
   },
   canonicalLabel: {
     ...wrenTextStyles.body,
