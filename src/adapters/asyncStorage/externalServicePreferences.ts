@@ -37,6 +37,20 @@ function decode(value: string | null): Preferences {
   return { ...DEFAULTS, enabled: false };
 }
 
+function nextPreferences(
+  current: Preferences,
+  choice: Choice,
+  enabled: boolean,
+): Preferences {
+  if (choice === "enabled") {
+    return { enabled, prices: enabled, earn: enabled };
+  }
+  const prices =
+    choice === "prices" ? enabled : current.enabled && current.prices;
+  const earn = choice === "earn" ? enabled : current.enabled && current.earn;
+  return { enabled: prices || earn, prices, earn };
+}
+
 export function createExternalServicePreferences(
   storage: Readonly<{
     getItem(key: string): Promise<string | null>;
@@ -115,7 +129,7 @@ export function createExternalServicePreferences(
     load,
     async set(choice: Choice, enabled: boolean) {
       const current = snapshot.preferences;
-      if (current) await save({ ...current, [choice]: enabled });
+      if (current) await save(nextPreferences(current, choice, enabled));
     },
     async retrySave() {
       if (unsaved) await save(unsaved);

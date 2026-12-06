@@ -917,8 +917,8 @@ const styles = StyleSheet.create({
   flow: { gap: wrenSpace[4] },
   asset: {
     alignItems: "center",
-    borderColor: wrenColors.borderSubtle,
-    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: wrenColors.separator,
+    borderTopWidth: 1,
     flexDirection: "row",
     gap: wrenSpace[3],
     minHeight: wrenTargets.action,

@@ -82,6 +82,6 @@ const styles = StyleSheet.create({
   copy: { ...wrenTextStyles.small, color: wrenColors.textMuted },
   rowSeparated: {
     borderTopColor: wrenColors.separator,
-    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopWidth: 1,
   },
 });

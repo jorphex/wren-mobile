@@ -98,23 +98,22 @@ export default function SettingsScreen() {
             {recentRecipients.error}
           </Text>
         ) : null}
-        <Text accessibilityRole="header" style={styles.privacyGroupHeading}>
-          External services
-        </Text>
+      </WrenListSection>
+      <WrenListSection>
         {services ? (
           <>
             <WrenSwitch
               checked={services.enabled}
               disabled={savingServices}
-              description="Pause optional requests. Configured RPCs and WalletConnect stay available."
-              label="Allow external services"
+              description="Configured RPCs and WalletConnect stay active."
+              label="External services"
               onCheckedChange={(enabled) =>
                 externalServicePreferences.set("enabled", enabled)
               }
             />
             <WrenSwitch
-              checked={services.prices}
-              disabled={savingServices || !services.enabled}
+              checked={services.enabled && services.prices}
+              disabled={savingServices}
               description="DefiLlama and GeckoTerminal. Pausing hides USD quotes."
               label="USD prices"
               onCheckedChange={(enabled) =>
@@ -122,8 +121,8 @@ export default function SettingsScreen() {
               }
             />
             <WrenSwitch
-              checked={services.earn}
-              disabled={savingServices || !services.enabled}
+              checked={services.enabled && services.earn}
+              disabled={savingServices}
               description="Yearn rates and vault data. Position reads and actions use your RPC."
               label="Yearn vault data"
               onCheckedChange={(enabled) =>
@@ -208,12 +207,6 @@ export default function SettingsScreen() {
 }
 
 const styles = StyleSheet.create({
-  privacyGroupHeading: {
-    ...wrenTextStyles.caption,
-    color: wrenColors.textSecondary,
-    paddingHorizontal: wrenSpace[3],
-    paddingVertical: wrenSpace[2],
-  },
   value: { ...wrenTextStyles.small, color: wrenColors.textMuted },
   error: {
     ...wrenTextStyles.small,
