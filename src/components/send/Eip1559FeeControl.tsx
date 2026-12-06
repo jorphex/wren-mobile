@@ -167,7 +167,9 @@ export function useEip1559FeeControl(
         throw new Error("unchanged");
       }
     } catch {
-      setError("Enter changed fees with priority no greater than maximum.");
+      setError(
+        "Priority fee can’t be higher than the maximum fee, and at least one value must change.",
+      );
       return;
     }
     setBusy(true);
@@ -218,8 +220,8 @@ export function useEip1559FeeControl(
       >
         <View style={styles.flow}>
           <Text style={styles.copy}>
-            Set the most you will pay per gas. Wren checks the transaction again
-            before signing.
+            Set the most you’re willing to pay for gas. You’ll still review the
+            transaction before signing.
           </Text>
           <WrenInput
             inputMode="decimal"
@@ -235,7 +237,7 @@ export function useEip1559FeeControl(
           {maximumGasCost && nativeCurrencySymbol ? (
             <Text style={styles.maximumCost}>
               Max gas cost: {maximumGasCost} {nativeCurrencySymbol}
-              {hasAdditionalNetworkFees ? " + OP Stack fees" : ""}
+              {hasAdditionalNetworkFees ? " + L1 network fees" : ""}
             </Text>
           ) : null}
           <WrenInput

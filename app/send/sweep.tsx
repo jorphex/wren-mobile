@@ -106,7 +106,7 @@ export default function SweepScreen() {
       ) : (
         <WrenStateView
           kind="empty"
-          message="Sweep requires a local signing wallet and a build with Sweep enabled."
+          message="Sweep requires a signing account on this device and isn’t enabled in this version of Wren."
           title="Sweep unavailable"
         />
       )}

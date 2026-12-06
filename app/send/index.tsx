@@ -225,7 +225,7 @@ function reviewDeadlineFailure(error: unknown): SendMessage | undefined {
   if (code === "preparation-timeout")
     return {
       title: "Network checks timed out",
-      text: "Nothing was signed. Try again or check this network's RPC in Control.",
+      text: "Nothing was signed. Try again or check your network settings in Control.",
       tone: "error",
     };
   return undefined;
@@ -239,11 +239,11 @@ function rpcFailure(error: RpcAdapterError): SendMessage {
   return error.code === "wrong-chain"
     ? sendError(
         "Wrong network response",
-        "The RPC answered for another network. Check this network in Control.",
+        "This network returned an unexpected response. Check your network settings in Control.",
       )
     : sendError(
         "Network unavailable",
-        "Could not reach this network. Try again or check its RPC in Control.",
+        "Could not reach this network. Try again or check your network settings in Control.",
       );
 }
 
@@ -254,7 +254,7 @@ function nativeTransferFailure(error: unknown): SendMessage {
     if (error.code === "unsupported-fee-semantics") {
       return sendError(
         "Network unsupported",
-        "This network is not yet available for final checks.",
+        "Sending isn’t supported on this network yet.",
       );
     }
     if (error.code === "signer-unavailable") {
@@ -276,7 +276,7 @@ function nativeTransferFailure(error: unknown): SendMessage {
   ) {
     return sendError(
       "Network fee required",
-      "This account needs enough native currency to pay the network fee.",
+      "You don’t have enough funds to cover the network fee.",
     );
   }
   if (error instanceof RpcAdapterError) return rpcFailure(error);
@@ -307,7 +307,7 @@ function submissionFailure(error: NativeTransferSubmissionError): SendMessage {
   }
   return sendError(
     "Submission stopped",
-    "The signed transfer could not be submitted. Open Activity to recover it safely.",
+    "Couldn’t send the signed transfer. Open Activity to check its status or retry.",
   );
 }
 
@@ -395,12 +395,12 @@ function erc20Failure(error: unknown): SendMessage {
     if (railCode === CONTRACT_CALL_PREFLIGHT_VALIDATION.InsufficientBalance) {
       return sendError(
         "Network fee required",
-        "This account needs enough native currency for the network fee.",
+        "You don’t have enough funds to cover the network fee.",
       );
     }
     return sendError(
-      "Final checks changed",
-      "Current network checks did not match. Review again.",
+      "Details changed",
+      "Network fees or balances changed. Please review again.",
     );
   }
   if (error instanceof Erc20TransferPreflightError) {
@@ -414,8 +414,8 @@ function erc20Failure(error: unknown): SendMessage {
       );
     }
     return sendError(
-      "Final checks changed",
-      "Fresh network evidence did not match this transfer. Review again.",
+      "Details changed",
+      "Network fees or balances changed. Please review again.",
     );
   }
   if (error instanceof Erc20TransferSigningError) {
@@ -424,8 +424,8 @@ function erc20Failure(error: unknown): SendMessage {
       text:
         signingCode === "expired"
           ? "Fee data expired. Review again."
-          : "Secure review rejected the prepared transfer. Review again.",
-      title: signingCode === "expired" ? "Review expired" : "Review mismatch",
+          : "Transfer details changed before signing. Please review again.",
+      title: signingCode === "expired" ? "Review expired" : "Details changed",
       tone: "error",
     };
   }
@@ -444,7 +444,10 @@ function erc20Failure(error: unknown): SendMessage {
 const NATIVE_ERC20_FAILURES = new Map<string, SendMessage>([
   [
     "E_ERC20_TRANSFER_BUSY",
-    sendError("Wallet busy", "Finish the open secure action, then try again."),
+    sendError(
+      "Wallet busy",
+      "Finish the current signing prompt, then try again.",
+    ),
   ],
   [
     "E_ERC20_TRANSFER_AUTHORITY",
@@ -456,15 +459,15 @@ const NATIVE_ERC20_FAILURES = new Map<string, SendMessage>([
   [
     "E_ERC20_TRANSFER_REQUEST",
     sendError(
-      "Review data changed",
-      "Prepared transfer data changed. Review again.",
+      "Details changed",
+      "Transfer details changed. Please review again.",
     ),
   ],
   [
     "E_ERC20_TRANSFER_ANALYSIS",
     sendError(
-      "Final checks changed",
-      "The prepared transfer did not match final checks. Review again.",
+      "Details changed",
+      "Network fees or balances changed. Please review again.",
     ),
   ],
   [
@@ -514,7 +517,10 @@ const NATIVE_ERC20_FAILURES = new Map<string, SendMessage>([
 const NATIVE_TRANSFER_FAILURES = new Map<string, SendMessage>([
   [
     "E_NATIVE_TRANSFER_BUSY",
-    sendError("Wallet busy", "Finish the open secure action, then try again."),
+    sendError(
+      "Wallet busy",
+      "Finish the current signing prompt, then try again.",
+    ),
   ],
   [
     "E_NATIVE_TRANSFER_DEVICE_LOCK_REQUIRED",
@@ -527,14 +533,14 @@ const NATIVE_TRANSFER_FAILURES = new Map<string, SendMessage>([
     "E_NATIVE_TRANSFER_UNAVAILABLE",
     sendError(
       "Review unavailable",
-      "Secure transfer review is unavailable on this build.",
+      "Transfer signing isn’t available in this version of Wren.",
     ),
   ],
   [
     "E_NATIVE_TRANSFER_INVALID_REQUEST",
     sendError(
-      "Review mismatch",
-      "Secure review rejected the prepared transfer. Review again.",
+      "Details changed",
+      "Transfer details changed before signing. Please review again.",
     ),
   ],
   [
@@ -1118,7 +1124,7 @@ export default function SendScreen() {
     if (!(await revalidateEnsForAdmission())) {
       if (generation === requestGeneration.current && focused.current) {
         setMessage({
-          text: "ENS changed or could not be re-resolved on Ethereum Mainnet. Check the full address.",
+          text: "This ENS name changed or couldn’t be checked on Ethereum Mainnet. Verify the full address before continuing.",
           tone: "error",
         });
         setLoading(undefined);
@@ -1208,7 +1214,7 @@ export default function SendScreen() {
       if (!(await revalidateEnsForAdmission())) {
         if (generation === requestGeneration.current && focused.current) {
           setMessage({
-            text: "ENS changed or could not be re-resolved on Ethereum Mainnet. Check the full address.",
+            text: "This ENS name changed or couldn’t be checked on Ethereum Mainnet. Verify the full address before continuing.",
             tone: "error",
           });
         }
@@ -1486,9 +1492,9 @@ export default function SendScreen() {
           <WrenStateView
             actionLabel="Back to assets"
             kind="empty"
-            message="This token route is invalid. No transfer was created."
+            message="This token link isn’t valid. No transfer was started."
             onAction={() => navigateOnce("/assets")}
-            title="Invalid token route"
+            title="Token not found"
           />
         </View>
       </WrenScreen>
@@ -1544,7 +1550,7 @@ export default function SendScreen() {
             <WrenStateView
               actionLabel="Back to assets"
               kind="empty"
-              message="Token sending is unavailable in this build. No transfer was created."
+              message="Token transfers aren’t available in this version of Wren. No transfer was created."
               onAction={() => navigateOnce("/assets")}
               title="Token sending unavailable"
             />
@@ -1716,14 +1722,14 @@ export default function SendScreen() {
           !privacy.accountValuesHidden ? (
             <WrenNotice
               title="Max fee estimate"
-              message={`Max reserves ${amountText(maxQuote.evidence.executionFeeCap, publicState.chain.nativeCurrency)} for execution. It also reserves an estimated ${amountText(maxQuote.evidence.additionalFeeEstimate, publicState.chain.nativeCurrency)} for L1 data and operator fees. Those estimates can change.`}
+              message={`Max sets aside ${amountText(maxQuote.evidence.executionFeeCap, publicState.chain.nativeCurrency)} for gas plus an estimated ${amountText(maxQuote.evidence.additionalFeeEstimate, publicState.chain.nativeCurrency)} for L1 network fees. Actual fees may vary.`}
               tone="uncertain"
             />
           ) : null}
           {vault.phase === "error" ? (
             <WrenNotice
-              message="Secure signing could not be checked."
-              title="Signing unavailable"
+              message="Wren couldn’t verify secure storage on this device. Try again."
+              title="Can’t check signing"
               tone="warning"
             >
               <WrenButton
@@ -2315,7 +2321,7 @@ function Erc20SendScreen({
     <WrenStateView
       actionLabel="Refresh assets"
       kind="empty"
-      message="This token is not in the current wallet inventory."
+      message="This token isn’t in your wallet right now. Refresh assets to check again."
       onAction={portfolio.refresh}
       title="Token unavailable"
     />
@@ -2328,7 +2334,7 @@ function Erc20SendScreen({
       message={
         portfolio.phase === "error"
           ? "This token could not be loaded."
-          : "Reading the exact token and balance."
+          : "Loading token balance…"
       }
       title={
         portfolio.phase === "error" ? "Token unavailable" : "Loading token…"

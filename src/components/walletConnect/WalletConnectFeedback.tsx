@@ -154,7 +154,7 @@ export function WalletConnectFeedback({
             title={
               confirmed.kind === "connection"
                 ? `Connected to ${confirmed.app}`
-                : `WalletConnect signing on ${networkName(confirmed.chainId)}`
+                : `Switched to ${networkName(confirmed.chainId)}`
             }
             tone="success"
             style={styles.confirmation}
@@ -268,7 +268,7 @@ function WalletConnectTransactionNotice({
       tone: "warning",
     },
     uncertain: {
-      title: `Submission uncertain on ${network}`,
+      title: `Status uncertain on ${network}`,
       message: feedback.message,
       tone: "uncertain",
     },

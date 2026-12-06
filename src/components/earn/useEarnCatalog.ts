@@ -153,7 +153,7 @@ export function useEarnCatalog() {
           ...INITIAL_STATE,
           phase: "error",
           metadataPhase: "unavailable",
-          message: "Accounts or network settings could not be loaded safely.",
+          message: "Couldn’t load your accounts or networks. Try again.",
         });
       }
     } finally {

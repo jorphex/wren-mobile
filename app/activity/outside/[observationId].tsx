@@ -191,9 +191,9 @@ export default function OutsideActivityRoute() {
           title={loading ? "Loading transaction…" : "Transaction unavailable"}
           message={
             loading
-              ? "Reading the saved onchain observation."
+              ? "Loading transaction details…"
               : failure
-                ? "The cached observation could not be read."
+                ? "Couldn’t load this transaction. Search Activity to find it again."
                 : "Search Activity on this network to find the transaction again."
           }
         />

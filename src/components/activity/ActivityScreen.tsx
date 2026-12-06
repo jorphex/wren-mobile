@@ -156,13 +156,13 @@ export function ActivityScreen({
               ) : null}
               {snapshot.phase === "stale" ? (
                 <Text accessibilityRole="alert" style={styles.staleStatus}>
-                  Network data may be stale
+                  Status may be out of date
                 </Text>
               ) : null}
               {snapshot.truncated ? (
                 <WrenNotice
-                  message={`Showing the ${MAX_ACTIVITY_TIMELINE_ENTRIES} most recent local entries.`}
-                  title="Showing the newest local entries only"
+                  message={`Only the ${MAX_ACTIVITY_TIMELINE_ENTRIES} most recent entries on this device are shown.`}
+                  title="Showing recent activity"
                 />
               ) : null}
             </View>
@@ -243,9 +243,9 @@ export function ActivityScreen({
                 onClear && sourceEntries.some(canClearActivityEntry) ? (
                   <View style={styles.clearFooter}>
                     <WrenButton
-                      accessibilityHint="Opens a review before clearing eligible local records"
-                      accessibilityLabel="Clear recent Activity records"
-                      label="Clear recent records"
+                      accessibilityHint="Opens a review before clearing completed history"
+                      accessibilityLabel="Clear Activity history"
+                      label="Clear history"
                       onPress={() =>
                         onClear(
                           sourceEntries.filter(canClearActivityEntry),

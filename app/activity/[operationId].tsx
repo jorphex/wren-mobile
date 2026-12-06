@@ -460,7 +460,7 @@ export default function ActivityDetailRoute() {
           setRecoveryNotice({
             message:
               action === "check"
-                ? "No network evidence was found for this exact hash."
+                ? "This transaction wasn’t found on the network yet."
                 : "Submission is still uncertain. Check again before retrying.",
             tone: "warning",
           });
@@ -696,7 +696,7 @@ export default function ActivityDetailRoute() {
       />
       <WrenReviewOverlay
         confirmLabel="Retry same transaction"
-        consequence="Resends the exact signed bytes without signing again. Use this only after the status check found no network evidence."
+        consequence="Resends this already-signed transaction without signing again. Only retry if checking status didn’t find it on the network."
         kind="destructive"
         onCancel={() => setRetryReviewVisible(false)}
         onConfirm={confirmRetry}
@@ -705,8 +705,8 @@ export default function ActivityDetailRoute() {
         visible={retryReviewVisible}
       />
       <WrenReviewOverlay
-        confirmLabel="Retry exact replacement"
-        consequence="Resends the same signed replacement bytes. The original transaction may still confirm first."
+        confirmLabel="Retry replacement"
+        consequence="Resends the same signed replacement transaction. The original transaction may still confirm first."
         kind="destructive"
         onCancel={() => setReplacementRetryReviewVisible(false)}
         onConfirm={() => {

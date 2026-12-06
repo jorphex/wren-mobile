@@ -335,10 +335,10 @@ export default function TokenApprovalsScreen() {
       else if (focused.current && !next.controller.signal.aborted) {
         const messageText =
           error instanceof RpcAdapterError
-            ? "Could not reach this network. Check its RPC in Control and try again."
+            ? "Couldn’t reach this network. Check your network settings in Control and try again."
             : error instanceof NativeTransferSubmissionError
-              ? "The signed revocation could not be submitted. Open Activity to recover it safely."
-              : "The revocation review could not open. Refresh the permission and check the Wallet network.";
+              ? "Couldn’t send the signed revocation. Open Activity to check its status or retry."
+              : "Couldn’t open the revocation review. Refresh and make sure you’re on the right network.";
         setMessage(messageText);
       }
     } finally {
@@ -424,7 +424,7 @@ export default function TokenApprovalsScreen() {
         />
       ) : snapshot.entries.length === 0 ? (
         <WrenStateView
-          title="No observed approvals"
+          title="No approvals found"
           message={
             snapshot.contract
               ? "Search earlier blocks for permissions for this contract."
@@ -453,8 +453,8 @@ export default function TokenApprovalsScreen() {
             }
             footer={
               <Text style={styles.hint}>
-                Current permissions are checked through your configured RPC.
-                Permit2 covers standing allowances recorded onchain.
+                Current approvals are checked directly on the network. Permit2
+                shows active on-chain spending limits.
               </Text>
             }
           >
@@ -526,9 +526,7 @@ export default function TokenApprovalsScreen() {
                     <Text style={styles.hint}>{permissionLabel(entry)}</Text>
                   ) : null}
                   {!catalogDefinition && definition ? (
-                    <Text style={styles.hint}>
-                      RPC token metadata · Unverified
-                    </Text>
+                    <Text style={styles.hint}>Unverified token details</Text>
                   ) : null}
                   <Text style={styles.hint}>{networkName}</Text>
                   <Text selectable style={styles.address}>
@@ -542,7 +540,7 @@ export default function TokenApprovalsScreen() {
                   !privacy.accountValuesHidden ? (
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={`${value}. ${baseUnits.has(entry.id) ? "Show token units" : "Show base units"}`}
+                      accessibilityLabel={`${value}. ${baseUnits.has(entry.id) ? "Show token units" : "Show raw amount"}`}
                       onPress={() =>
                         setBaseUnits((previous) => {
                           const next = new Set(previous);
@@ -560,7 +558,7 @@ export default function TokenApprovalsScreen() {
                       <Text style={styles.hint}>
                         {baseUnits.has(entry.id)
                           ? "Show token units"
-                          : "Show base units"}
+                          : "Show raw amount"}
                       </Text>
                     </Pressable>
                   ) : (

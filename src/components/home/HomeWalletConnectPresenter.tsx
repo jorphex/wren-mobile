@@ -179,8 +179,8 @@ export function HomeWalletConnectPresenter({
               }
             : proposal.verification === "UNKNOWN"
               ? {
-                  message: `Review the full origin before connecting.${notGrantedText}`,
-                  title: "Origin not verified",
+                  message: `Check the full website address before connecting.${notGrantedText}`,
+                  title: "Website not verified",
                   tone: "uncertain" as const,
                 }
               : notGranted.length > 0
@@ -200,7 +200,7 @@ export function HomeWalletConnectPresenter({
         cancelLabel="Decline"
         confirmDisabled={!canApprove}
         confirmLabel="Connect"
-        consequence="Shares this account with the listed networks and methods. Every signature and transaction is still reviewed."
+        consequence="Shares your address on the networks below. You’ll still review and approve every signature and transaction."
         onCancel={onRejectProposal}
         onConfirm={() => {
           if (canApprove && proposal && proposalAuthority.account) {
@@ -247,11 +247,11 @@ export function HomeWalletConnectPresenter({
                 ))
               )}
               <WrenFactRow
-                label="Request deadline"
+                label="Expires"
                 value={formatWalletConnectSessionExpiry(proposal.expiresAt)}
               />
               <WrenFactRow
-                label="Requester check"
+                label="Domain check"
                 value={
                   proposal.flaggedAsScam
                     ? "Flagged"
@@ -357,8 +357,8 @@ function PairingContent({
       <WrenStateView
         compact
         kind="loading"
-        message="Starting WalletConnect…"
-        title="Starting…"
+        message="Getting ready to connect apps."
+        title="Starting WalletConnect"
       />
     );
   }
@@ -367,8 +367,8 @@ function PairingContent({
       <WrenStateView
         compact
         kind="empty"
-        message="WalletConnect is not configured in this build."
-        title="Not configured"
+        message="WalletConnect isn’t available in this version of Wren."
+        title="WalletConnect unavailable"
       />
     );
   }
@@ -449,7 +449,7 @@ function PairingContent({
               style={styles.pairingRecoveryAction}
             />
             <WrenButton
-              label="Paste URI"
+              label="Paste link"
               onPress={() => onSetPairingMode("paste")}
               style={styles.pairingRecoveryAction}
               variant="secondary"

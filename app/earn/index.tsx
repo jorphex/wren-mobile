@@ -120,9 +120,9 @@ export function EarnOverview({
             }
             selected={catalog.selectedAccount}
           />
-          <EarnSection label="Vault catalog">
+          <EarnSection label="Available vaults">
             {catalog.metadataPhase === "paused" ? (
-              <EarnNotice text="Yearn data is paused in Settings." />
+              <EarnNotice text="Yearn data is turned off in Settings." />
             ) : null}
             {catalog.view.items
               .filter(

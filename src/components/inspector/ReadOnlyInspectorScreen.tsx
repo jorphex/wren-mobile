@@ -394,13 +394,13 @@ function InspectionResult({
           configuredRpc.status === "succeeded" ? (
             <Text style={styles.note}>
               {configuredRpc.simulation
-                ? "Advisory preview from current RPC state using the displayed call details. Amounts are net changes for the From address, in base units, before network fees."
-                : "Simulation unavailable from the configured RPC."}
+                ? "Estimated from current network state using the details above. Amounts show net changes for the sender, in raw units, before gas fees."
+                : "Balance preview isn’t available from this network’s RPC."}
             </Text>
           ) : undefined
         }
         flow={configuredRpc.status !== "succeeded"}
-        title="Configured RPC evidence"
+        title="Network preview"
       >
         {configuredRpc.status === "succeeded" ? (
           <>
@@ -420,10 +420,10 @@ function InspectionResult({
             message={configuredRpc.reason}
             title={
               configuredRpc.status === "not-requested"
-                ? "No RPC request"
+                ? "Not simulated"
                 : configuredRpc.status === "reverted"
                   ? "Simulation failed"
-                  : "RPC evidence unavailable"
+                  : "Preview unavailable"
             }
             tone="info"
           />
@@ -503,9 +503,7 @@ function TransactionFacts({
       <Fact
         label="Decode"
         value={
-          inspection.decode.method ??
-          inspection.decode.reason ??
-          "No bundled decode"
+          inspection.decode.method ?? inspection.decode.reason ?? "Not decoded"
         }
       />
       {inspection.decode.signature ? (
@@ -560,7 +558,7 @@ function CanonicalJson({ value }: Readonly<{ value: string }>) {
       contentStyle={styles.canonicalBlockContent}
       style={styles.canonicalBlock}
     >
-      <Text style={styles.canonicalLabel}>Canonical JSON</Text>
+      <Text style={styles.canonicalLabel}>Formatted JSON</Text>
       {expanded ? (
         <WrenButton
           label="Show less"

@@ -92,7 +92,7 @@ export default function EarnVaultDetailScreen() {
         <WrenStateView
           actionLabel="Back to Earn"
           kind="error"
-          message="This vault is not in Wren's local catalog."
+          message="This vault isn’t available in Wren."
           onAction={() => router.replace("/earn")}
           title="Unknown vault"
         />
@@ -322,7 +322,7 @@ function earnVariantDescription(kind: string, id: EarnVariantId): string {
   if (kind === "yBOLD") {
     return id === "direct"
       ? "Stake existing yBOLD directly."
-      : "Deposit BOLD through the fixed zap, or withdraw staked yBOLD.";
+      : "Deposit BOLD directly into staked yBOLD, or withdraw staked yBOLD.";
   }
   if (id !== "locked") return "Deposit and withdraw anytime.";
   return "Higher APY with a timed exit.";

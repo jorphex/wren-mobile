@@ -167,8 +167,8 @@ export function ConnectedSessions({
       <WrenStateView
         compact
         kind="loading"
-        message="Starting WalletConnect…"
-        title="Starting…"
+        message="Getting ready to connect apps."
+        title="Starting WalletConnect"
       />
     );
   }
@@ -177,8 +177,8 @@ export function ConnectedSessions({
       <WrenStateView
         compact
         kind="empty"
-        message="WalletConnect is not configured in this build."
-        title="Not configured"
+        message="WalletConnect isn’t available in this version of Wren."
+        title="WalletConnect unavailable"
       />
     );
   }
@@ -209,7 +209,7 @@ export function ConnectedSessions({
             compact
             actionLabel="Connect an app"
             kind="empty"
-            message="Scan a WalletConnect QR code or paste its URI."
+            message="Scan a WalletConnect QR code or paste a connection link."
             onAction={onConnect}
             title="No connected apps"
           />
@@ -295,7 +295,7 @@ function SessionPermissionRow({
       title={requester.label}
     >
       <WrenFactRow
-        label="Origin"
+        label="Website"
         value={requester.url || "Not provided"}
         valueRole="technical"
       />
@@ -308,7 +308,7 @@ function SessionPermissionRow({
           />
           <WrenFactRow label="Networks" value={permissions.networks} />
           <WrenFactRow
-            label="Methods"
+            label="Permissions"
             value={permissions.methods}
             valueRole="technical"
           />

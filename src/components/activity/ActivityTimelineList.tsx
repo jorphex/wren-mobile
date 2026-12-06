@@ -41,29 +41,27 @@ const STATUS_COPY: Readonly<
   uncertain: {
     label: "Submission uncertain",
     detail:
-      "Wren cannot confirm it was sent. Check the configured network before retrying.",
+      "Wren couldn’t confirm it was sent. Check the network before retrying.",
   },
   submitted: {
     label: "Submitted",
-    detail: "Submission recorded. No receipt found yet.",
+    detail: "Sent to the network. Waiting for confirmation.",
   },
   confirmed: {
     label: "Confirmed",
-    detail:
-      "Configured network reports a successful receipt. This does not prove finality.",
+    detail: "Confirmed on the network.",
   },
   failed: {
-    label: "Failed receipt",
-    detail: "The network reported a failed receipt.",
+    label: "Failed",
+    detail: "The transaction failed on the network.",
   },
   reorged: {
     label: "Network record changed",
-    detail:
-      "Earlier network receipt changed or disappeared. Status is uncertain.",
+    detail: "Earlier confirmation changed or disappeared. Status is uncertain.",
   },
   interrupted: {
     label: "Closed",
-    detail: "Review ended without a recorded completion.",
+    detail: "Canceled before signing.",
   },
   "monitoring-stopped": {
     label: "Monitoring stopped",
@@ -131,7 +129,7 @@ function valueLabel(
       contractAddress: entry.token.contractAddress,
     });
   }
-  if (entry.kind === "eip7702-revocation") return "Zero-value self-call";
+  if (entry.kind === "eip7702-revocation") return "Remove delegation";
   if (
     (entry.kind === "contract-call" ||
       entry.kind === "contract-deployment" ||
@@ -149,22 +147,22 @@ function identityLabel(entry: ActivityTimelineEntry): string {
   if (entry.status === "interrupted") return "Canceled review";
   if (entry.kind === "walletconnect-request") {
     return entry.methodClass === "personal-sign"
-      ? "WalletConnect signature"
+      ? "App signature"
       : entry.methodClass === "eip712"
-        ? "WalletConnect typed-data signature"
+        ? "App structured signature"
         : entry.methodClass === "send-transaction"
-          ? "WalletConnect transaction"
+          ? "App transaction"
           : entry.methodClass === "wallet-call"
-            ? "WalletConnect calls"
+            ? "App batch request"
             : entry.methodClass === "chain"
-              ? "WalletConnect network"
-              : "WalletConnect account";
+              ? "App network switch"
+              : "App connection";
   }
   if (entry.kind === "incoming-erc20") return "Token received";
   if (entry.kind === "onchain") return entry.action;
   if (entry.kind === "native-transfer") return "Send";
   if (entry.kind === "erc20-transfer") return "Send";
-  if (entry.kind === "eip7702-revocation") return "Delegation revocation";
+  if (entry.kind === "eip7702-revocation") return "Delegation removal";
   if (entry.kind === "earn-workflow-step") return "Earn step";
   if (entry.kind === "contract-deployment") return "Contract deployment";
   return entry.action ?? "Contract call";

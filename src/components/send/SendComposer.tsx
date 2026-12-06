@@ -128,7 +128,7 @@ export const NativeTransferComposer = forwardRef<
           ? "ENS is unavailable. Enter the full address or try again."
           : props.recipientError === "ens-no-record"
             ? "No address found for this ENS name."
-            : "Enter a valid, nonzero EVM address or ENS name."
+            : "Enter a valid wallet address or ENS name."
         : props.manualAddress.trim().length > 0
           ? "Enter a valid address or complete ENS name."
           : "Enter an address or choose a saved contact."}
@@ -607,8 +607,8 @@ export function SendAddressScanner({
         focused={focused}
         instruction={
           acceptsNativeAmount
-            ? "Scan a Wren receive QR or EVM address."
-            : "Scan a bare address or address-only Ethereum URI."
+            ? "Scan a Wren receive QR or wallet address."
+            : "Scan a wallet address QR code."
         }
         onBarcodeScanned={onScan}
         onCameraError={onCameraError}
@@ -641,9 +641,8 @@ export function SendAddressScanner({
               here.
             </Text>
             <Text style={styles.unverified}>
-              This address URI is for{" "}
-              {scannedNetworkName(mismatch.scannedChainId)}. Your selected
-              network is {selectedNetworkName}.
+              This QR code is for {scannedNetworkName(mismatch.scannedChainId)}.
+              Your selected network is {selectedNetworkName}.
             </Text>
             <WrenButton
               label="Keep scanning"
@@ -715,7 +714,7 @@ export function SendFeeControl({
 }>) {
   return (
     <Pressable
-      accessibilityHint="Opens exact EIP-1559 fee controls"
+      accessibilityHint="Opens custom network fee settings"
       accessibilityLabel={`Network fee, ${custom ? "custom" : "automatic"}`}
       accessibilityRole="button"
       accessibilityState={{ busy, disabled }}

@@ -599,13 +599,13 @@ function DetailContent({
             <WrenNotice
               message={
                 eip7702Clearance.phase === "loading"
-                  ? "Checking receipt and account code at the same canonical block…"
-                  : "No current canonical empty-code proof is shown."
+                  ? "Checking whether delegation was removed…"
+                  : "Couldn’t confirm delegation removal yet."
               }
               title={
                 eip7702Clearance.phase === "loading"
-                  ? "Checking clearance evidence"
-                  : "Clearance unverified"
+                  ? "Checking delegation removal"
+                  : "Removal not confirmed"
               }
               tone={
                 eip7702Clearance.phase === "loading" ? "pending" : "uncertain"
@@ -623,7 +623,7 @@ function DetailContent({
             detail.freshness,
             refreshedAtMs,
           )}
-          title="Network evidence"
+          title="Network status"
           tone="uncertain"
         />
       ) : null}
@@ -869,7 +869,7 @@ function nativeValueLabel(
   if (hidden) return MASKED_BALANCE_VALUE;
   return currency
     ? `${formatBaseUnits(value, currency.decimals)} ${currency.symbol}`
-    : `${value} native base units`;
+    : `${value} (raw units)`;
 }
 
 const KIND_LABELS: Readonly<Record<ActivityDetail["local"]["kind"], string>> = {
@@ -883,10 +883,10 @@ const KIND_LABELS: Readonly<Record<ActivityDetail["local"]["kind"], string>> = {
 
 const FRESHNESS_LABELS: Readonly<Record<ActivityDetail["freshness"], string>> =
   {
-    fresh: "Fresh observation",
-    stale: "Stale observation",
-    "durable-only": "Durable local record only",
-    local: "Local facts only",
+    fresh: "Up to date",
+    stale: "May be out of date",
+    "durable-only": "Saved on device only",
+    local: "Saved on device only",
   };
 
 const AVAILABILITY_LABELS: Readonly<

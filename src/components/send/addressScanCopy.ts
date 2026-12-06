@@ -14,9 +14,9 @@ export function addressQrRejectionCopy(
     case "function":
     case "payment-request":
     case "query":
-      return "Payment URIs with amounts, functions, or query parameters are not accepted.";
+      return "Scan a plain wallet address. Payment links with preset amounts or actions aren’t supported.";
     case "malformed-chain":
-      return "The network in this address URI is invalid.";
+      return "The network in this QR code isn’t recognized.";
     case "unsupported":
       return "This QR code is not a recipient address.";
   }

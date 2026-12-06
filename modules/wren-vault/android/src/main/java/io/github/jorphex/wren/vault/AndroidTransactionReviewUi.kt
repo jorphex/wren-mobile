@@ -56,7 +56,7 @@ internal object AndroidTransactionReviewUi {
     lateinit var details: LinearLayout
     val root = AndroidWrenSigningUi.rootWithPinnedActions(context, 2) {
       addView(AndroidWrenSigningUi.label(context, review.title, 28, heading = true))
-      val execution = if (review.anchoredCall) "RPC call checked" else "Simulation passed"
+      val execution = if (review.anchoredCall) "Transaction checked" else "Simulation passed"
       addView(AndroidWrenSigningUi.contextLine(context, "${review.network} · $execution"))
       addView(AndroidWrenSigningUi.collection(
         context,
@@ -72,7 +72,7 @@ internal object AndroidTransactionReviewUi {
       })
       addView(AndroidWrenSigningUi.collection(context, "Fee") {
         val fee = review.fee
-        val label = if (fee.quoted) "Network fee at current quote" else "Network fee (max)"
+        val label = if (fee.quoted) "Estimated network fee" else "Network fee (max)"
         addFact(context, AndroidTransactionReviewFact(
           if (fee.custom) "$label · Custom" else label,
           fee.amount,
@@ -80,7 +80,7 @@ internal object AndroidTransactionReviewUi {
         ), strong = true)
         fee.totalDebit?.let {
           addFact(context, AndroidTransactionReviewFact(
-            if (fee.quoted) "Total debit at quoted fees" else "Maximum total debit",
+            if (fee.quoted) "Estimated total" else "Maximum total debit",
             it,
           ))
         }
@@ -96,8 +96,8 @@ internal object AndroidTransactionReviewUi {
       lateinit var disclosure: Button
       disclosure = AndroidWrenSigningUi.disclosure(context, "Show transaction details") {
         disclosure.visibility = View.GONE
-        val note = if (review.anchoredCall) "Your configured RPC checked the call at a fixed block. Results can change."
-          else "Simulation used your configured RPC. Results can change."
+        val note = if (review.anchoredCall) "Checked using your network RPC. Final results may differ."
+          else "Simulated using your network RPC. Final results may differ."
         details.addView(AndroidWrenSigningUi.contextLine(context, note))
         disclose(details)
         details.announceForAccessibility("Transaction details shown")

@@ -85,13 +85,13 @@ function recoveryMessage({
       return undefined;
     case "rejected":
     case "interrupted":
-      return "The call review was canceled. Any confirmed transfers remain complete.";
+      return "Transfer canceled. Any transfers already confirmed won’t be undone.";
     case "expired":
       return "The review expired. Check current balances and fees before reviewing again.";
     case "changed":
       return "The balances, fees, or network changed. Prepare a fresh review.";
     case "unavailable":
-      return "The call could not finish. Check its recorded status before continuing.";
+      return "Transfer couldn’t finish. Check its status in Activity before continuing.";
   }
 }
 
@@ -388,10 +388,10 @@ export function SweepFlow({
         setMessage(
           (error instanceof SweepRuntimeError || error instanceof SweepError) &&
             error.code === "unaffordable"
-            ? "The account needs more native currency for the fee reserve."
+            ? `Not enough ${chain.nativeCurrency.symbol} to cover network fees.`
             : kind === "quote"
               ? "Could not verify the selected balances and fees. Refresh assets or try again."
-              : "The call could not finish. Check its recorded status before continuing.",
+              : "Transfer couldn’t finish. Check its status in Activity before continuing.",
         );
       }
     } finally {
@@ -474,10 +474,10 @@ export function SweepFlow({
             work === "quote"
               ? "Checking balances and fees…"
               : work === "submit" || reviewSubmitting
-                ? "Submitting signed call…"
+                ? "Sending transfer…"
                 : work === "discard"
-                  ? "Discarding signed call…"
-                  : "Preparing call review…"
+                  ? "Discarding…"
+                  : "Preparing transfer…"
           }
           label="Sweep"
           onPress={() => undefined}
@@ -492,7 +492,7 @@ export function SweepFlow({
       <>
         <WrenButton
           disabled={!canChoose || !canShowReview}
-          label="Review call 1"
+          label="Review transfer 1"
           onPress={() => review(draft, 0)}
         />
         <WrenButton
@@ -532,7 +532,7 @@ export function SweepFlow({
         <>
           <WrenButton
             disabled={!canChoose || !canShowReview || signedRpcChanged}
-            label="Submit signed call"
+            label="Send signed transfer"
             onPress={() =>
               void runWork("submit", async (signal) => {
                 submittingSigned.current = true;
@@ -550,7 +550,7 @@ export function SweepFlow({
           />
           <WrenButton
             disabled={!canChoose}
-            label="Discard signed call"
+            label="Discard signed transfer"
             onPress={() => setDiscardTarget(persisted)}
             variant="secondary"
           />
@@ -564,7 +564,7 @@ export function SweepFlow({
               disabled={!canChoose || !canReviewRemaining}
               label={
                 next !== null
-                  ? `Review call ${next + 1}`
+                  ? `Review transfer ${next + 1}`
                   : "Check remaining transfers"
               }
               onPress={() => {
@@ -620,7 +620,7 @@ export function SweepFlow({
           <WrenFactRow label="Network" value={network} />
         </WrenLedgerSection>
         <WrenNotice
-          message="Each call needs its own review. Completed transfers remain if you stop or a later call fails."
+          message="You’ll review and sign each transfer one by one. If you stop or one fails, completed transfers won’t be undone."
           title="Separate transfers"
           tone="info"
         />
@@ -676,7 +676,7 @@ export function SweepFlow({
                 const decimals = displayedQuote?.quote.tokenDecimals[index];
                 const amount =
                   decimals === undefined
-                    ? `${balance} base units`
+                    ? `${balance} raw units`
                     : formatBaseUnits(balance, decimals);
                 return (
                   <WrenFactRow
@@ -689,7 +689,7 @@ export function SweepFlow({
               })}
               {displayedEvidence.native.selected ? (
                 <WrenFactRow
-                  label={`${displayedEvidence.calls.length}. Native currency`}
+                  label={`${displayedEvidence.calls.length}. ${chain.nativeCurrency.symbol}`}
                   value={maskBalanceValue(
                     formatAmount(
                       displayedEvidence.native.value,
@@ -700,7 +700,7 @@ export function SweepFlow({
                 />
               ) : null}
               <WrenFactRow
-                label="Maximum fee reserve"
+                label="Max network fee"
                 value={maskBalanceValue(
                   formatAmount(
                     displayedEvidence.maximumFee,
@@ -722,8 +722,7 @@ export function SweepFlow({
                 (recipient.kind !== "address" ||
                   recipient.address === account.address)
                   ? {
-                      error:
-                        "Enter a valid EVM address different from this wallet.",
+                      error: "Enter a valid address other than your own.",
                     }
                   : {})}
                 label="Recipient address"
@@ -809,8 +808,8 @@ export function SweepFlow({
         )}
       </View>
       <WrenReviewOverlay
-        confirmLabel="Discard signed call"
-        consequence="You will need a fresh review and signature to continue. Confirmed transfers remain complete."
+        confirmLabel="Discard transfer"
+        consequence="You’ll need to review and sign again to continue. Transfers already confirmed won’t be undone."
         kind="destructive"
         onCancel={() => setDiscardTarget(undefined)}
         onConfirm={() => {
@@ -821,7 +820,7 @@ export function SweepFlow({
             if (!signal.aborted) setPlan(undefined);
           });
         }}
-        title="Discard this signed call?"
+        title="Discard this signed transfer?"
         visible={discardTarget !== undefined}
       />
     </WrenScreen>
@@ -840,7 +839,7 @@ function SweepProgress({
   readonly signedRpcChanged: boolean;
 }) {
   const { recovery, evidence } = operation;
-  const count = `${recovery.confirmedCount} of ${evidence.calls.length} calls confirmed.`;
+  const count = `${recovery.confirmedCount} of ${evidence.calls.length} transfers confirmed.`;
   switch (recovery.status) {
     case "completed":
       return (
@@ -850,8 +849,8 @@ function SweepProgress({
       if (nonceConsumed)
         return (
           <WrenNotice
-            title="Sweep call could not be confirmed"
-            message={`${count} The network has used this call's nonce. Start a new sweep with current balances or check the original call in Activity.`}
+            title="Transfer couldn’t be confirmed"
+            message={`${count} Another transaction took this transfer’s slot on the network. Check Activity or start a new sweep with your current balances.`}
             tone="uncertain"
           >
             {recovery.operationId && onOpenOperation ? (
@@ -868,11 +867,9 @@ function SweepProgress({
       return (
         <WrenNotice
           title={
-            submitted
-              ? "Waiting for a confirmed receipt"
-              : "Submission uncertain"
+            submitted ? "Waiting for confirmation" : "Submission uncertain"
           }
-          message={`${count} Checking the network for call ${recovery.nextIndex + 1}.`}
+          message={`${count} Checking status of transfer ${recovery.nextIndex + 1}.`}
           tone={submitted ? "pending" : "uncertain"}
         />
       );
@@ -880,15 +877,15 @@ function SweepProgress({
     case "await-explicit-exact-submission":
       return (
         <WrenNotice
-          title="Signed call is waiting"
-          message={`${count} ${signedRpcChanged ? "The RPC changed. Discard the signed call to review a fresh quote, or restore the original RPC to submit it." : "Submit the previously reviewed call or discard it to review a fresh quote."}`}
+          title="Signed transfer ready to send"
+          message={`${count} ${signedRpcChanged ? "Your network connection changed. Discard this signed transfer to get updated fees, or switch back to your previous RPC to send it." : "Send the previously reviewed transfer or discard it to get updated fees."}`}
           tone="uncertain"
         />
       );
     case "confirmed-reverted":
       return (
         <WrenNotice
-          title={`Call ${recovery.nextIndex + 1} reverted`}
+          title={`Transfer ${recovery.nextIndex + 1} failed`}
           message={`${count} Check balances before reviewing the remaining transfers.`}
           tone="warning"
         />
@@ -896,7 +893,7 @@ function SweepProgress({
     case "stopped-requires-fresh-review":
       return operation.calls[recovery.nextIndex]?.state === "reviewing" ? (
         <WrenNotice
-          title="Waiting for the recorded review to settle"
+          title="Finishing previous review…"
           message={count}
           tone="pending"
         />
@@ -907,7 +904,7 @@ function SweepProgress({
               ? "Sweep partially complete"
               : "Sweep stopped"
           }
-          message={`${count} The next call is waiting for your review.`}
+          message={`${count} Next transfer is ready for your review.`}
         />
       );
   }

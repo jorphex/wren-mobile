@@ -478,7 +478,7 @@ export function EarnWorkflowActions({
       <EarnSection flow label="Actions">
         <EarnNotice
           action={{ label: "Try again", onPress: () => void load() }}
-          text="Could not check secure Earn actions."
+          text="Couldn’t load Earn actions."
           tone="error"
         />
       </EarnSection>
@@ -487,7 +487,7 @@ export function EarnWorkflowActions({
   if (availability === "unavailable") {
     return (
       <EarnSection aside="Unavailable" flow label="Actions">
-        <EarnNotice text="Secure Earn review is unavailable on this device." />
+        <EarnNotice text="Earn actions aren’t available on this device." />
       </EarnSection>
     );
   }
@@ -540,7 +540,7 @@ export function EarnWorkflowActions({
             label: "Open Activity",
             onPress: () => navigateOnce("/activity"),
           }}
-          text="Choose the matching locked exit in Activity."
+          text="You have more than one exit in progress. Open Activity to continue the one you want."
           tone="warning"
         />
       ) : null}
@@ -550,7 +550,7 @@ export function EarnWorkflowActions({
             <View style={styles.amountInput}>
               <WrenInput
                 editable={false}
-                label={`${amountSymbol} amount (active step)`}
+                label={`${amountSymbol} amount (in progress)`}
                 valueRole="technical"
                 value={formatUnits(
                   BigInt(matching.workflow.request.amountBaseUnits),
@@ -617,7 +617,7 @@ export function EarnWorkflowActions({
       ) : hasAmbiguousLockedExitHandoffs &&
         currentAction === "withdraw" ? null : (
         <WrenButton
-          accessibilityHint="Opens one native review for this exact step"
+          accessibilityHint="Opens transaction review for this step"
           busy={busy}
           busyLabel={submitting ? "Submitting…" : "Preparing…"}
           disabled={busy}

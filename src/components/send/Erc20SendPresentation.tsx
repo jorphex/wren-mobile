@@ -99,7 +99,7 @@ export const Erc20TransferComposer = forwardRef<
         ? "No address found for this ENS name."
         : props.recipientError === "ens-unavailable"
           ? "ENS is unavailable. Enter the full address or try again."
-          : "Enter a valid, nonzero EVM address or ENS name."}
+          : "Enter a valid wallet address or ENS name."}
     </Text>
   ) : null;
   return (

@@ -52,26 +52,26 @@ const PROJECT_ID = /^[0-9a-f]{32}$/i;
 const DEFAULT_SUPPORTED_CHAINS = Object.freeze(["eip155:1"]);
 /** A completed safe review may still need one explicit, non-actionable UI outcome. */
 export const WALLETCONNECT_SAFE_REVIEW_SETTLEMENT_MESSAGE =
-  "This WalletConnect request did not finish. It was not allowed.";
+  "This request couldn’t be completed, so nothing was approved.";
 
 type TransportStatus = "disabled" | "starting" | "ready" | "error";
 
 function pairingRecoveryMessage(pairing: WalletConnectPairingState) {
   if (pairing.milestone === "proposal-timeout") {
-    return "No connection request arrived. Scan again or paste a new URI.";
+    return "No connection request arrived. Scan again or paste a new link.";
   }
   if (pairing.milestone !== "failed") return;
   switch (pairing.failure) {
     case "offline":
-      return "WalletConnect could not reach the relay. Check your connection, then try again.";
+      return "Couldn’t reach WalletConnect. Check your internet connection and try again.";
     case "relay-auth":
-      return "This build cannot use the WalletConnect relay. Check its project configuration.";
+      return "WalletConnect isn’t available in this version of Wren.";
     case "expired-or-duplicate":
-      return "This WalletConnect URI expired or was already used. Scan a new code or paste a new URI.";
+      return "This connection link expired or was already used. Scan a new code or paste a new link.";
     case "subscribe":
-      return "WalletConnect could not listen for the connection request. Try again with a new URI.";
+      return "Couldn’t listen for the connection request. Try again with a new link.";
     default:
-      return "WalletConnect could not start this connection. Scan again or paste a new URI.";
+      return "Couldn’t start this connection. Scan again or paste a new link.";
   }
 }
 
@@ -85,19 +85,19 @@ function approvalRecoveryMessage(error: unknown) {
     case "authority-changed":
       return "The selected account changed. Scan a new code and review it again.";
     case "unsupported-request":
-      return "This app requires access Wren cannot grant. Start a new request with supported networks and methods.";
+      return "This app requested access Wren can’t grant. Ask the app to use supported networks and actions.";
     case "relay-configuration":
-      return "This build cannot finish the relay connection. Check its WalletConnect project settings.";
+      return "WalletConnect couldn’t connect in this version of Wren.";
     case "approval-timeout":
       return "The app did not confirm in time. Check your connection, then scan a new code.";
     case "storage-unavailable":
-      return "WalletConnect was paused because its local safety state could not be saved. Restart Wren, then scan a new code.";
+      return "Wren paused WalletConnect because it couldn’t save connection settings. Restart Wren and scan a new code.";
     case "session-not-established":
-      return "The app did not establish a session. Scan a new code and try again.";
+      return "The app didn’t finish connecting. Scan a new code and try again.";
     case "session-capabilities-mismatch":
-      return "The app established a session Wren could not accept. Scan a new code and try again.";
+      return "The app returned an incompatible connection. Scan a new code and try again.";
     case "relay-unavailable":
-      return "The relay did not finish the connection. Check your connection, then scan a new code.";
+      return "The connection timed out. Check your internet and scan a new code.";
   }
 }
 

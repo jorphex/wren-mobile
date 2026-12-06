@@ -108,7 +108,7 @@ export function WalletConnectApprovalEditor({
       : `${formatBaseUnits(review.amount, decimals)} ${review.token.symbol}`;
   return (
     <WrenReviewOverlay
-      title="Choose token allowance"
+      title="Set spending limit"
       visible={!covered && !coveredByReview}
       onCancel={() => finish()}
       onConfirm={() => {
@@ -117,7 +117,7 @@ export function WalletConnectApprovalEditor({
       confirmLabel="Review transaction"
       confirmDisabled={amount === undefined || reading}
       cancelLabel="Decline"
-      consequence="You’ll confirm the selected amount in the signing review."
+      consequence="Next, you’ll review and confirm the transaction before signing."
     >
       <View style={{ gap: wrenSpace[3] }}>
         <WrenLedgerSection title="Requested approval">
@@ -158,7 +158,7 @@ export function WalletConnectApprovalEditor({
         {balanceUnavailable ? (
           <WrenNotice
             title="Balance unavailable"
-            message="Your balance is hidden, unavailable, or above the requested limit."
+            message="Couldn’t fill your balance. Make sure balances are visible and within the requested limit."
             tone="info"
           />
         ) : null}

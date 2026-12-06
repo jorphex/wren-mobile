@@ -120,7 +120,7 @@ export function replacementLifecyclePresentation(
     attempt.replacementKind === "cancel" ? "Cancel attempt" : "Speed-up";
   if (attempt.state === "confirmed") {
     return Object.freeze({
-      detail: `${action} won the nonce and received a network receipt.`,
+      detail: `${action} replaced the original transaction.`,
       position: 3,
       steps: REPLACEMENT_STEPS,
       title: "Replacement confirmed",
@@ -129,7 +129,7 @@ export function replacementLifecyclePresentation(
   }
   if (attempt.state === "original-confirmed") {
     return Object.freeze({
-      detail: "The original transaction won the nonce and confirmed first.",
+      detail: "The original transaction confirmed first.",
       position: 3,
       steps: REPLACEMENT_STEPS,
       title: "Original confirmed first",
@@ -148,7 +148,7 @@ export function replacementLifecyclePresentation(
   if (attempt.state === "signed-resolution-required") {
     return Object.freeze({
       detail:
-        "Signed replacement bytes were restored after restart but were not submitted.",
+        "This replacement was signed before Wren restarted, but wasn’t sent.",
       position: 1,
       steps: REPLACEMENT_STEPS,
       title: "Replacement not submitted",
@@ -157,7 +157,7 @@ export function replacementLifecyclePresentation(
   }
   if (attempt.state === "submission-uncertain") {
     return Object.freeze({
-      detail: "Check both exact hashes before retrying anything.",
+      detail: "Check both transaction hashes before retrying anything.",
       position: 2,
       steps: REPLACEMENT_STEPS,
       title: "Replacement submission uncertain",

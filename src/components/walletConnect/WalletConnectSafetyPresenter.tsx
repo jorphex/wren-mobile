@@ -51,7 +51,7 @@ export function WalletConnectSafetyPresenter({
         cancelLabel={failedSafeReview ? "Close" : "Decline"}
         confirmDisabled={safe === undefined || failedSafeReview}
         confirmLabel="Allow"
-        consequence="Nothing changes until you allow this request."
+        consequence="Nothing changes if you decline."
         onCancel={() => {
           if (safe) void onRejectSafeReview(safe.reviewId);
         }}
@@ -73,8 +73,8 @@ export function WalletConnectSafetyPresenter({
       </WrenReviewOverlay>
       <WrenReviewOverlay
         cancelLabel="Decline"
-        confirmLabel="Acknowledge warning"
-        consequence="Wren checks the request again before continuing."
+        confirmLabel="Continue anyway"
+        consequence="You’ll still review and confirm the request before anything is signed."
         kind="destructive"
         onCancel={() => {
           if (warning) onRejectGuardrailWarning(warning.reviewId);
@@ -84,7 +84,7 @@ export function WalletConnectSafetyPresenter({
             onApproveGuardrailWarning(warning.reviewId, warning.fingerprint);
         }}
         pending={busy}
-        title="Review safety warning"
+        title="Safety warning"
         visible={warning !== undefined}
       >
         {warning ? <GuardrailWarningFacts warning={warning} /> : null}
@@ -97,7 +97,7 @@ export function WalletConnectSafetyPresenter({
         onConfirm={() => onResolveChainSwitch(true)}
         title={
           chainSwitch
-            ? `Use ${chainSwitch.chainName} for signing?`
+            ? `Switch to ${chainSwitch.chainName}?`
             : "Switch network?"
         }
         visible={chainSwitch !== undefined && !covered && !safe && !warning}
@@ -110,7 +110,7 @@ export function WalletConnectSafetyPresenter({
             />
             {chainSwitch.requester.url ? (
               <WrenFactRow
-                label="Origin"
+                label="Website"
                 value={chainSwitch.requester.url}
                 valueRole="technical"
               />
@@ -145,13 +145,13 @@ function SafeMethodFacts({
           tone="warning"
         />
       ) : null}
-      <WrenLedgerSection title="Authority">
+      <WrenLedgerSection title="Connection">
         <WrenFactRow
           label="Connected app"
           value={presentation.requester.label}
         />
         <WrenFactRow
-          label="Origin"
+          label="Website"
           value={presentation.requester.url ?? "Not provided"}
           valueRole="technical"
         />
@@ -161,7 +161,7 @@ function SafeMethodFacts({
           valueRole="technical"
         />
         <WrenFactRow
-          label="Session network"
+          label="Network"
           value={presentation.chainId}
           valueRole="technical"
         />
@@ -217,7 +217,7 @@ function SafeMethodFacts({
                 value={
                   review.chainDisposition === "already-configured"
                     ? "Already configured"
-                    : "Endpoint verification required"
+                    : "Network RPC needs verification"
                 }
               />
               <WrenFactRow
@@ -258,10 +258,10 @@ function GuardrailWarningFacts({
   const unverifiable = new Set(intent.unverifiable);
   return (
     <View style={styles.content}>
-      <WrenLedgerSection title="Why Wren stopped">
+      <WrenLedgerSection title="What triggered this warning">
         <WrenFactRow label="Connected app" value={warning.requester.label} />
         <WrenFactRow
-          label="Origin"
+          label="Website"
           value={warning.requester.url ?? "Not provided"}
           valueRole="technical"
         />
@@ -271,23 +271,23 @@ function GuardrailWarningFacts({
           valueRole="technical"
         />
         <WrenFactRow
-          label="Session network"
+          label="Network"
           value={warning.chainId}
           valueRole="technical"
         />
         <WrenFactRow
-          label="Findings"
+          label="Issues"
           value={warning.review.violations.map(violationLabel).join(", ")}
         />
       </WrenLedgerSection>
       <WrenLedgerSection title="Request details">
         <AuthorityAddressFacts
-          label="Target"
+          label="Contract"
           values={intent.targets}
           unverifiable={unverifiable.has("targets")}
         />
         <WrenFactRow
-          label="Native value"
+          label="Amount"
           value={
             unverifiable.has("native-value")
               ? "Cannot verify"
@@ -325,14 +325,14 @@ const VIOLATION_LABELS: Readonly<
     string
   >
 > = {
-  expired: "Policy expired",
-  "native-value-exceeded": "Native value exceeds policy",
-  "native-value-unverifiable": "Native value cannot be verified",
+  expired: "Spending rule expired",
+  "native-value-exceeded": "Amount exceeds your limit",
+  "native-value-unverifiable": "Could not check the amount",
   "spender-not-allowed": "Spender is not allowed",
   "spenders-unverifiable": "Spender cannot be verified",
-  "target-not-allowed": "Target is not allowed",
-  "targets-unverifiable": "Target cannot be verified",
-  "token-amount-exceeded": "Token amount exceeds policy",
+  "target-not-allowed": "Contract address is not allowed",
+  "targets-unverifiable": "Could not verify destination address",
+  "token-amount-exceeded": "Token amount exceeds your limit",
   "token-amounts-unverifiable": "Token amount cannot be verified",
   "token-not-allowed": "Token is not allowed",
 };
