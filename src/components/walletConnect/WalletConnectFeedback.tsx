@@ -51,13 +51,17 @@ export function WalletConnectFeedback({
   const walletRoute = usePathname() === "/";
   const { operationId } = useGlobalSearchParams<{ operationId?: string }>();
   const navigateOnce = useSingleNavigation();
+  const onActivityDetail = route === "activity/[operationId]";
   const openOperation = useCallback(
     (id: string) =>
-      navigateOnce({
-        pathname: "/activity/[operationId]",
-        params: { operationId: id },
-      }),
-    [navigateOnce],
+      navigateOnce(
+        {
+          pathname: "/activity/[operationId]",
+          params: { operationId: id },
+        },
+        onActivityDetail ? { replace: true } : undefined,
+      ),
+    [navigateOnce, onActivityDetail],
   );
   const insets = useSafeAreaInsets();
   const { fontScale } = useWindowDimensions();
@@ -89,10 +93,11 @@ export function WalletConnectFeedback({
       attemptedOperationId.current === feedbackOperationId
     )
       return;
-    if (viewingTransaction || covered) {
+    if (viewingTransaction) {
       attemptedOperationId.current = feedbackOperationId;
       return;
     }
+    if (covered) return;
     const openWhenActive = (state: AppStateStatus | null) => {
       if (
         state !== "active" ||

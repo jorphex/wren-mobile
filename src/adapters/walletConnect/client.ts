@@ -1131,6 +1131,7 @@ export class WalletConnectTransport {
   private readonly queuedReviewRequests = new Set<string>();
   private settlementRetryTimer: ReturnType<typeof setTimeout> | undefined;
   private settlementRetryRunning = false;
+  private relayReconnectInFlight = false;
   private readonly remoteDisconnects = new Map<string, Promise<void>>();
   /** Prevent concurrent session teardown paths from deleting one pairing twice. */
   private readonly remotePairingDisconnects = new Map<string, Promise<void>>();
@@ -1259,7 +1260,7 @@ export class WalletConnectTransport {
       core: core as WalletKitTypes.Options["core"],
       // Use Wren's bounded review queue. WalletKit's queue waits for relay
       // acknowledgement before emitting an otherwise independent request.
-      ...(qualificationBuild && { signConfig: { disableRequestQueue: true } }),
+      signConfig: { disableRequestQueue: true },
       metadata: {
         name: qualificationBuild ? "Wren Qualification" : "Wren",
         description: "Standalone EVM wallet for iOS and Android",
@@ -1457,6 +1458,7 @@ export class WalletConnectTransport {
         .map((entry) => entry.request);
       uniqueRestored.forEach((request) => this.enqueueRequest(request));
     }
+    this.ensureRelayConnected();
     void this.retryPendingSettlements();
 
     for (const pending of Object.values(
@@ -3905,6 +3907,37 @@ export class WalletConnectTransport {
   /** Background interruption is narrow: only V3 exposes an exact cancel port. */
   cancelActiveSigningReview() {
     if (this.activeSigning?.exactCancellation) this.cancelActiveSigning();
+  }
+
+  /** Kicks WalletConnect's relay socket if it closed while backgrounded. */
+  ensureRelayConnected(): void {
+    const relayer = this.client.core?.relayer;
+    if (
+      !relayer ||
+      typeof relayer.transportOpen !== "function" ||
+      relayer.connected ||
+      relayer.connecting ||
+      this.relayReconnectInFlight
+    ) {
+      return;
+    }
+    const needsRelay =
+      Object.keys(this.observedActiveSessions()).length > 0 ||
+      this.activePairingGeneration !== undefined ||
+      this.proposals.size > 0;
+    if (!needsRelay) return;
+    this.relayReconnectInFlight = true;
+    void relayer
+      .transportOpen()
+      .then(
+        () => {
+          void this.retryPendingSettlements();
+        },
+        () => undefined,
+      )
+      .finally(() => {
+        this.relayReconnectInFlight = false;
+      });
   }
 
   /** Review completion depends on the durable reply. Delivery can settle separately. */

@@ -37,6 +37,10 @@ import {
   subscribeToSigningProfiles,
 } from "../../adapters/nativeVault/signingProfiles";
 import { walletConnectSigningChains } from "../../application/signingReadSession";
+import {
+  isProtectedNativePresentationActive,
+  waitForProtectedNativePresentations,
+} from "../../adapters/nativeVault/nativePresentation";
 import { useVaultLifecycle } from "../../application/useVaultLifecycle";
 import { useWalletConnect } from "../../application/useWalletConnect";
 import { WALLET_CONNECT_CHAIN_SELECTION } from "../../application/walletConnectChainSelection";
@@ -115,7 +119,11 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
   );
 
   useEffect(() => {
-    if (!observedVaultStatus && !vaultStatusFailed) return;
+    if (vaultStatusFailed) {
+      authoritySuspender.current();
+      return;
+    }
+    if (!observedVaultStatus) return;
     const task = setTimeout(() => setVaultStatus(observedVaultStatus), 0);
     return () => clearTimeout(task);
   }, [observedVaultStatus, vaultStatusFailed]);
@@ -195,6 +203,20 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
       (nextState) => {
         if (nextState === "active") {
           foreground = true;
+          if (isProtectedNativePresentationActive()) {
+            const resumeGeneration = ++generation;
+            void waitForProtectedNativePresentations().then((shouldRefresh) => {
+              if (
+                shouldRefresh &&
+                mounted &&
+                foreground &&
+                resumeGeneration === generation
+              ) {
+                load(true);
+              }
+            });
+            return;
+          }
           load(true);
           return;
         }
@@ -268,8 +290,11 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
     authority.phase === "ready"
       ? authority.supportedChains
       : DEFAULT_SUPPORTED_CHAINS;
+  const authorityTransientlyUnavailable =
+    authority.phase === "error" || (qualificationBuild && vaultStatusFailed);
   const walletConnectAuthorityReady =
     authority.phase === "ready" &&
+    !authorityTransientlyUnavailable &&
     (!qualificationBuild || qualifiedVault) &&
     admissibleChains.length > 0;
   // The transport requires a non-empty configuration even while authority is
@@ -310,6 +335,7 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
     supportedChains,
     qualification,
     authority.phase === "ready" ? authority.revision : 0,
+    authorityTransientlyUnavailable,
   );
   useLayoutEffect(() => {
     // Registry callbacks pause transport admission in the same call stack,

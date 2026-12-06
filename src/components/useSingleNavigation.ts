@@ -39,10 +39,11 @@ export function useSingleNavigation() {
   }, []);
 
   return useCallback(
-    (href: Href) =>
+    (href: Href, options?: Readonly<{ readonly replace?: boolean }>) =>
       navigationSingleFlight.run(owner.current, () => {
         launchedFromLocation.current = locationKey;
-        router.push(href);
+        if (options?.replace) router.replace(href);
+        else router.push(href);
       }),
     [locationKey, router],
   );

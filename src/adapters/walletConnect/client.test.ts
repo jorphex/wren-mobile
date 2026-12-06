@@ -127,7 +127,16 @@ class FakeWalletKitClient {
   readonly approvalStarted = new Promise<void>((resolve) => {
     this.approvalStartedResolve = resolve;
   });
+  relayOpenCalls = 0;
   readonly core = {
+    relayer: {
+      connected: true,
+      connecting: false,
+      transportOpen: async () => {
+        this.relayOpenCalls += 1;
+        this.core.relayer.connected = true;
+      },
+    },
     pairing: {
       disconnect: async ({ topic: pairingTopic }: { topic: string }) => {
         this.pairingDisconnects.push(pairingTopic);
@@ -4918,5 +4927,51 @@ describe("WalletConnect transport settlement", () => {
     await transport.disconnectSession(topic);
     assert.deepEqual(firstEvents, ["cancel", "delete"]);
     assert.deepEqual(secondEvents, []);
+  });
+
+  test("ensureRelayConnected reopens a closed socket for active sessions and flushes pending settlements", async () => {
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(client);
+    transport.setAccount(account, signingHandler(), ["eip155:1"]);
+
+    client.failResponses = 1;
+    client.emit("session_request", personalSignEvent(901));
+    await waitFor(() => client.responses.length === 0);
+    // Allow initial failed respondSessionRequest to leave a pending settlement.
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    client.core.relayer.connected = false;
+    transport.ensureRelayConnected();
+    // Single-flight while reconnect is already running or connected.
+    transport.ensureRelayConnected();
+    await waitFor(() => client.responses.length === 1);
+    assert.equal(client.relayOpenCalls, 1);
+    assert.equal(client.core.relayer.connected, true);
+
+    // Idle transport with no sessions/pairings/proposals skips relay open.
+    await transport.disconnectSession(topic);
+    client.core.relayer.connected = false;
+    transport.ensureRelayConnected();
+    assert.equal(client.relayOpenCalls, 1);
+  });
+
+  test("suspending admission on transient reload failure preserves compatible sessions and replays deferred requests", async () => {
+    const client = new FakeWalletKitClient();
+    const transport = createTransport(client);
+    const handler = signingHandler();
+    transport.setAccount(account, handler, ["eip155:1"]);
+
+    transport.suspendAuthorityAdmission();
+    assert.equal(transport.sessionCount(), 1);
+    assert.deepEqual(client.disconnects, []);
+
+    client.emit("session_request", personalSignEvent(902));
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(client.responses.length, 0);
+
+    transport.setAccount(account, handler, ["eip155:1"]);
+    await waitFor(() => client.responses.length === 1);
+    assert.equal(transport.sessionCount(), 1);
+    assert.deepEqual(client.disconnects, []);
   });
 });

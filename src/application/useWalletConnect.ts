@@ -17,6 +17,7 @@ import {
   type WalletConnectPairingState,
 } from "../adapters/walletConnect/client";
 import { nativeVault } from "../adapters/nativeVault/vault";
+import { isProtectedNativePresentationActive } from "../adapters/nativeVault/nativePresentation";
 import type { Account, SecretAccount } from "../domain/account";
 import type { Eip712Review } from "../domain/eip712";
 import type { Eip712V3CompatibilityReview } from "../domain/eip712V3Compatibility";
@@ -229,6 +230,7 @@ export function useWalletConnect(
   supportedChains: readonly string[] = DEFAULT_SUPPORTED_CHAINS,
   qualification?: WalletConnectQualificationOptions,
   accountRevision = 0,
+  authorityTransientlyUnavailable = false,
 ) {
   const [projectId] = useState(() => configuredProjectId());
   const [restartRevision, setRestartRevision] = useState(0);
@@ -690,6 +692,10 @@ export function useWalletConnect(
       safetyRuntime.current = undefined;
       safetyRuntimeDatabase.current = undefined;
     }
+    if (authorityTransientlyUnavailable) {
+      transport.current?.suspendAuthorityAdmission();
+      return;
+    }
     if (!accountStateReady) {
       if (configuredOnce.current) {
         transport.current?.setAccount(
@@ -715,6 +721,7 @@ export function useWalletConnect(
     account,
     accountStateReady,
     accountRevision,
+    authorityTransientlyUnavailable,
     state.status,
     stableSupportedChains,
     presentWalletCallStatus,
@@ -766,7 +773,11 @@ export function useWalletConnect(
       }
     };
     const subscription = AppState.addEventListener("change", (next) => {
-      if (next === "active") return;
+      if (next === "active") {
+        transport.current?.ensureRelayConnected();
+        return;
+      }
+      if (isProtectedNativePresentationActive()) return;
       interruptPresentation();
       transport.current?.cancelPairing();
       transport.current?.cancelActiveSigningReview();
