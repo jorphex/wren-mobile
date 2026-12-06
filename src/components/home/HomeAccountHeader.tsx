@@ -200,10 +200,11 @@ const styles = StyleSheet.create({
     borderRadius: wrenRadii.control,
     flex: 1,
     flexDirection: "row",
-    gap: wrenSpace[1],
+    gap: wrenSpace[2],
     minHeight: 48,
     minWidth: 0,
-    paddingRight: wrenSpace[1],
+    paddingHorizontal: wrenSpace[2],
+    paddingVertical: wrenSpace[2],
   },
   accountMark: {
     alignItems: "center",

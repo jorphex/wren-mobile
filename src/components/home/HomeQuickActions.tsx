@@ -20,65 +20,48 @@ type LauncherRef = RefObject<React.ElementRef<typeof Pressable> | null>;
 export function HomeQuickActions({
   canConnect,
   canSend,
-  watchOnly = false,
   connectLauncherRef,
   onConnect,
-  onEarn,
   onReceive,
   onSend,
 }: Readonly<{
   canConnect: boolean;
   canSend: boolean;
-  watchOnly?: boolean;
   connectLauncherRef: LauncherRef;
   onConnect: () => void;
-  onEarn: () => void;
   onReceive: () => void;
   onSend: () => void;
 }>) {
   const largeText = useWrenLargeTextLayout();
   return (
-    <View>
-      <View
-        accessibilityLabel="Wallet actions"
-        style={[styles.root, largeText && styles.rootLargeText]}
-      >
-        <HomeQuickAction
-          accessibilityHint="Requires an unlocked local signing wallet"
-          disabled={!canSend}
-          icon="send"
-          label="Send"
-          onPress={onSend}
-          primary
-          wide={largeText}
-        />
-        <HomeQuickAction
-          icon="receive"
-          label="Receive"
-          onPress={onReceive}
-          wide={largeText}
-        />
-        <HomeQuickAction
-          icon="earn"
-          label="Earn"
-          onPress={onEarn}
-          wide={largeText}
-        />
-        <HomeQuickAction
-          accessibilityHint="Connect an app with WalletConnect"
-          disabled={!canConnect}
-          icon="qr"
-          label="Connect"
-          onPress={onConnect}
-          ref={connectLauncherRef}
-          wide={largeText}
-        />
-      </View>
-      {watchOnly ? (
-        <Text style={styles.watchHint}>
-          Send and Connect require a local signing account.
-        </Text>
-      ) : null}
+    <View
+      accessibilityLabel="Wallet actions"
+      style={[styles.root, largeText && styles.rootLargeText]}
+    >
+      <HomeQuickAction
+        accessibilityHint="Requires an unlocked local signing wallet"
+        disabled={!canSend}
+        icon="send"
+        label="Send"
+        onPress={onSend}
+        primary
+        wide={largeText}
+      />
+      <HomeQuickAction
+        icon="receive"
+        label="Receive"
+        onPress={onReceive}
+        wide={largeText}
+      />
+      <HomeQuickAction
+        accessibilityHint="Connect an app with WalletConnect"
+        disabled={!canConnect}
+        icon="qr"
+        label="Connect"
+        onPress={onConnect}
+        ref={connectLauncherRef}
+        wide={largeText}
+      />
     </View>
   );
 }
@@ -190,12 +173,5 @@ const styles = StyleSheet.create({
     opacity: 0.62,
     elevation: 0,
     shadowOpacity: 0,
-  },
-  watchHint: {
-    color: wrenColors.textMuted,
-    fontFamily: wrenFonts.uiRegular,
-    fontSize: 13,
-    lineHeight: 18,
-    marginTop: wrenSpace[2],
   },
 });

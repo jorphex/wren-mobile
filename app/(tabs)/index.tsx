@@ -1289,10 +1289,8 @@ export default function HomeScreen() {
             <HomeQuickActions
               canConnect={walletConnectSigningAccountPresent}
               canSend={canSend}
-              watchOnly={displayAccount.type === "watch"}
               connectLauncherRef={connectSheetLauncher}
               onConnect={() => openSheet("walletconnect", connectSheetLauncher)}
-              onEarn={() => navigateOnce("/earn")}
               onReceive={() =>
                 navigateOnce(
                   walletAssetScope !== "all" && walletViewChain
@@ -1566,6 +1564,11 @@ export default function HomeScreen() {
                 tokenPrices={tokenPricePresentations}
               />
             )}
+            {displayAccount.type === "watch" ? (
+              <Text style={styles.watchHint}>
+                Send and Connect require a local signing account.
+              </Text>
+            ) : null}
           </>
         ) : accountRegistryFailed ? (
           <WrenStateView
@@ -1884,6 +1887,10 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   accountEmpty: { marginTop: wrenSpace[6] },
+  watchHint: {
+    ...wrenTextStyles.small,
+    color: wrenColors.textMuted,
+  },
   emptyArtworkShift: { transform: [{ translateX: 10 }] },
   emptyAction: { minWidth: 136 },
   selectionRowSeparated: {
