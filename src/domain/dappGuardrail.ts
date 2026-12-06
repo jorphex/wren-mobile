@@ -1,5 +1,7 @@
 import { getAddress, keccak256, toUtf8Bytes } from "ethers";
 
+import { canonicalJson, deepFreeze } from "./exactRecord";
+
 /** Persisted policy schema; policy itself is never signing authority. */
 export const DAPP_GUARDRAIL_VERSION = 1 as const;
 export const MAX_DAPP_GUARDRAILS = 64;
@@ -256,18 +258,6 @@ function canonicalUnverifiable(
   return Object.freeze(items);
 }
 
-function freezePolicy(policy: DappGuardrailPolicy): DappGuardrailPolicy {
-  return deepFreeze(policy);
-}
-
-function deepFreeze<T>(value: T): T {
-  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
-    for (const entry of Object.values(value)) deepFreeze(entry);
-    Object.freeze(value);
-  }
-  return value;
-}
-
 /**
  * Creates the only Phase-1 policy scope: one exact active WalletConnect topic.
  * The topic itself is not retained in the returned persistent representation.
@@ -354,7 +344,7 @@ export function createDappGuardrailPolicy(input: unknown): DappGuardrailPolicy {
   ) {
     fail("invalid-policy");
   }
-  return freezePolicy({
+  return deepFreeze({
     version: DAPP_GUARDRAIL_VERSION,
     ...scope,
     mode: record.mode,
@@ -487,25 +477,6 @@ export function evaluateDappGuardrail(
     }
   }
   return Object.freeze(violations);
-}
-
-function canonicalJson(value: unknown): string {
-  if (
-    value === null ||
-    typeof value === "boolean" ||
-    typeof value === "number"
-  ) {
-    return JSON.stringify(value);
-  }
-  if (typeof value === "string") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  if (isRecord(value)) {
-    return `{${Object.keys(value)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`)
-      .join(",")}}`;
-  }
-  fail("invalid-policy");
 }
 
 function fingerprint(value: unknown) {

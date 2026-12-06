@@ -348,19 +348,6 @@ export function snapshotWalletCallTransportRequestResult(
   }
 }
 
-export function snapshotWalletCallTransportRequest(
-  envelope: WalletCallTransportEnvelope,
-  runtime: WalletCallExecutionRuntime,
-  nowSeconds: number,
-): WalletCallTransportSnapshot | undefined {
-  const result = snapshotWalletCallTransportRequestResult(
-    envelope,
-    runtime,
-    nowSeconds,
-  );
-  return result.outcome === "snapshot" ? result.snapshot : undefined;
-}
-
 export async function resolveWalletCallTransportRequest(
   request: WalletCallTransportRequest,
   dependencies: WalletCallTransportDependencies,

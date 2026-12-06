@@ -38,7 +38,6 @@ import {
 export const Erc20TransferComposer = forwardRef<
   Text,
   Readonly<{
-    accountValuesHidden: boolean;
     amountDecimal: string;
     amountTooHigh: boolean;
     availableAmount: string;
@@ -259,14 +258,6 @@ export const Erc20TransferComposer = forwardRef<
 
 const styles = StyleSheet.create({
   amountInput: { fontSize: 26, lineHeight: 34, minHeight: 68 },
-  composerSection: { gap: wrenSpace[2] },
-  sectionLabel: {
-    ...wrenTextStyles.caption,
-    color: wrenColors.textMuted,
-    fontFamily: wrenFonts.uiSemibold,
-    letterSpacing: 0.2,
-    textTransform: "uppercase",
-  },
   formSection: { gap: wrenSpace[2] },
   amountRow: { alignItems: "stretch", flexDirection: "row", gap: wrenSpace[2] },
   amountRowLargeText: { flexDirection: "column" },
@@ -312,10 +303,6 @@ const styles = StyleSheet.create({
     ...wrenTextStyles.caption,
     color: wrenColors.textPrimary,
     fontFamily: wrenFonts.monoRegular,
-  },
-  authorityLabel: {
-    ...wrenTextStyles.caption,
-    color: wrenColors.textMuted,
   },
   visuallyHidden: {
     height: 1,

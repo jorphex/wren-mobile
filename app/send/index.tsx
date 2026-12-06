@@ -2203,7 +2203,6 @@ function Erc20SendScreen({
   }
   const main = definition ? (
     <Erc20TransferComposer
-      accountValuesHidden={privacy.accountValuesHidden}
       amountDecimal={amountDecimal}
       amountTooHigh={amountTooHigh}
       canUseMax={

@@ -2,10 +2,10 @@
 
 use std::{error::Error, fmt};
 
-use alloy_rlp::{Encodable, Header};
+use alloy_rlp::Header;
 use sha3::{Digest, Keccak256};
 
-use crate::rlp_integer::{bounded_u64, encode_uint256, is_zero, u64_word, uint256};
+use crate::rlp_integer::{self, bounded_u64, encode_signed_envelope, is_zero, u64_word, uint256};
 use crate::{EvmAddress, recover_evm_address};
 
 /// Maximum accepted length of an unsigned native-transfer envelope.
@@ -24,7 +24,6 @@ const TYPE_2_TRANSACTION: u8 = 0x02;
 /// values, avoiding host-width or textual conversions at the review boundary.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NativeTransferAnalysis {
-    unsigned_bytes: Vec<u8>,
     unsigned_payload: Vec<u8>,
     chain_id: [u8; 32],
     nonce: [u8; 32],
@@ -37,12 +36,6 @@ pub struct NativeTransferAnalysis {
 }
 
 impl NativeTransferAnalysis {
-    /// Exact canonical unsigned type-2 envelope that was analyzed.
-    #[must_use]
-    pub fn unsigned_bytes(&self) -> &[u8] {
-        &self.unsigned_bytes
-    }
-
     #[must_use]
     pub const fn chain_id(&self) -> &[u8; 32] {
         &self.chain_id
@@ -241,7 +234,6 @@ pub fn analyze_native_transfer(
     }
 
     Ok(NativeTransferAnalysis {
-        unsigned_bytes: unsigned_bytes.to_vec(),
         unsigned_payload: payload.to_vec(),
         chain_id,
         nonce,
@@ -274,21 +266,8 @@ pub fn finalize_native_transfer(
     let recovered_signer = recover_evm_address(analysis.digest(), signature)
         .map_err(|_| NativeTransferError::InvalidSignature)?;
 
-    let mut signature_fields = Vec::with_capacity(67);
-    signature[64].encode(&mut signature_fields);
-    encode_uint256(&signature[..32], &mut signature_fields);
-    encode_uint256(&signature[32..64], &mut signature_fields);
-
-    let payload_length = analysis.unsigned_payload.len() + signature_fields.len();
-    let mut raw_transaction = Vec::with_capacity(payload_length + 4);
-    raw_transaction.push(TYPE_2_TRANSACTION);
-    Header {
-        list: true,
-        payload_length,
-    }
-    .encode(&mut raw_transaction);
-    raw_transaction.extend_from_slice(&analysis.unsigned_payload);
-    raw_transaction.extend_from_slice(&signature_fields);
+    let raw_transaction =
+        encode_signed_envelope(TYPE_2_TRANSACTION, &analysis.unsigned_payload, signature);
     let transaction_hash = Keccak256::digest(&raw_transaction).into();
 
     Ok(FinalizedNativeTransfer {
@@ -302,29 +281,34 @@ fn take_integer<'a>(
     fields: &mut &'a [u8],
     field_error: NativeTransferError,
 ) -> Result<&'a [u8], NativeTransferError> {
-    let value = take_string(fields)?;
-    if value.first() == Some(&0) {
-        return Err(field_error);
-    }
-    Ok(value)
+    rlp_integer::take_integer(
+        fields,
+        NativeTransferError::InvalidFieldCount,
+        NativeTransferError::InvalidRlp,
+        field_error,
+    )
 }
 
 fn take_string<'a>(fields: &mut &'a [u8]) -> Result<&'a [u8], NativeTransferError> {
-    if fields.is_empty() {
-        return Err(NativeTransferError::InvalidFieldCount);
-    }
-    Header::decode_bytes(fields, false).map_err(|_| NativeTransferError::InvalidRlp)
+    rlp_integer::take_string(
+        fields,
+        NativeTransferError::InvalidFieldCount,
+        NativeTransferError::InvalidRlp,
+    )
 }
 
 fn take_list<'a>(fields: &mut &'a [u8]) -> Result<&'a [u8], NativeTransferError> {
-    if fields.is_empty() {
-        return Err(NativeTransferError::InvalidFieldCount);
-    }
-    Header::decode_bytes(fields, true).map_err(|_| NativeTransferError::InvalidRlp)
+    rlp_integer::take_list(
+        fields,
+        NativeTransferError::InvalidFieldCount,
+        NativeTransferError::InvalidRlp,
+    )
 }
 
 #[cfg(test)]
 mod tests {
+    use alloy_rlp::Encodable;
+
     use super::*;
     use crate::SecretPrivateKey;
 
@@ -428,7 +412,6 @@ mod tests {
         let expected_hash = hex("36829c4ba1564880e2a34c3a9a055e38bb30fac0b34e6ee15c79a982f926229c");
 
         let analysis = analyze_native_transfer(&unsigned).unwrap();
-        assert_eq!(analysis.unsigned_bytes(), unsigned);
         assert_eq!(analysis.chain_id(), &u64_word(1));
         assert_eq!(analysis.nonce(), &u64_word(7));
         assert_eq!(

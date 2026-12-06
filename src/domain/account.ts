@@ -63,11 +63,6 @@ export function createSecretAccount(input: SecretAccountInput): SecretAccount {
   });
 }
 
-/** Structural signer ownership only; runtime vault admission remains a separate capability gate. */
-export function canAccountSign(account: Account): boolean {
-  return account.type !== "watch";
-}
-
 export function isCanonicalDerivationPath(path: string): boolean {
   if (path.length > 128 || !path.startsWith("m/")) return false;
   const segments = path.slice(2).split("/");

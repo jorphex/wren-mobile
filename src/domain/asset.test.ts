@@ -6,7 +6,6 @@ import {
   createUnverifiedErc20AssetDefinition,
   parseErc20BalanceOfResult,
   revalidateErc20AssetDefinition,
-  revalidateErc20BalanceSnapshot,
   type Erc20BalanceSnapshotInput,
   type UnverifiedErc20AssetDefinitionInput,
 } from "./asset";
@@ -214,7 +213,7 @@ describe("ERC-20 asset domain", () => {
     assert.equal(Object.isFrozen(snapshot.definition), true);
     assert.equal(Object.isFrozen(snapshot.anchor), true);
 
-    const rebuilt = revalidateErc20BalanceSnapshot(snapshot);
+    const rebuilt = createErc20BalanceSnapshot(snapshot);
     assert.deepEqual(rebuilt, snapshot);
     assert.notEqual(rebuilt, snapshot);
     assert.notEqual(rebuilt.definition, snapshot.definition);
@@ -239,7 +238,7 @@ describe("ERC-20 asset domain", () => {
       { ...input, retrievedAtMs: Number.MAX_SAFE_INTEGER },
       { ...input, extra: true },
     ]) {
-      assert.throws(() => revalidateErc20BalanceSnapshot(invalid));
+      assert.throws(() => createErc20BalanceSnapshot(invalid as never));
     }
 
     const accessor = { ...input } as Record<string, unknown>;
@@ -247,14 +246,14 @@ describe("ERC-20 asset domain", () => {
       enumerable: true,
       get: () => 0n,
     });
-    assert.throws(() => revalidateErc20BalanceSnapshot(accessor));
+    assert.throws(() => createErc20BalanceSnapshot(accessor as never));
 
     const hostile = new Proxy(input, {
       ownKeys() {
         throw new Error("hostile proxy");
       },
     });
-    assert.throws(() => revalidateErc20BalanceSnapshot(hostile));
+    assert.throws(() => createErc20BalanceSnapshot(hostile as never));
   });
 
   test("captures a snapshot proxy without ordinary property reads", () => {
@@ -264,6 +263,6 @@ describe("ERC-20 asset domain", () => {
         throw new Error("ordinary reads are forbidden");
       },
     });
-    assert.deepEqual(revalidateErc20BalanceSnapshot(proxy), input);
+    assert.deepEqual(createErc20BalanceSnapshot(proxy as never), input);
   });
 });

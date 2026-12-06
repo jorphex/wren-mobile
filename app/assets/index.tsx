@@ -917,7 +917,6 @@ function AssetRowSeparator() {
 
 const styles = StyleSheet.create({
   pressed: { opacity: 0.62 },
-  disabled: { opacity: 0.48 },
   screenContent: { flex: 1, paddingBottom: 0 },
   listContent: {
     paddingBottom: 0,
@@ -939,10 +938,6 @@ const styles = StyleSheet.create({
   networkFilter: { flexGrow: 0, minWidth: 84 },
   networkFilterAll: { minWidth: 112 },
   networkFilterLarge: { flexBasis: "45%", flexGrow: 1 },
-  feedback: {
-    ...wrenTextStyles.caption,
-    color: wrenColors.warning,
-  },
   resultStatus: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
   searchRow: {
     alignItems: "flex-end",

@@ -3,7 +3,6 @@ import { describe, test } from "node:test";
 
 import {
   assertEip1559ReplacementFeeFloor,
-  assertEip1559ReplacementIntentStable,
   createEip1559Envelope,
   createEip1559ReplacementIntent,
   deriveEip1559ReplacementFees,
@@ -231,16 +230,11 @@ describe("selected EIP-1559 envelope", () => {
   test("binds every fresh market and candidate fact into immutable replacement evidence", () => {
     const expected = intent();
     const identical = intent();
-    assert.deepEqual(
-      assertEip1559ReplacementIntentStable(expected, identical),
-      identical,
-    );
+    assert.equal(expected.fingerprint, identical.fingerprint);
     const changedMarket = intent({
       market: { maxBaseFeePerGas: 131n, maxPriorityFeePerGas: 5n },
     });
-    expectCode("replacement-evidence-changed", () =>
-      assertEip1559ReplacementIntentStable(expected, changedMarket),
-    );
+    assert.notEqual(expected.fingerprint, changedMarket.fingerprint);
     expectCode("invalid-replacement", () =>
       snapshotEip1559ReplacementIntent({
         ...expected,

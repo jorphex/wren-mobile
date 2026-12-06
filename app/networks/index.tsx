@@ -434,5 +434,4 @@ const styles = StyleSheet.create({
   secondaryAction: { flex: 1 },
   addNetwork: { marginTop: wrenSpace[1], minHeight: 48 },
   pressed: { opacity: 0.7 },
-  disabled: { opacity: 0.46 },
 });

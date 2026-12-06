@@ -1,5 +1,6 @@
 import { canonicalizeEip155ChainId, type Eip155ChainId } from "./chain";
 import { getAddress } from "ethers";
+import { isValidUnicode } from "./textSafety";
 import { MAX_WALLET_CALL_INTENT_TTL_SECONDS } from "./walletCallIntent";
 import {
   MAX_WALLET_CALL_STATUS_CALLS,
@@ -100,20 +101,8 @@ function plain(
   }
 }
 
-function unicode(value: string): boolean {
-  for (let index = 0; index < value.length; index += 1) {
-    const unit = value.charCodeAt(index);
-    if (unit >= 0xd800 && unit <= 0xdbff) {
-      const next = value.charCodeAt(index + 1);
-      if (!(next >= 0xdc00 && next <= 0xdfff)) return false;
-      index += 1;
-    } else if (unit >= 0xdc00 && unit <= 0xdfff) return false;
-  }
-  return true;
-}
-
 function id(value: unknown, code: WalletCallReceiptError["code"]): string {
-  if (typeof value !== "string" || value.length === 0 || !unicode(value))
+  if (typeof value !== "string" || value.length === 0 || !isValidUnicode(value))
     fail(code);
   if (
     new TextEncoder().encode(value).byteLength > MAX_WALLET_CALL_STATUS_ID_BYTES
@@ -180,9 +169,7 @@ export function revalidateWalletCallOperationScope(
   });
 }
 
-export function createWalletCallReceiptLog(
-  candidate: unknown,
-): WalletCallReceiptLog {
+function createWalletCallReceiptLog(candidate: unknown): WalletCallReceiptLog {
   const value = plain(
     candidate,
     ["address", "data", "topics"],

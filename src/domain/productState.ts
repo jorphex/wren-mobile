@@ -9,7 +9,7 @@ export type ProductState = Readonly<{
   completedAt: number | null;
 }>;
 
-export function createFreshProductState(): ProductState {
+function createFreshProductState(): ProductState {
   return Object.freeze({ onboarding: "fresh", completedAt: null });
 }
 

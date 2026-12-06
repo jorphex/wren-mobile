@@ -42,35 +42,59 @@ const SIGNATURE = /^0x[0-9a-f]{128}(?:1b|1c)$/;
 const MAX_CHAIN_ID = (1n << 256n) - 1n;
 const UNSAFE_REQUESTER_TEXT = /[\u0000-\u001f\u007f-\u009f\p{Cf}]/u;
 
-export function normalizePersonalSignRequest(
+interface SigningRequestBaseReview {
+  readonly identity: string;
+  readonly chainId: string;
+  readonly address: string;
+  readonly expiresAt: number;
+  readonly requester: Readonly<{
+    readonly verified: boolean;
+    readonly label: string;
+    readonly url?: string;
+  }>;
+}
+
+interface SigningRequestLimits {
+  readonly label: string;
+  readonly maxIdentityLength: number;
+  readonly maxTtlSeconds: number;
+  readonly maxRequesterLabelLength: number;
+  readonly maxRequesterUrlLength: number;
+}
+
+function normalizeSigningRequestBase(
   account: SecretAccount,
-  review: PersonalSignReview,
+  review: SigningRequestBaseReview,
   nowSeconds: number,
-): WrenVaultPersonalSignRequest {
+  limits: SigningRequestLimits,
+) {
+  const { label } = limits;
   if (!Number.isSafeInteger(nowSeconds)) {
     throw new Error("Invalid current time");
   }
   if (
     !REQUEST_IDENTITY.test(review.identity) ||
-    review.identity.length > MAX_PERSONAL_SIGN_IDENTITY_LENGTH
+    review.identity.length > limits.maxIdentityLength
   ) {
-    throw new Error("Invalid personal-sign identity");
+    throw new Error(`Invalid ${label} identity`);
   }
   const chainMatch = CHAIN_ID.exec(review.chainId);
   if (!chainMatch?.[1] || BigInt(chainMatch[1]) > MAX_CHAIN_ID) {
-    throw new Error("Invalid personal-sign chain");
+    throw new Error(`Invalid ${label} chain`);
   }
   if (
     !ADDRESS.test(review.address) ||
     review.address !== account.address.toLowerCase()
   ) {
-    throw new Error("Personal-sign account mismatch");
+    throw new Error(
+      `${label.charAt(0).toUpperCase()}${label.slice(1)} account mismatch`,
+    );
   }
   if (!/^[0-9a-f]{32}$/.test(account.vaultId)) {
-    throw new Error("Invalid personal-sign vault");
+    throw new Error(`Invalid ${label} vault`);
   }
   if (account.type !== "seed" && account.type !== "private-key") {
-    throw new Error("Invalid personal-sign account type");
+    throw new Error(`Invalid ${label} account type`);
   }
   const expectedPath = account.derivationPath;
   if (
@@ -78,34 +102,29 @@ export function normalizePersonalSignRequest(
       (expectedPath === null || !isCanonicalDerivationPath(expectedPath))) ||
     (account.type === "private-key" && expectedPath !== null)
   ) {
-    throw new Error("Invalid personal-sign derivation path");
-  }
-  if (
-    !MESSAGE.test(review.messageHex) ||
-    (review.messageHex.length - 2) / 2 > MAX_PERSONAL_SIGN_MESSAGE_BYTES
-  ) {
-    throw new Error("Invalid personal-sign message");
+    throw new Error(`Invalid ${label} derivation path`);
   }
   if (
     !Number.isSafeInteger(review.expiresAt) ||
     review.expiresAt <= nowSeconds ||
-    review.expiresAt - nowSeconds > MAX_PERSONAL_SIGN_TTL_SECONDS
+    review.expiresAt - nowSeconds > limits.maxTtlSeconds
   ) {
-    throw new Error("Invalid personal-sign expiry");
+    throw new Error(`Invalid ${label} expiry`);
   }
   if (
     review.requester.verified !== false ||
     review.requester.label.length === 0 ||
-    review.requester.label.length > MAX_REQUESTER_LABEL_LENGTH ||
+    review.requester.label.length > limits.maxRequesterLabelLength ||
     UNSAFE_REQUESTER_TEXT.test(review.requester.label) ||
     (review.requester.url !== undefined &&
-      !isCanonicalRequesterUrl(review.requester.url))
+      !isCanonicalRequesterUrl(
+        review.requester.url,
+        limits.maxRequesterUrlLength,
+      ))
   ) {
-    throw new Error("Invalid personal-sign requester");
+    throw new Error(`Invalid ${label} requester`);
   }
-
-  return Object.freeze({
-    kind: "personalSign",
+  return {
     identity: review.identity,
     vaultId: account.vaultId,
     accountType: account.type,
@@ -115,6 +134,47 @@ export function normalizePersonalSignRequest(
     expiresAt: review.expiresAt,
     requesterLabel: review.requester.label,
     requesterUrl: review.requester.url ?? null,
+  };
+}
+
+function assertValidEip712Payload(
+  review: Readonly<{
+    readonly typedDataHex: string;
+    readonly byteLength: number;
+  }>,
+  label: string,
+): void {
+  if (
+    !MESSAGE.test(review.typedDataHex) ||
+    review.typedDataHex.length <= 2 ||
+    (review.typedDataHex.length - 2) / 2 !== review.byteLength ||
+    review.byteLength > MAX_EIP712_PAYLOAD_BYTES
+  ) {
+    throw new Error(`Invalid ${label} payload`);
+  }
+}
+
+export function normalizePersonalSignRequest(
+  account: SecretAccount,
+  review: PersonalSignReview,
+  nowSeconds: number,
+): WrenVaultPersonalSignRequest {
+  const base = normalizeSigningRequestBase(account, review, nowSeconds, {
+    label: "personal-sign",
+    maxIdentityLength: MAX_PERSONAL_SIGN_IDENTITY_LENGTH,
+    maxTtlSeconds: MAX_PERSONAL_SIGN_TTL_SECONDS,
+    maxRequesterLabelLength: MAX_REQUESTER_LABEL_LENGTH,
+    maxRequesterUrlLength: MAX_REQUESTER_URL_LENGTH,
+  });
+  if (
+    !MESSAGE.test(review.messageHex) ||
+    (review.messageHex.length - 2) / 2 > MAX_PERSONAL_SIGN_MESSAGE_BYTES
+  ) {
+    throw new Error("Invalid personal-sign message");
+  }
+  return Object.freeze({
+    kind: "personalSign",
+    ...base,
     messageHex: review.messageHex,
   });
 }
@@ -124,9 +184,6 @@ export function normalizeEip712V4SignRequest(
   review: Eip712Review,
   nowSeconds: number,
 ): WrenVaultEip712V4SignRequest {
-  if (!Number.isSafeInteger(nowSeconds)) {
-    throw new Error("Invalid current time");
-  }
   if (
     review.version !== "V4" ||
     !DIGEST.test(review.domainSeparator) ||
@@ -135,76 +192,17 @@ export function normalizeEip712V4SignRequest(
   ) {
     throw new Error("Invalid EIP-712 review evidence");
   }
-  if (
-    !REQUEST_IDENTITY.test(review.identity) ||
-    review.identity.length > MAX_EIP712_IDENTITY_LENGTH
-  ) {
-    throw new Error("Invalid EIP-712 identity");
-  }
-  const chainMatch = CHAIN_ID.exec(review.chainId);
-  if (!chainMatch?.[1] || BigInt(chainMatch[1]) > MAX_CHAIN_ID) {
-    throw new Error("Invalid EIP-712 chain");
-  }
-  if (
-    !ADDRESS.test(review.address) ||
-    review.address !== account.address.toLowerCase()
-  ) {
-    throw new Error("EIP-712 account mismatch");
-  }
-  if (!/^[0-9a-f]{32}$/.test(account.vaultId)) {
-    throw new Error("Invalid EIP-712 vault");
-  }
-  if (account.type !== "seed" && account.type !== "private-key") {
-    throw new Error("Invalid EIP-712 account type");
-  }
-  const expectedPath = account.derivationPath;
-  if (
-    (account.type === "seed" &&
-      (expectedPath === null || !isCanonicalDerivationPath(expectedPath))) ||
-    (account.type === "private-key" && expectedPath !== null)
-  ) {
-    throw new Error("Invalid EIP-712 derivation path");
-  }
-  if (
-    !MESSAGE.test(review.typedDataHex) ||
-    review.typedDataHex.length <= 2 ||
-    (review.typedDataHex.length - 2) / 2 !== review.byteLength ||
-    review.byteLength > MAX_EIP712_PAYLOAD_BYTES
-  ) {
-    throw new Error("Invalid EIP-712 payload");
-  }
-  if (
-    !Number.isSafeInteger(review.expiresAt) ||
-    review.expiresAt <= nowSeconds ||
-    review.expiresAt - nowSeconds > MAX_EIP712_TTL_SECONDS
-  ) {
-    throw new Error("Invalid EIP-712 expiry");
-  }
-  if (
-    review.requester.verified !== false ||
-    review.requester.label.length === 0 ||
-    review.requester.label.length > MAX_EIP712_REQUESTER_LABEL_LENGTH ||
-    UNSAFE_REQUESTER_TEXT.test(review.requester.label) ||
-    (review.requester.url !== undefined &&
-      !isCanonicalRequesterUrl(
-        review.requester.url,
-        MAX_EIP712_REQUESTER_URL_LENGTH,
-      ))
-  ) {
-    throw new Error("Invalid EIP-712 requester");
-  }
-
+  const base = normalizeSigningRequestBase(account, review, nowSeconds, {
+    label: "EIP-712",
+    maxIdentityLength: MAX_EIP712_IDENTITY_LENGTH,
+    maxTtlSeconds: MAX_EIP712_TTL_SECONDS,
+    maxRequesterLabelLength: MAX_EIP712_REQUESTER_LABEL_LENGTH,
+    maxRequesterUrlLength: MAX_EIP712_REQUESTER_URL_LENGTH,
+  });
+  assertValidEip712Payload(review, "EIP-712");
   return Object.freeze({
     kind: "eip712V4",
-    identity: review.identity,
-    vaultId: account.vaultId,
-    accountType: account.type,
-    address: review.address,
-    derivationPath: expectedPath,
-    chainId: review.chainId,
-    expiresAt: review.expiresAt,
-    requesterLabel: review.requester.label,
-    requesterUrl: review.requester.url ?? null,
+    ...base,
     typedDataHex: review.typedDataHex,
   });
 }
@@ -214,82 +212,20 @@ export function normalizeEip712V3SignRequest(
   review: Eip712V3CompatibilityReview,
   nowSeconds: number,
 ): WrenVaultEip712V3SignRequest {
-  if (!Number.isSafeInteger(nowSeconds)) {
-    throw new Error("Invalid current time");
-  }
   if (review.version !== "V3" || review.signable !== false) {
     throw new Error("Invalid EIP-712 V3 review evidence");
   }
-  if (
-    !REQUEST_IDENTITY.test(review.identity) ||
-    review.identity.length > MAX_EIP712_IDENTITY_LENGTH
-  ) {
-    throw new Error("Invalid EIP-712 V3 identity");
-  }
-  const chainMatch = CHAIN_ID.exec(review.chainId);
-  if (!chainMatch?.[1] || BigInt(chainMatch[1]) > MAX_CHAIN_ID) {
-    throw new Error("Invalid EIP-712 V3 chain");
-  }
-  if (
-    !ADDRESS.test(review.address) ||
-    review.address !== account.address.toLowerCase()
-  ) {
-    throw new Error("EIP-712 V3 account mismatch");
-  }
-  if (!/^[0-9a-f]{32}$/.test(account.vaultId)) {
-    throw new Error("Invalid EIP-712 V3 vault");
-  }
-  if (account.type !== "seed" && account.type !== "private-key") {
-    throw new Error("Invalid EIP-712 V3 account type");
-  }
-  const expectedPath = account.derivationPath;
-  if (
-    (account.type === "seed" &&
-      (expectedPath === null || !isCanonicalDerivationPath(expectedPath))) ||
-    (account.type === "private-key" && expectedPath !== null)
-  ) {
-    throw new Error("Invalid EIP-712 V3 derivation path");
-  }
-  if (
-    !MESSAGE.test(review.typedDataHex) ||
-    review.typedDataHex.length <= 2 ||
-    (review.typedDataHex.length - 2) / 2 !== review.byteLength ||
-    review.byteLength > MAX_EIP712_PAYLOAD_BYTES
-  ) {
-    throw new Error("Invalid EIP-712 V3 payload");
-  }
-  if (
-    !Number.isSafeInteger(review.expiresAt) ||
-    review.expiresAt <= nowSeconds ||
-    review.expiresAt - nowSeconds > MAX_EIP712_TTL_SECONDS
-  ) {
-    throw new Error("Invalid EIP-712 V3 expiry");
-  }
-  if (
-    review.requester.verified !== false ||
-    review.requester.label.length === 0 ||
-    review.requester.label.length > MAX_EIP712_REQUESTER_LABEL_LENGTH ||
-    UNSAFE_REQUESTER_TEXT.test(review.requester.label) ||
-    (review.requester.url !== undefined &&
-      !isCanonicalRequesterUrl(
-        review.requester.url,
-        MAX_EIP712_REQUESTER_URL_LENGTH,
-      ))
-  ) {
-    throw new Error("Invalid EIP-712 V3 requester");
-  }
-
+  const base = normalizeSigningRequestBase(account, review, nowSeconds, {
+    label: "EIP-712 V3",
+    maxIdentityLength: MAX_EIP712_IDENTITY_LENGTH,
+    maxTtlSeconds: MAX_EIP712_TTL_SECONDS,
+    maxRequesterLabelLength: MAX_EIP712_REQUESTER_LABEL_LENGTH,
+    maxRequesterUrlLength: MAX_EIP712_REQUESTER_URL_LENGTH,
+  });
+  assertValidEip712Payload(review, "EIP-712 V3");
   return Object.freeze({
     kind: "eip712V3",
-    identity: review.identity,
-    vaultId: account.vaultId,
-    accountType: account.type,
-    address: review.address,
-    derivationPath: expectedPath,
-    chainId: review.chainId,
-    expiresAt: review.expiresAt,
-    requesterLabel: review.requester.label,
-    requesterUrl: review.requester.url ?? null,
+    ...base,
     typedDataHex: review.typedDataHex,
     sourceCommitment: keccak256(review.typedDataHex) as `0x${string}`,
   });

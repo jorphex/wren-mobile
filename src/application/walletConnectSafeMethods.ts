@@ -1333,7 +1333,7 @@ export function createWalletConnectSafeMethodsService(
         candidate.fingerprint !== pendingReview.review.fingerprint ||
         now(dependencies.nowSeconds) >= pendingReview.review.expiresAt
       ) {
-        await retire(reviewId, pendingReview);
+        retire(reviewId, pendingReview);
         fail("review-mismatch");
       }
       const operation = createOperation(
@@ -1473,7 +1473,7 @@ export function createWalletConnectSafeMethodsService(
       }
       const pendingReview = pending.get(reviewId as `wc-safe-review:${string}`);
       if (!pendingReview) return false;
-      await retire(reviewId as `wc-safe-review:${string}`, pendingReview);
+      retire(reviewId as `wc-safe-review:${string}`, pendingReview);
       return true;
     },
 
@@ -1492,9 +1492,9 @@ export function createWalletConnectSafeMethodsService(
       for (const operation of activeOperations.get(scope) ?? []) {
         operation.cancel();
       }
-      await Promise.all(
-        matched.map(([reviewId, candidate]) => retire(reviewId, candidate)),
-      );
+      for (const [reviewId, candidate] of matched) {
+        retire(reviewId, candidate);
+      }
       return matched.length;
     },
 
@@ -1504,9 +1504,9 @@ export function createWalletConnectSafeMethodsService(
       for (const operations of activeOperations.values()) {
         for (const operation of operations) operation.cancel();
       }
-      await Promise.all(
-        active.map(([reviewId, candidate]) => retire(reviewId, candidate)),
-      );
+      for (const [reviewId, candidate] of active) {
+        retire(reviewId, candidate);
+      }
       return active.length;
     },
   });

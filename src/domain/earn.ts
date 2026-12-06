@@ -1,7 +1,7 @@
 import { getAddress, keccak256, toUtf8Bytes } from "ethers";
 
 export const EARN_CATALOG_VERSION = 2 as const;
-export const EARN_POLICY_VERSION = 1 as const;
+const EARN_POLICY_VERSION = 1 as const;
 export const EARN_CATALOG_GOLDEN_DIGEST =
   "0xb9405e911655afe46f4a998a946aaa5269292b7b3b0b0ba029ade9b689ff6649" as const;
 
@@ -57,28 +57,6 @@ export interface EarnVariantPolicy {
   /** The token deposited into this variant. */
   readonly asset: EarnAssetPolicy;
   readonly allowedActions: readonly EarnAction[];
-}
-
-export interface EarnSystemTokenPolicy {
-  readonly chainId: EarnChainId;
-  readonly address: EarnAddress;
-  readonly name: string;
-  readonly symbol: string;
-  readonly decimals: number;
-  readonly role: "asset" | "vault" | "companion";
-}
-
-export interface EarnPolicyEvidence {
-  readonly phase: "earn-policy-evidence";
-  readonly confirmable: false;
-  readonly catalogVersion: typeof EARN_CATALOG_VERSION;
-  readonly policyVersion: typeof EARN_POLICY_VERSION;
-  readonly vaultId: string;
-  readonly chainId: EarnChainId;
-  readonly vaultAddress: EarnAddress;
-  readonly kind: EarnProductKind;
-  readonly variant: EarnVariantPolicy;
-  readonly allowedTargets: readonly EarnAddress[];
 }
 
 const EARN_CHAIN_NAMES: Readonly<Record<EarnChainId, EarnChainName>> =
@@ -818,75 +796,12 @@ function semanticCatalogDigest(
 }
 
 const VAULTS_BY_ID = new Map(EARN_CATALOG.map((vault) => [vault.id, vault]));
-const VAULTS_BY_ADDRESS = new Map(
-  EARN_CATALOG.map((vault) => [
-    addressKey(vault.chainId, vault.address) as string,
-    vault,
-  ]),
-);
 const VARIANTS_BY_VAULT_ID = new Map(
   EARN_CATALOG.map((vault) => [vault.id, variantsFor(vault)]),
 );
 
-export const EARN_SYSTEM_TOKENS: readonly EarnSystemTokenPolicy[] =
-  Object.freeze(
-    EARN_CATALOG.flatMap((vault) => [
-      Object.freeze({
-        chainId: vault.chainId,
-        address: vault.asset.address,
-        name: vault.asset.symbol,
-        symbol: vault.asset.symbol,
-        decimals: vault.asset.decimals,
-        role: "asset" as const,
-      }),
-      Object.freeze({
-        chainId: vault.chainId,
-        address: vault.address,
-        name: vault.name,
-        symbol: vault.symbol,
-        decimals: vault.decimals,
-        role: "vault" as const,
-      }),
-      ...(vault.companions ?? []).map((companion) =>
-        Object.freeze({
-          chainId: vault.chainId,
-          address: companion.address,
-          name: companion.name,
-          symbol: companion.symbol,
-          decimals: companion.decimals,
-          role: "companion" as const,
-        }),
-      ),
-    ]),
-  );
-
-const SYSTEM_TOKEN_KEYS: ReadonlySet<string> = new Set(
-  EARN_SYSTEM_TOKENS.map(
-    (token) => addressKey(token.chainId, token.address) as string,
-  ),
-);
-const ALLOWED_TARGET_KEYS: ReadonlySet<string> = new Set(
-  EARN_CATALOG.flatMap((vault) => [
-    addressKey(vault.chainId, vault.address) as string,
-    ...(vault.companions ?? []).map(
-      (companion) => addressKey(vault.chainId, companion.address) as string,
-    ),
-    ...(vault.periphery ?? []).map(
-      (address) => addressKey(vault.chainId, address) as string,
-    ),
-  ]),
-);
-
 export function getEarnVault(id: string): EarnCatalogDefinition | undefined {
   return VAULTS_BY_ID.get(id);
-}
-
-export function findEarnVaultByAddress(
-  chainId: string,
-  address: string,
-): EarnCatalogDefinition | undefined {
-  const key = addressKey(chainId, address);
-  return key === undefined ? undefined : VAULTS_BY_ADDRESS.get(key);
 }
 
 export function getEarnVariants(
@@ -900,51 +815,4 @@ export function getEarnVariant(
   variantId: string,
 ): EarnVariantPolicy | undefined {
   return getEarnVariants(vaultId)?.find((variant) => variant.id === variantId);
-}
-
-export function isEarnSystemToken(chainId: string, address: string): boolean {
-  const key = addressKey(chainId, address);
-  return key !== undefined && SYSTEM_TOKEN_KEYS.has(key);
-}
-
-export function isEarnAllowedTarget(chainId: string, address: string): boolean {
-  const key = addressKey(chainId, address);
-  return key !== undefined && ALLOWED_TARGET_KEYS.has(key);
-}
-
-export function isEarnActionAllowed(
-  vaultId: string,
-  variantId: string,
-  action: string,
-): action is EarnAction {
-  return (
-    getEarnVariant(vaultId, variantId)?.allowedActions.some(
-      (allowed) => allowed === action,
-    ) ?? false
-  );
-}
-
-export function deriveEarnPolicyEvidence(
-  vaultId: string,
-  variantId: string,
-): EarnPolicyEvidence | undefined {
-  const vault = getEarnVault(vaultId);
-  const variant = getEarnVariant(vaultId, variantId);
-  if (vault === undefined || variant === undefined) return undefined;
-  return Object.freeze({
-    phase: "earn-policy-evidence",
-    confirmable: false,
-    catalogVersion: EARN_CATALOG_VERSION,
-    policyVersion: EARN_POLICY_VERSION,
-    vaultId: vault.id,
-    chainId: vault.chainId,
-    vaultAddress: vault.address,
-    kind: vault.kind,
-    variant,
-    allowedTargets: Object.freeze([
-      vault.address,
-      ...(vault.companions ?? []).map((companion) => companion.address),
-      ...(vault.periphery ?? []),
-    ]),
-  });
 }

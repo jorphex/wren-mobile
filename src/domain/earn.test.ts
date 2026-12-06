@@ -2,23 +2,14 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import {
-  deriveEarnPolicyEvidence,
   EARN_CATALOG,
-  EARN_CATALOG_VERSION,
-  EARN_POLICY_VERSION,
   EARN_SUPPORTED_CHAIN_IDS,
-  EARN_SYSTEM_TOKENS,
   EARN_YBOLD_STAKED_ADDRESS,
   EARN_YBOLD_ZAP_ADDRESS,
   EARN_YVUSD_LOCKED_ADDRESS,
   EARN_YVUSD_ZAP_ADDRESS,
-  findEarnVaultByAddress,
   getEarnVariant,
   getEarnVariants,
-  getEarnVault,
-  isEarnActionAllowed,
-  isEarnAllowedTarget,
-  isEarnSystemToken,
   validateEarnCatalogPolicy,
   type EarnCatalogDefinition,
 } from "./earn";
@@ -212,92 +203,11 @@ describe("dormant Earn catalog policy", () => {
     assert.equal(Object.isFrozen(EARN_CATALOG[0]?.companions), true);
     assert.equal(Object.isFrozen(EARN_CATALOG[0]?.companions?.[0]), true);
     assert.equal(Object.isFrozen(EARN_CATALOG[0]?.periphery), true);
-    assert.equal(Object.isFrozen(EARN_SYSTEM_TOKENS), true);
-    assert.equal(Object.isFrozen(EARN_SYSTEM_TOKENS[0]), true);
 
     const variant = getEarnVariant("ethereum-yvusd", "locked");
     assert.equal(Object.isFrozen(variant), true);
     assert.equal(Object.isFrozen(variant?.asset), true);
     assert.equal(Object.isFrozen(variant?.allowedActions), true);
-
-    const evidence = deriveEarnPolicyEvidence("ethereum-yvusd", "locked");
-    assert.equal(Object.isFrozen(evidence), true);
-    assert.equal(Object.isFrozen(evidence?.allowedTargets), true);
-    assert.equal(evidence?.catalogVersion, EARN_CATALOG_VERSION);
-    assert.equal(evidence?.policyVersion, EARN_POLICY_VERSION);
-    assert.equal(evidence?.confirmable, false);
-  });
-
-  test("provides stable case-insensitive lookups and distinct allowlists", () => {
-    const yvUsd = getEarnVault("ethereum-yvusd");
-    assert.equal(yvUsd?.kind, "yvUSD");
-    assert.equal(getEarnVault("missing"), undefined);
-    assert.equal(
-      findEarnVaultByAddress(
-        "eip155:1",
-        "0x696d02db93291651ed510704c9b286841d506987",
-      ),
-      yvUsd,
-    );
-    assert.equal(
-      findEarnVaultByAddress("eip155:10", yvUsd?.address ?? ""),
-      undefined,
-    );
-
-    for (const token of EARN_SYSTEM_TOKENS) {
-      assert.equal(isEarnSystemToken(token.chainId, token.address), true);
-    }
-    assert.equal(isEarnAllowedTarget("eip155:1", EARN_YVUSD_ZAP_ADDRESS), true);
-    assert.equal(
-      isEarnAllowedTarget(
-        "eip155:1",
-        "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
-      ),
-      false,
-    );
-    assert.equal(
-      isEarnAllowedTarget(
-        "eip155:1",
-        "0x0000000000000000000000000000000000000001",
-      ),
-      false,
-    );
-  });
-
-  test("enforces the desktop variant action matrix and rejects unsupported actions", () => {
-    assert.equal(
-      isEarnActionAllowed("ethereum-yvusds-1", "direct", "deposit"),
-      true,
-    );
-    assert.equal(
-      isEarnActionAllowed("ethereum-yvusds-1", "direct", "stake"),
-      false,
-    );
-    assert.equal(
-      isEarnActionAllowed("ethereum-yvusd", "locked", "start-cooldown"),
-      true,
-    );
-    assert.equal(
-      isEarnActionAllowed("ethereum-yvusd", "unlocked", "start-cooldown"),
-      false,
-    );
-    assert.equal(
-      isEarnActionAllowed("ethereum-ybold", "direct", "stake"),
-      true,
-    );
-    assert.equal(
-      isEarnActionAllowed("ethereum-ybold", "direct", "deposit"),
-      false,
-    );
-    assert.equal(
-      isEarnActionAllowed("ethereum-ybold", "staked", "withdraw"),
-      true,
-    );
-    assert.equal(
-      isEarnActionAllowed("ethereum-ybold", "staked", "borrow"),
-      false,
-    );
-    assert.equal(isEarnActionAllowed("missing", "direct", "deposit"), false);
   });
 
   test("fails closed on duplicate ids, addresses, and targets", () => {

@@ -1,7 +1,5 @@
 import { createListenerSet } from "../domain/listenerSet";
 
-export type EarnWorkflowListener = () => void;
-
 const events = createListenerSet();
 
 /**
@@ -9,7 +7,7 @@ const events = createListenerSet();
  * recovery authority; listeners receive no transaction or signing material.
  */
 export function subscribeToEarnWorkflowChanges(
-  listener: EarnWorkflowListener,
+  listener: () => void,
 ): () => void {
   return events.subscribe(listener);
 }

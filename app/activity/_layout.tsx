@@ -1,5 +1,1 @@
-import { WrenRouteStack } from "../../src/components/WrenRouteStack";
-
-export default function ActivityLayout() {
-  return <WrenRouteStack />;
-}
+export { WrenRouteStack as default } from "../../src/components/WrenRouteStack";

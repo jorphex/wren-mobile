@@ -539,16 +539,17 @@ export function createWalletConnectSafePermissionGrant(input: {
           : 0;
     }),
   );
+  const requestedMethods = new Set(
+    input.methods.map((candidate) => {
+      if (!WALLETCONNECT_SAFE_PERMISSION_METHODS.includes(candidate)) {
+        fail("invalid-params");
+      }
+      return candidate;
+    }),
+  );
   const methods = Object.freeze(
     WALLETCONNECT_SAFE_PERMISSION_METHODS.filter((method) =>
-      unique(
-        input.methods.map((candidate) => {
-          if (!WALLETCONNECT_SAFE_PERMISSION_METHODS.includes(candidate)) {
-            fail("invalid-params");
-          }
-          return candidate;
-        }),
-      ).includes(method),
+      requestedMethods.has(method),
     ),
   );
   if (!methods.includes("eth_accounts")) fail("invalid-params");

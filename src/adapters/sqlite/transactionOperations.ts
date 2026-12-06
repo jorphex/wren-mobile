@@ -54,6 +54,13 @@ const MAX_PROTECTED_TRANSACTION_OPERATION_IDS =
   MAX_PROTECTED_SWEEP_OPERATION_IDS +
   MAX_PROTECTED_REPLACEMENT_OPERATION_IDS;
 
+export class TransactionOperationCapacityError extends Error {
+  constructor() {
+    super("Transaction operation capacity reached");
+    this.name = "TransactionOperationCapacityError";
+  }
+}
+
 export type TransactionOperationProfile =
   | typeof NATIVE_TRANSFER_TRANSACTION_PROFILE
   | typeof CONTRACT_CALL_TRANSACTION_PROFILE
@@ -982,7 +989,7 @@ export async function beginTransactionReviewInTransaction(
     candidate.createdAt,
   );
   if (operations.length >= MAX_TRANSACTION_OPERATIONS) {
-    throw new Error("Transaction operation capacity reached");
+    throw new TransactionOperationCapacityError();
   }
   await requireOutboxSizeWithinBudget(database, candidate.unsignedTransaction);
   const result = await database.runAsync(

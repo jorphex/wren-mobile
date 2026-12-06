@@ -634,10 +634,6 @@ export default function AddAssetScreen() {
 
 const styles = StyleSheet.create({
   flow: { gap: wrenSpace[4] },
-  body: {
-    ...wrenTextStyles.body,
-    color: wrenColors.textMuted,
-  },
   section: { gap: wrenSpace[3] },
   candidates: { gap: wrenSpace[2] },
   candidate: {

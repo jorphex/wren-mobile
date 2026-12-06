@@ -475,7 +475,7 @@ function DetailContent({
       </WrenLedgerSection>
 
       <DetailSection title="Transaction">
-        <Fact label="Type" value={detail.action ?? kindLabel(local.kind)} />
+        <Fact label="Type" value={detail.action ?? KIND_LABELS[local.kind]} />
         <CopyFact
           copied={copyFeedback === "From"}
           label="From"
@@ -630,7 +630,7 @@ function DetailContent({
             label="Network status"
             value={
               detail.chain.availability === "enabled"
-                ? networkStatusLabel(detail.freshness)
+                ? FRESHNESS_LABELS[detail.freshness]
                 : networkAvailabilityLabel(detail.chain.availability)
             }
           />
@@ -752,7 +752,7 @@ function ReplacementLineage({
         label="Attempt"
         value={latest.replacementKind === "cancel" ? "Cancel" : "Speed up"}
       />
-      <Fact label="Status" value={replacementStateLabel(latest.state)} />
+      <Fact label="Status" value={REPLACEMENT_STATE_LABELS[latest.state]} />
       {latest.hash ? (
         <Fact label="Replacement hash" mono value={latest.hash} />
       ) : null}
@@ -760,19 +760,19 @@ function ReplacementLineage({
   );
 }
 
-function replacementStateLabel(
-  state: TransactionReplacementProductView["attempts"][number]["state"],
-): string {
-  if (state === "reviewing") return "Reviewing";
-  if (state === "interrupted") return "Not signed";
-  if (state === "signed") return "Signed locally";
-  if (state === "signed-resolution-required") return "Signed, not submitted";
-  if (state === "submitting") return "Submitting";
-  if (state === "submission-uncertain") return "Submission uncertain";
-  if (state === "submitted") return "Submitted";
-  if (state === "confirmed") return "Replacement confirmed";
-  return "Original confirmed first";
-}
+const REPLACEMENT_STATE_LABELS: Readonly<
+  Record<TransactionReplacementProductView["attempts"][number]["state"], string>
+> = {
+  reviewing: "Reviewing",
+  interrupted: "Not signed",
+  signed: "Signed locally",
+  "signed-resolution-required": "Signed, not submitted",
+  submitting: "Submitting",
+  "submission-uncertain": "Submission uncertain",
+  submitted: "Submitted",
+  confirmed: "Replacement confirmed",
+  "original-confirmed": "Original confirmed first",
+};
 
 function DetailSection({
   children,
@@ -807,7 +807,7 @@ function CopyFact({
   onCopy: (value: string, label: "From" | "To" | "Transaction hash") => void;
   value: string;
 }>) {
-  const copy = copyControlCopy(label);
+  const copy = COPY_CONTROL_COPY[label];
   const visibleValue =
     label === "Transaction hash"
       ? compactTransactionHash(value)
@@ -857,29 +857,35 @@ function nativeValueLabel(
     : `${value} native base units`;
 }
 
-function kindLabel(kind: ActivityDetail["local"]["kind"]): string {
-  if (kind === "native-transfer") return "Native transfer";
-  if (kind === "erc20-transfer") return "Token transfer";
-  if (kind === "eip7702-revocation") return "Delegation removal";
-  if (kind === "earn-workflow-step") return "Earn step";
-  if (kind === "contract-deployment") return "Contract deployment";
-  return "Contract call";
-}
+const KIND_LABELS: Readonly<Record<ActivityDetail["local"]["kind"], string>> = {
+  "native-transfer": "Native transfer",
+  "erc20-transfer": "Token transfer",
+  "eip7702-revocation": "Delegation removal",
+  "earn-workflow-step": "Earn step",
+  "contract-deployment": "Contract deployment",
+  "contract-call": "Contract call",
+};
 
-function networkStatusLabel(freshness: ActivityDetail["freshness"]): string {
-  if (freshness === "fresh") return "Fresh observation";
-  if (freshness === "stale") return "Stale observation";
-  if (freshness === "durable-only") return "Durable local record only";
-  return "Local facts only";
-}
+const FRESHNESS_LABELS: Readonly<Record<ActivityDetail["freshness"], string>> =
+  {
+    fresh: "Fresh observation",
+    stale: "Stale observation",
+    "durable-only": "Durable local record only",
+    local: "Local facts only",
+  };
+
+const AVAILABILITY_LABELS: Readonly<
+  Partial<Record<ActivityDetail["chain"]["availability"], string>>
+> = {
+  disabled: "Disabled",
+  "not-configured": "Not configured",
+  unavailable: "Configuration unavailable",
+};
 
 function networkAvailabilityLabel(
   availability: ActivityDetail["chain"]["availability"],
 ): string {
-  if (availability === "disabled") return "Disabled";
-  if (availability === "not-configured") return "Not configured";
-  if (availability === "unavailable") return "Configuration unavailable";
-  return networkStatusLabel("local");
+  return AVAILABILITY_LABELS[availability] ?? FRESHNESS_LABELS.local;
 }
 
 function networkEvidenceCopy(
@@ -926,29 +932,28 @@ function receiptBlockNumber(value: string): string {
   }
 }
 
-function copyControlCopy(
-  label: "From" | "To" | "Transaction hash",
-): Readonly<{ action: string; copied: string; hint: string }> {
-  if (label === "From") {
-    return Object.freeze({
-      action: "Copy from",
-      copied: "Sender address copied",
-      hint: "Copies the exact sender address",
-    });
-  }
-  if (label === "To") {
-    return Object.freeze({
-      action: "Copy to",
-      copied: "Recipient address copied",
-      hint: "Copies the exact recipient address",
-    });
-  }
-  return Object.freeze({
+const COPY_CONTROL_COPY: Readonly<
+  Record<
+    "From" | "To" | "Transaction hash",
+    Readonly<{ action: string; copied: string; hint: string }>
+  >
+> = Object.freeze({
+  From: Object.freeze({
+    action: "Copy from",
+    copied: "Sender address copied",
+    hint: "Copies the exact sender address",
+  }),
+  To: Object.freeze({
+    action: "Copy to",
+    copied: "Recipient address copied",
+    hint: "Copies the exact recipient address",
+  }),
+  "Transaction hash": Object.freeze({
     action: "Copy hash",
     copied: "Transaction hash copied",
     hint: "Copies the exact transaction hash",
-  });
-}
+  }),
+});
 
 const styles = StyleSheet.create({
   flow: { gap: wrenSpace[4] },

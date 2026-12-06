@@ -8,14 +8,9 @@ import {
 import {
   convergeNativeMaxPreflight,
   NativeMaxAuthorityError,
-  revalidateNativeMaxQuote,
 } from "./nativeMax";
 
 const RECIPIENT = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045";
-const recipient = Object.freeze({
-  kind: "address" as const,
-  address: RECIPIENT,
-});
 
 function preflight(amount: bigint, fee: bigint): NativeTransferPreflight {
   return {
@@ -81,40 +76,6 @@ test("native Max caps non-convergence", async () => {
     (error: unknown) =>
       error instanceof NativeMaxAuthorityError &&
       error.code === "not-converged",
-  );
-});
-
-test("native Max rejects expiry recipient and config drift", async () => {
-  const current = quote();
-  await assert.rejects(() =>
-    revalidateNativeMaxQuote(
-      current,
-      recipient,
-      () => 100,
-      async () => ({ quote: current, preflight: null as never }),
-    ),
-  );
-  await assert.rejects(() =>
-    revalidateNativeMaxQuote(
-      current,
-      Object.freeze({
-        kind: "address" as const,
-        address: "0x000000000000000000000000000000000000dEaD",
-      }),
-      () => 1,
-      async () => ({ quote: current, preflight: null as never }),
-    ),
-  );
-  await assert.rejects(() =>
-    revalidateNativeMaxQuote(
-      current,
-      recipient,
-      () => 1,
-      async () => ({
-        quote: quote(90n, `0x${"c".repeat(64)}`),
-        preflight: null as never,
-      }),
-    ),
   );
 });
 

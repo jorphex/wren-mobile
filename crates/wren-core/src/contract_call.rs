@@ -2,10 +2,10 @@
 
 use std::{error::Error, fmt};
 
-use alloy_rlp::{Encodable, Header};
+use alloy_rlp::Header;
 use sha3::{Digest, Keccak256};
 
-use crate::rlp_integer::{bounded_u64, encode_uint256, is_zero, u64_word, uint256};
+use crate::rlp_integer::{self, bounded_u64, encode_signed_envelope, is_zero, u64_word, uint256};
 use crate::{EvmAddress, recover_evm_address};
 
 /// Maximum accepted canonical unsigned or signed contract-call envelope length.
@@ -472,21 +472,8 @@ fn finalize_reviewed_contract_call(
     let recovered_signer = recover_evm_address(analysis.digest(), signature)
         .map_err(|_| ContractCallError::InvalidSignature)?;
 
-    let mut signature_fields = Vec::with_capacity(67);
-    signature[64].encode(&mut signature_fields);
-    encode_uint256(&signature[..32], &mut signature_fields);
-    encode_uint256(&signature[32..64], &mut signature_fields);
-
-    let payload_length = analysis.unsigned_payload.len() + signature_fields.len();
-    let mut raw_transaction = Vec::with_capacity(payload_length + 4);
-    raw_transaction.push(TYPE_2_TRANSACTION);
-    Header {
-        list: true,
-        payload_length,
-    }
-    .encode(&mut raw_transaction);
-    raw_transaction.extend_from_slice(&analysis.unsigned_payload);
-    raw_transaction.extend_from_slice(&signature_fields);
+    let raw_transaction =
+        encode_signed_envelope(TYPE_2_TRANSACTION, &analysis.unsigned_payload, signature);
     if raw_transaction.len() > MAX_CONTRACT_CALL_SIGNED_LENGTH {
         return Err(ContractCallError::InputTooLong);
     }
@@ -521,29 +508,34 @@ fn take_integer<'a>(
     fields: &mut &'a [u8],
     field_error: ContractCallError,
 ) -> Result<&'a [u8], ContractCallError> {
-    let value = take_string(fields)?;
-    if value.first() == Some(&0) {
-        return Err(field_error);
-    }
-    Ok(value)
+    rlp_integer::take_integer(
+        fields,
+        ContractCallError::InvalidFieldCount,
+        ContractCallError::InvalidRlp,
+        field_error,
+    )
 }
 
 fn take_string<'a>(fields: &mut &'a [u8]) -> Result<&'a [u8], ContractCallError> {
-    if fields.is_empty() {
-        return Err(ContractCallError::InvalidFieldCount);
-    }
-    Header::decode_bytes(fields, false).map_err(|_| ContractCallError::InvalidRlp)
+    rlp_integer::take_string(
+        fields,
+        ContractCallError::InvalidFieldCount,
+        ContractCallError::InvalidRlp,
+    )
 }
 
 fn take_list<'a>(fields: &mut &'a [u8]) -> Result<&'a [u8], ContractCallError> {
-    if fields.is_empty() {
-        return Err(ContractCallError::InvalidFieldCount);
-    }
-    Header::decode_bytes(fields, true).map_err(|_| ContractCallError::InvalidRlp)
+    rlp_integer::take_list(
+        fields,
+        ContractCallError::InvalidFieldCount,
+        ContractCallError::InvalidRlp,
+    )
 }
 
 #[cfg(test)]
 mod tests {
+    use alloy_rlp::Encodable;
+
     use super::*;
     use crate::SecretPrivateKey;
 

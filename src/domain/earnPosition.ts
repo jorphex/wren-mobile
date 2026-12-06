@@ -1,5 +1,7 @@
 import { getAddress, ZeroAddress } from "ethers";
 
+import { captureExactRecord as captureRecord } from "./exactRecord";
+
 import {
   EARN_CATALOG_VERSION,
   getEarnVariants,
@@ -104,8 +106,12 @@ export interface EarnVaultPositionSnapshot {
 
 type ExactRecord = Record<string, unknown>;
 
+class EarnPositionEvidenceError extends Error {}
+
 function fail(message: string): never {
-  throw new Error(`Invalid Earn position evidence: ${message}`);
+  throw new EarnPositionEvidenceError(
+    `Invalid Earn position evidence: ${message}`,
+  );
 }
 
 function captureExactRecord(
@@ -113,35 +119,7 @@ function captureExactRecord(
   expectedKeys: readonly string[],
   message: string,
 ): ExactRecord {
-  if (!input || typeof input !== "object" || Array.isArray(input)) {
-    fail(message);
-  }
-  try {
-    const prototype = Object.getPrototypeOf(input);
-    const keys = Reflect.ownKeys(input);
-    if (
-      (prototype !== Object.prototype && prototype !== null) ||
-      keys.length !== expectedKeys.length ||
-      keys.some((key) => typeof key !== "string" || !expectedKeys.includes(key))
-    ) {
-      fail(message);
-    }
-    const captured = Object.create(null) as ExactRecord;
-    for (const key of expectedKeys) {
-      const descriptor = Object.getOwnPropertyDescriptor(input, key);
-      if (!descriptor?.enumerable || !("value" in descriptor)) fail(message);
-      captured[key] = descriptor.value;
-    }
-    return captured;
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message.startsWith("Invalid Earn position evidence:")
-    ) {
-      throw error;
-    }
-    fail(message);
-  }
+  return captureRecord(input, expectedKeys, () => fail(message));
 }
 
 function captureExactArray(
@@ -184,12 +162,7 @@ function captureExactArray(
     }
     return Object.freeze(captured);
   } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message.startsWith("Invalid Earn position evidence:")
-    ) {
-      throw error;
-    }
+    if (error instanceof EarnPositionEvidenceError) throw error;
     fail(message);
   }
 }
@@ -226,20 +199,14 @@ export function parseEarnPositionCooldownStatusWords(
 
 function canonicalAddress(value: unknown): string {
   if (typeof value !== "string" || value.length !== 42) fail("account address");
+  let canonical: string;
   try {
-    const canonical = getAddress(value);
-    if (canonical !== value || canonical === ZeroAddress)
-      fail("account address");
-    return canonical;
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message.startsWith("Invalid Earn position evidence:")
-    ) {
-      throw error;
-    }
+    canonical = getAddress(value);
+  } catch {
     fail("account address");
   }
+  if (canonical !== value || canonical === ZeroAddress) fail("account address");
+  return canonical;
 }
 
 function canonicalRetrievedAt(value: unknown): number {

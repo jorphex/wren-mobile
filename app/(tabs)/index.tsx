@@ -67,7 +67,10 @@ import type { BalancePrivacyScope } from "../../src/domain/balancePrivacy";
 import { isSendSupportedChain } from "../../src/domain/sendRouteAsset";
 import { WrenButton } from "../../src/components/WrenButton";
 import { useWrenAccessibilityFocus } from "../../src/components/WrenFocus";
-import type { AssetBalanceQuote } from "../../src/components/assets/AssetBalanceRow";
+import {
+  assetBalanceQuoteFromPresentation,
+  type AssetBalanceQuote,
+} from "../../src/components/assets/AssetBalanceRow";
 import { WrenEmptyState } from "../../src/components/WrenEmptyState";
 import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenListRow } from "../../src/components/WrenListRow";
@@ -130,34 +133,27 @@ const EMPTY_PORTFOLIO_TOKENS = Object.freeze(
 ) as AssetPortfolioSnapshot["tokens"];
 const MAX_WALLET_ASSET_PREVIEW = 6;
 
-const walletCallStatusCopy = (status: number) => {
-  switch (status) {
-    case 100:
-      return {
-        title: "Pending",
-        message: "Completion is not confirmed yet.",
-      };
-    case 200:
-      return { title: "Confirmed", message: "Every call completed." };
-    case 400:
-      return {
-        title: "Not sent",
-        message: "Wren will not retry this request.",
-      };
-    case 500:
-      return {
-        title: "Reverted",
-        message: "The calls were included but did not complete.",
-      };
-    case 600:
-      return {
-        title: "Partially completed",
-        message: "Some calls completed and others did not.",
-      };
-    default:
-      return { title: "Status unavailable", message: "Check again later." };
-  }
+const WALLET_CALL_STATUS_COPY: Readonly<
+  Record<number, Readonly<{ title: string; message: string }>>
+> = {
+  100: { title: "Pending", message: "Completion is not confirmed yet." },
+  200: { title: "Confirmed", message: "Every call completed." },
+  400: { title: "Not sent", message: "Wren will not retry this request." },
+  500: {
+    title: "Reverted",
+    message: "The calls were included but did not complete.",
+  },
+  600: {
+    title: "Partially completed",
+    message: "Some calls completed and others did not.",
+  },
 };
+
+const walletCallStatusCopy = (status: number) =>
+  WALLET_CALL_STATUS_COPY[status] ?? {
+    title: "Status unavailable",
+    message: "Check again later.",
+  };
 
 export default function HomeScreen() {
   const database = usePublicDatabase();
@@ -938,7 +934,7 @@ export default function HomeScreen() {
         name: chain.nativeCurrency.name,
         native: true,
         network,
-        quote: homeAllAssetQuote(
+        quote: assetBalanceQuoteFromPresentation(
           nativePrice,
           enabledRequestedPriceAssetIds.has(`${chain.id}/native`),
         ),
@@ -984,7 +980,7 @@ export default function HomeScreen() {
           name: definition.name,
           native: false,
           network,
-          quote: homeAllAssetQuote(
+          quote: assetBalanceQuoteFromPresentation(
             price,
             enabledRequestedPriceAssetIds.has(definition.assetId),
           ),
@@ -1848,35 +1844,6 @@ function HomeRadioRow({
       title={title}
     />
   );
-}
-
-function homeAllAssetQuote(
-  presentation: ReturnType<typeof createAssetPricePresentation> | undefined,
-  loading: boolean,
-): AssetBalanceQuote {
-  if (!presentation) {
-    return Object.freeze({
-      accessibilityLabel: loading ? "Price loading" : "Price unavailable",
-      changePercent: loading ? "…" : "—%",
-      changeTone: "neutral" as const,
-      positionValue: loading ? "$ …" : "$ —",
-      unitPrice: loading ? "$ …" : "$ —",
-    });
-  }
-  const changeTone =
-    presentation.changeBasisPoints === null ||
-    presentation.changeBasisPoints === 0n
-      ? "neutral"
-      : presentation.changeBasisPoints > 0n
-        ? "positive"
-        : "negative";
-  return Object.freeze({
-    accessibilityLabel: `${presentation.unitPrice} unit price, ${presentation.changePercent} over 24 hours, ${presentation.holdingValue} holding value`,
-    changePercent: presentation.changePercent,
-    changeTone,
-    positionValue: presentation.holdingValue,
-    unitPrice: presentation.unitPrice,
-  });
 }
 
 const styles = StyleSheet.create({

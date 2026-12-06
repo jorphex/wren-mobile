@@ -1,6 +1,6 @@
 import { encode } from "uqr";
 
-export const QR_QUIET_ZONE_MODULES = 4;
+const QR_QUIET_ZONE_MODULES = 4;
 
 /** Returns a dp size whose rasterized physical width has an integral module pitch. */
 export function qrDisplaySizeForPixelRatio(

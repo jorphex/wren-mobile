@@ -1,3 +1,5 @@
+import { createListenerSet } from "./listenerSet";
+
 export type RpcNetworkHealthState =
   "active" | "standby" | "degraded" | "checking" | "unavailable";
 
@@ -34,7 +36,7 @@ export interface RpcNetworkHealthEvidence {
 export const RPC_HEALTH_EVIDENCE_TTL_MS = 5 * 60_000;
 export const RPC_HEALTH_EVIDENCE_MAX_ENTRIES = 128;
 const evidence = new Map<string, RpcNetworkHealthEvidence>();
-const listeners = new Set<() => void>();
+const listeners = createListenerSet();
 
 function key(chainId: string, configFingerprint: string): string {
   return `${chainId}\u0000${configFingerprint}`;
@@ -94,13 +96,7 @@ export function recordRpcHealthEvidence(input: RpcHealthEvidenceInput): void {
     evidence.delete(oldest);
   }
   evidence.set(evidenceKey, value);
-  for (const listener of listeners) {
-    try {
-      listener();
-    } catch {
-      // UI refresh failures cannot change verified RPC request behavior.
-    }
-  }
+  listeners.notify();
 }
 
 export function readRpcHealthEvidence(
@@ -124,6 +120,5 @@ export function readRpcHealthEvidence(
 }
 
 export function subscribeToRpcHealthEvidence(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+  return listeners.subscribe(listener);
 }

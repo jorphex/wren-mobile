@@ -12,7 +12,7 @@ import {
   type EarnWorkflowProfile,
   type EarnWorkflowRequest,
 } from "./earnWorkflow";
-import { getEarnVariant, getEarnVault } from "./earn";
+import { captureExactRecord } from "./exactRecord";
 
 const WORKFLOW_ID = /^earnwf:[0-9a-f]{32}$/;
 const HASH = /^0x[0-9a-f]{64}$/;
@@ -50,23 +50,6 @@ export interface EarnWorkflowSigningRequest {
   readonly contractCall: ContractCallSigningRequest;
 }
 
-export interface EarnWorkflowReviewDescriptor {
-  readonly vaultName: string;
-  readonly variantName: string;
-  readonly actionLabel:
-    | "Deposit"
-    | "Withdraw"
-    | "Stake"
-    | "Start cooldown"
-    | "Cancel cooldown"
-    | "Reset allowance"
-    | "Approve exact allowance";
-  readonly amountBaseUnits: string;
-  readonly symbol: string;
-  readonly decimals: number;
-  readonly targetRole: "asset-token" | "vault" | "companion" | "periphery";
-}
-
 export interface EarnWorkflowNativeResult {
   readonly workflowId: `earnwf:${string}`;
   readonly stepIndex: number;
@@ -85,104 +68,7 @@ function fail(code: EarnWorkflowSigningError["code"]): never {
 }
 
 function exactRecord(candidate: unknown, keys: readonly string[]) {
-  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate))
-    fail("invalid-result");
-  const prototype = Object.getPrototypeOf(candidate);
-  const ownKeys = Reflect.ownKeys(candidate);
-  if (
-    (prototype !== Object.prototype && prototype !== null) ||
-    ownKeys.length !== keys.length ||
-    ownKeys.some((key) => typeof key !== "string" || !keys.includes(key))
-  ) {
-    fail("invalid-result");
-  }
-  const output = Object.create(null) as Record<string, unknown>;
-  for (const key of keys) {
-    const descriptor = Object.getOwnPropertyDescriptor(candidate, key);
-    if (!descriptor?.enumerable || !("value" in descriptor))
-      fail("invalid-result");
-    output[key] = descriptor.value;
-  }
-  return output;
-}
-
-function actionLabel(profile: EarnWorkflowProfile, action: string) {
-  if (profile === "approval-reset") return "Reset allowance" as const;
-  if (profile === "approval-exact") return "Approve exact allowance" as const;
-  switch (action) {
-    case "deposit":
-      return "Deposit" as const;
-    case "withdraw":
-      return "Withdraw" as const;
-    case "stake":
-      return "Stake" as const;
-    case "start-cooldown":
-      return "Start cooldown" as const;
-    case "cancel-cooldown":
-      return "Cancel cooldown" as const;
-    default:
-      fail("invalid-request");
-  }
-}
-
-/** Pure, fixed-catalog presentation facts; no caller display input is accepted. */
-export function createEarnWorkflowReviewDescriptor(
-  request: EarnWorkflowRequest,
-  profile: EarnWorkflowProfile,
-  accountAddress: string,
-): EarnWorkflowReviewDescriptor {
-  const step = deriveEarnWorkflowStep(request, accountAddress, profile);
-  const variant = getEarnVariant(step.vaultId, step.variantId);
-  const vault = getEarnVault(step.vaultId);
-  if (!variant || !vault) fail("invalid-request");
-  const targetRole =
-    step.target === vault.address
-      ? "vault"
-      : step.target === vault.asset.address
-        ? "asset-token"
-        : vault.companions?.some((item) => item.address === step.target)
-          ? "companion"
-          : "periphery";
-  const unit = (() => {
-    if (profile !== "action") {
-      if (step.target === vault.asset.address) return vault.asset;
-      if (step.target === vault.address)
-        return { symbol: vault.symbol, decimals: vault.decimals };
-      const companion = vault.companions?.find(
-        (item) => item.address === step.target,
-      );
-      if (companion)
-        return { symbol: companion.symbol, decimals: companion.decimals };
-      fail("invalid-request");
-    }
-    if (step.action === "deposit") {
-      // Both fixed zap deposits consume the root vault's underlying asset,
-      // whereas ordinary ERC-4626 deposits consume the selected variant asset.
-      return targetRole === "periphery" ? vault.asset : variant.asset;
-    }
-    if (
-      step.action === "withdraw" &&
-      (step.stage === "redeem" || step.stage === "locked-unlock-redeem")
-    ) {
-      // ERC-4626 redeem parameters are shares, including locked yvUSD shares.
-      return { symbol: variant.symbol, decimals: variant.decimals };
-    }
-    if (
-      step.action === "withdraw" &&
-      !(vault.kind === "yBOLD" && step.variantId === "staked")
-    )
-      return variant.asset;
-    return { symbol: variant.symbol, decimals: variant.decimals };
-  })();
-  return Object.freeze({
-    vaultName: vault.name,
-    variantName: variant.name,
-    actionLabel: actionLabel(profile, step.action),
-    amountBaseUnits: step.amountBaseUnits.toString(),
-    symbol: unit.symbol,
-    decimals: unit.decimals,
-    targetRole,
-  });
+  return captureExactRecord(candidate, keys, () => fail("invalid-result"));
 }
 
 /**

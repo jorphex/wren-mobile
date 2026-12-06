@@ -30,6 +30,42 @@ export interface AssetBalanceQuote {
   readonly accessibilityLabel: string;
 }
 
+export function assetBalanceQuoteFromPresentation(
+  presentation:
+    | Readonly<{
+        readonly unitPrice: string;
+        readonly changePercent: string;
+        readonly changeBasisPoints: bigint | null;
+        readonly holdingValue: string;
+      }>
+    | undefined,
+  loading: boolean,
+): AssetBalanceQuote {
+  if (!presentation) {
+    return Object.freeze({
+      accessibilityLabel: loading ? "Price loading" : "Price unavailable",
+      changePercent: loading ? "…" : "—%",
+      changeTone: "neutral" as const,
+      positionValue: loading ? "$ …" : "$ —",
+      unitPrice: loading ? "$ …" : "$ —",
+    });
+  }
+  const changeTone =
+    presentation.changeBasisPoints === null ||
+    presentation.changeBasisPoints === 0n
+      ? "neutral"
+      : presentation.changeBasisPoints > 0n
+        ? "positive"
+        : "negative";
+  return Object.freeze({
+    accessibilityLabel: `${presentation.unitPrice} unit price, ${presentation.changePercent} over 24 hours, ${presentation.holdingValue} holding value`,
+    changePercent: presentation.changePercent,
+    changeTone,
+    positionValue: presentation.holdingValue,
+    unitPrice: presentation.unitPrice,
+  });
+}
+
 export function AssetBalanceRow({
   symbol,
   name,

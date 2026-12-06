@@ -1,4 +1,5 @@
 import { createContact, type Contact } from "./contact";
+import { captureExactRecord } from "./exactRecord";
 
 export const WREN_CONTACT_ARCHIVE_FORMAT = "wren-contacts" as const;
 export const WREN_CONTACT_ARCHIVE_VERSION = 1 as const;
@@ -25,28 +26,9 @@ function exactRecord(
   value: unknown,
   keys: ReadonlySet<string>,
 ): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    invalid("shape");
-  try {
-    const prototype = Object.getPrototypeOf(value);
-    if (prototype !== Object.prototype && prototype !== null) invalid("shape");
-    const result: Record<string, unknown> = Object.create(null);
-    for (const key of Reflect.ownKeys(value)) {
-      if (typeof key !== "string" || !keys.has(key)) invalid("shape");
-      const descriptor = Object.getOwnPropertyDescriptor(value, key);
-      if (!descriptor?.enumerable || !("value" in descriptor)) invalid("shape");
-      result[key] = descriptor.value;
-    }
-    return result;
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message.startsWith("Invalid Wren contact archive:")
-    ) {
-      throw error;
-    }
-    invalid("shape");
-  }
+  return captureExactRecord(value, keys, () => invalid("shape"), {
+    requiredKeys: [],
+  });
 }
 
 function timestamp(value: unknown): number {

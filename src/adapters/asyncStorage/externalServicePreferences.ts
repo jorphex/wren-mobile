@@ -1,3 +1,5 @@
+import { createListenerSet } from "../../domain/listenerSet";
+
 const STORAGE_KEY = "wren.privacy.external-services.v1";
 const SERVICES = ["prices", "earn"] as const;
 
@@ -49,7 +51,7 @@ export function createExternalServicePreferences(
   });
   let readPending: Promise<void> | undefined;
   let unsaved: Preferences | undefined;
-  const listeners = new Set<() => void>();
+  const listeners = createListenerSet();
   const controllers: Partial<Record<Service, AbortController>> = {};
 
   const publish = (phase: Phase, preferences?: Preferences) => {
@@ -70,7 +72,7 @@ export function createExternalServicePreferences(
       earn: controllers.earn?.signal,
     });
     for (const controller of revoked) controller.abort();
-    for (const listener of listeners) listener();
+    listeners.notify();
   };
 
   const load = () => {
@@ -109,10 +111,7 @@ export function createExternalServicePreferences(
 
   return {
     getSnapshot: () => snapshot,
-    subscribe(listener: () => void) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
+    subscribe: listeners.subscribe,
     load,
     async set(choice: Choice, enabled: boolean) {
       const current = snapshot.preferences;

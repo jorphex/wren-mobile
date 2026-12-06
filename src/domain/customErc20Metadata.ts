@@ -4,6 +4,7 @@ import {
   revalidateErc20AssetDefinition,
   type Erc20AssetDefinition,
 } from "./asset";
+import { captureExactRecord as captureRecord } from "./exactRecord";
 
 const MAX_UINT256 = (1n << 256n) - 1n;
 const MAX_DATE_MILLISECONDS = 8_640_000_000_000_000;
@@ -71,34 +72,7 @@ function captureExactRecord(
   expectedKeys: readonly string[],
   message: string,
 ): ExactRecord {
-  if (!input || typeof input !== "object" || Array.isArray(input))
-    fail(message);
-  try {
-    const prototype = Object.getPrototypeOf(input);
-    const keys = Reflect.ownKeys(input);
-    if (
-      (prototype !== Object.prototype && prototype !== null) ||
-      keys.length !== expectedKeys.length ||
-      keys.some((key) => typeof key !== "string" || !expectedKeys.includes(key))
-    ) {
-      fail(message);
-    }
-    const captured = Object.create(null) as ExactRecord;
-    for (const key of expectedKeys) {
-      const descriptor = Object.getOwnPropertyDescriptor(input, key);
-      if (!descriptor?.enumerable || !("value" in descriptor)) fail(message);
-      captured[key] = descriptor.value;
-    }
-    return captured;
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message.startsWith("Invalid custom ERC-20 metadata")
-    ) {
-      throw error;
-    }
-    fail(message);
-  }
+  return captureRecord(input, expectedKeys, () => fail(message));
 }
 
 function canonicalUint256(value: unknown, message: string): bigint {

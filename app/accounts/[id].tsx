@@ -966,13 +966,6 @@ function Eip7702RevocationAction({
     }, [cancelSecureExecution, onBusyChange]),
   );
 
-  useEffect(
-    () => () => {
-      cancelSecureExecution();
-    },
-    [cancelSecureExecution],
-  );
-
   if (vault.phase !== "ready" || vault.status.canRevokeEip7702 !== true) {
     return null;
   }
@@ -996,12 +989,8 @@ function Eip7702RevocationAction({
         },
       );
       if (!active.current || controller.signal.aborted) return;
-      if (result.outcome === "submitted") {
-        navigateOnce({
-          pathname: "/activity/[operationId]",
-          params: { operationId: result.operation.operationId },
-        });
-      } else if (
+      if (
+        result.outcome === "submitted" ||
         result.outcome === "uncertain" ||
         result.outcome === "signed-not-submitted"
       ) {
@@ -1009,9 +998,7 @@ function Eip7702RevocationAction({
           pathname: "/activity/[operationId]",
           params: { operationId: result.operation.operationId },
         });
-      } else if (result.outcome === "rejected") {
-        setFailed(false);
-      } else {
+      } else if (result.outcome !== "rejected") {
         setFailed(true);
       }
     } catch {

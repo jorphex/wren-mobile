@@ -1,3 +1,4 @@
+import { captureExactRecord, deepFreeze as freezeDeep } from "./exactRecord";
 import {
   matchesImportedSigningChain,
   signingChainKeys,
@@ -163,28 +164,7 @@ function exactRecord(
   keys: readonly string[],
   code: NativeTransferExecutionErrorCode,
 ): ExactRecord {
-  if (!input || typeof input !== "object" || Array.isArray(input)) fail(code);
-  try {
-    const prototype = Object.getPrototypeOf(input);
-    const ownKeys = Reflect.ownKeys(input);
-    if (
-      (prototype !== Object.prototype && prototype !== null) ||
-      ownKeys.length !== keys.length ||
-      ownKeys.some((key) => typeof key !== "string" || !keys.includes(key))
-    ) {
-      fail(code);
-    }
-    const output = Object.create(null) as ExactRecord;
-    for (const key of keys) {
-      const descriptor = Object.getOwnPropertyDescriptor(input, key);
-      if (!descriptor?.enumerable || !("value" in descriptor)) fail(code);
-      output[key] = descriptor.value;
-    }
-    return output;
-  } catch (error) {
-    if (error instanceof NativeTransferExecutionError) throw error;
-    fail(code);
-  }
+  return captureExactRecord(input, keys, () => fail(code));
 }
 
 function ownDataValue(
@@ -203,16 +183,6 @@ function ownDataValue(
     if (error instanceof NativeTransferExecutionError) throw error;
     fail(code);
   }
-}
-
-function freezeDeep<T>(value: T): T {
-  if (value && typeof value === "object" && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    for (const child of Object.values(value as Record<string, unknown>)) {
-      freezeDeep(child);
-    }
-  }
-  return value;
 }
 
 function validHash(value: unknown): value is string {

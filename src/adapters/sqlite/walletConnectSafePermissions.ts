@@ -76,8 +76,12 @@ export interface StoredWalletConnectSafePermission {
   readonly grantedAt: number;
 }
 
+class WalletConnectSafePermissionsError extends Error {}
+
 function fail(message: string): never {
-  throw new Error(`WalletConnect safe permissions are unavailable: ${message}`);
+  throw new WalletConnectSafePermissionsError(
+    `WalletConnect safe permissions are unavailable: ${message}`,
+  );
 }
 
 function clock(value: unknown): number {
@@ -146,19 +150,14 @@ function exactRow(value: unknown): WalletConnectSafePermissionRow {
 
 function jsonArray(value: unknown, label: string): readonly unknown[] {
   if (typeof value !== "string") fail(label);
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(value);
-    if (!Array.isArray(parsed)) fail(label);
-    return parsed;
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message.startsWith("WalletConnect safe permissions")
-    ) {
-      throw error;
-    }
+    parsed = JSON.parse(value);
+  } catch {
     return fail(label);
   }
+  if (!Array.isArray(parsed)) fail(label);
+  return parsed;
 }
 
 function sameArray<T>(left: readonly T[], right: readonly T[]) {
@@ -209,12 +208,7 @@ function canonicalGrant(input: unknown): WalletConnectSafePermissionGrant {
       expiresAt: clock(record.expiresAt),
     });
   } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message.startsWith("WalletConnect safe permissions")
-    ) {
-      throw error;
-    }
+    if (error instanceof WalletConnectSafePermissionsError) throw error;
     return fail("grant");
   }
   if (

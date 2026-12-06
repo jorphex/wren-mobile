@@ -907,6 +907,36 @@ function validatePairingUri(candidate: string) {
   }
 }
 
+const RELAY_AUTH_ERROR =
+  /allowlist|allow.?list|project.?id|unauthori[sz]ed|forbidden|\b40[13]\b/u;
+
+const REVIEW_QUEUED_METHODS: ReadonlySet<string> = new Set([
+  PERSONAL_SIGN_METHOD,
+  EIP712_V3_METHOD,
+  EIP712_V4_METHOD,
+  WALLET_SEND_CALLS_METHOD,
+  ETH_SEND_TRANSACTION_METHOD,
+  WALLET_SWITCH_ETHEREUM_CHAIN_METHOD,
+  "wallet_addEthereumChain",
+  "wallet_watchAsset",
+  "wallet_requestPermissions",
+]);
+
+const ACTIVITY_METHOD_CLASS: ReadonlyMap<
+  string,
+  "accounts" | "personal-sign" | "eip712" | "send-transaction" | "wallet-call"
+> = new Map([
+  ["eth_accounts", "accounts"],
+  ["eth_requestAccounts", "accounts"],
+  [PERSONAL_SIGN_METHOD, "personal-sign"],
+  [EIP712_V3_METHOD, "eip712"],
+  [EIP712_V4_METHOD, "eip712"],
+  [ETH_SEND_TRANSACTION_METHOD, "send-transaction"],
+  ...WALLET_CALL_SESSION_METHODS.map(
+    (method) => [method, "wallet-call"] as const,
+  ),
+]);
+
 /** Categorizes only fixed, local-safe diagnostics; raw relay text is discarded. */
 function pairingFailureCategory(
   error: unknown,
@@ -915,11 +945,7 @@ function pairingFailureCategory(
   if (/offline|network|internet|fetch|socket|timeout/u.test(message)) {
     return "offline";
   }
-  if (
-    /allowlist|allow.?list|project.?id|unauthori[sz]ed|forbidden|\b40[13]\b/u.test(
-      message,
-    )
-  ) {
+  if (RELAY_AUTH_ERROR.test(message)) {
     return "relay-auth";
   }
   if (/expired|duplicate|already.*pair|pairing.*exist/u.test(message)) {
@@ -931,11 +957,7 @@ function pairingFailureCategory(
 
 function approvalRelayFailure(error: unknown): WalletConnectApprovalFailure {
   const message = error instanceof Error ? error.message.toLowerCase() : "";
-  if (
-    /allowlist|allow.?list|project.?id|unauthori[sz]ed|forbidden|\b40[13]\b/u.test(
-      message,
-    )
-  ) {
+  if (RELAY_AUTH_ERROR.test(message)) {
     return new WalletConnectApprovalFailure("relay-configuration");
   }
   return new WalletConnectApprovalFailure("relay-unavailable");
@@ -2642,17 +2664,7 @@ export class WalletConnectTransport {
       return;
     }
     const method = readRequestMethod(event);
-    if (
-      method === PERSONAL_SIGN_METHOD ||
-      method === EIP712_V3_METHOD ||
-      method === EIP712_V4_METHOD ||
-      method === WALLET_SEND_CALLS_METHOD ||
-      method === ETH_SEND_TRANSACTION_METHOD ||
-      method === WALLET_SWITCH_ETHEREUM_CHAIN_METHOD ||
-      method === "wallet_addEthereumChain" ||
-      method === "wallet_watchAsset" ||
-      method === "wallet_requestPermissions"
-    ) {
+    if (method !== undefined && REVIEW_QUEUED_METHODS.has(method)) {
       this.queuedReviewRequests.add(identity);
       this.reviewQueue = this.reviewQueue
         .then(() => {
@@ -2948,22 +2960,7 @@ export class WalletConnectTransport {
       current.address.toLowerCase() !== account.address.toLowerCase()
     )
       return;
-    const methodClass =
-      request.method === "eth_accounts" ||
-      request.method === "eth_requestAccounts"
-        ? "accounts"
-        : request.method === PERSONAL_SIGN_METHOD
-          ? "personal-sign"
-          : request.method === EIP712_V3_METHOD ||
-              request.method === EIP712_V4_METHOD
-            ? "eip712"
-            : request.method === ETH_SEND_TRANSACTION_METHOD
-              ? "send-transaction"
-              : WALLET_CALL_SESSION_METHODS.some(
-                    (method) => method === request.method,
-                  )
-                ? "wallet-call"
-                : "chain";
+    const methodClass = ACTIVITY_METHOD_CLASS.get(request.method) ?? "chain";
     const outcome =
       resolution.outcome === "result"
         ? "approved"

@@ -17,7 +17,7 @@ const METHOD_LABELS: Readonly<Record<string, string>> = Object.freeze({
   wallet_requestPermissions: "Request session permissions",
 });
 
-export function presentWalletConnectMethod(method: string): string {
+function presentWalletConnectMethod(method: string): string {
   return METHOD_LABELS[method] ?? method;
 }
 
@@ -35,13 +35,4 @@ export function ungrantedWalletConnectValues(
 ): readonly string[] {
   const grantSet = new Set(granted);
   return Object.freeze(requested.filter((value) => !grantSet.has(value)));
-}
-
-/** Exact requested intersection; unsupported wallet capability is never implied. */
-export function grantedWalletConnectValues(
-  requested: readonly string[],
-  grantable: readonly string[],
-): readonly string[] {
-  const grantSet = new Set(grantable);
-  return Object.freeze(requested.filter((value) => grantSet.has(value)));
 }

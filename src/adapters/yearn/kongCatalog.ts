@@ -1,4 +1,5 @@
 import { getAddress } from "ethers";
+import { hasUnsafeText } from "../../domain/textSafety";
 import { cancelResponseBody, readJsonBody } from "../readJsonBody";
 
 import {
@@ -33,7 +34,6 @@ const MAX_NESTED_ARRAY_LENGTH = 1_024;
 const MAX_STRING_LENGTH = 16_384;
 const MAX_DATE_MILLISECONDS = 8_640_000_000_000_000;
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
-const UNSAFE_TEXT = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
 
 const REQUEST_HEADERS = Object.freeze({ accept: "application/json" });
 const defaultTransport: EarnCatalogMetadataTransport = Object.freeze({
@@ -119,15 +119,7 @@ function requireString(
     (!allowEmpty && value.length === 0) ||
     value.length > maximum * 4 + 32 ||
     Array.from(value).length > maximum ||
-    UNSAFE_TEXT.test(value) ||
-    Array.from(value).some((character) => {
-      const codePoint = character.codePointAt(0) ?? 0;
-      return (
-        (codePoint >= 0xfdd0 && codePoint <= 0xfdef) ||
-        (codePoint & 0xffff) === 0xfffe ||
-        (codePoint & 0xffff) === 0xffff
-      );
-    })
+    hasUnsafeText(value)
   ) {
     throw new Error("invalid string");
   }

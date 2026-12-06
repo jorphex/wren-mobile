@@ -3,13 +3,11 @@ import { chainSigningProfile } from "./chainSigningProfiles";
 import { keccak256, toUtf8Bytes } from "ethers";
 
 import {
-  createContractCallPreflight,
-  prepareContractCallPreflight,
   revalidateContractCallPreflight,
   type ContractCallPreflight,
   type ContractCallPreflightInput,
-  type ContractCallSimulationProof,
 } from "./contractCallPreflight";
+import { captureExactRecord } from "./exactRecord";
 
 /** This profile is deliberately not a general contract-call profile. */
 export const ERC20_TRANSFER_PREFLIGHT_PROFILE =
@@ -88,17 +86,6 @@ export interface Erc20TransferPreflightInput {
   readonly rail: ContractCallPreflightInput;
 }
 
-export interface Erc20TransferPreflightPreparation {
-  readonly phase: "erc20-transfer-simulation-prepared";
-  readonly profile: typeof ERC20_TRANSFER_PREFLIGHT_PROFILE;
-  readonly confirmable: false;
-  readonly token: Readonly<PersistedErc20TokenIdentity>;
-  readonly transfer: Readonly<Erc20Transfer>;
-  readonly tokenBalance: Readonly<Erc20TransferTokenBalance>;
-  readonly rail: ReturnType<typeof prepareContractCallPreflight>;
-  readonly fingerprint: `0x${string}`;
-}
-
 export interface Erc20TransferPreflight {
   readonly phase: "erc20-transfer-preflight-evidence";
   readonly profile: typeof ERC20_TRANSFER_PREFLIGHT_PROFILE;
@@ -130,26 +117,7 @@ function exactRecord(
   keys: readonly string[],
   code: Erc20TransferPreflightErrorCode,
 ): ExactRecord {
-  try {
-    if (!value || typeof value !== "object" || Array.isArray(value)) fail(code);
-    const ownKeys = Reflect.ownKeys(value);
-    const prototype = Object.getPrototypeOf(value);
-    if (
-      (prototype !== Object.prototype && prototype !== null) ||
-      ownKeys.length !== keys.length ||
-      ownKeys.some((key) => typeof key !== "string" || !keys.includes(key))
-    )
-      fail(code);
-    const output = Object.create(null) as ExactRecord;
-    for (const key of keys) {
-      const descriptor = Object.getOwnPropertyDescriptor(value, key);
-      if (!descriptor?.enumerable || !("value" in descriptor)) fail(code);
-      output[key] = descriptor.value;
-    }
-    return output;
-  } catch {
-    fail(code);
-  }
+  return captureExactRecord(value, keys, () => fail(code));
 }
 
 function address(
@@ -345,27 +313,6 @@ function fingerprint(parts: readonly string[]): `0x${string}` {
   return keccak256(toUtf8Bytes(parts.join("\u0000"))) as `0x${string}`;
 }
 
-function preparationFingerprint(value: {
-  token: PersistedErc20TokenIdentity;
-  transfer: Erc20Transfer;
-  tokenBalance: Erc20TransferTokenBalance;
-  rail: ReturnType<typeof prepareContractCallPreflight>;
-}): `0x${string}` {
-  return fingerprint([
-    "wren.erc20-transfer.preflight.v1",
-    value.token.chainId,
-    erc20TokenIdentityFingerprint(value.token),
-    value.token.contractAddress,
-    value.token.decimals.toString(),
-    value.transfer.recipient,
-    value.transfer.amount.toString(),
-    value.tokenBalance.anchored.toString(),
-    value.tokenBalance.pending.toString(),
-    value.tokenBalance.after.toString(),
-    value.rail.fingerprint,
-  ]);
-}
-
 function evidenceFingerprint(value: {
   token: PersistedErc20TokenIdentity;
   transfer: Erc20Transfer;
@@ -385,128 +332,6 @@ function evidenceFingerprint(value: {
     value.tokenBalance.after.toString(),
     value.rail.fingerprint,
   ]);
-}
-
-function canonicalInput(input: unknown) {
-  const root = exactRecord(
-    input,
-    ["token", "transfer", "tokenBalance", "rail"],
-    ERC20_TRANSFER_PREFLIGHT_VALIDATION.InvalidShape,
-  );
-  const selectedToken = token(root.token);
-  const canonicalTransfer = decodeErc20TransferCalldata(
-    encodeErc20TransferCalldata(root.transfer as Erc20Transfer),
-  );
-  const canonicalBalance = balance(root.tokenBalance, canonicalTransfer.amount);
-  let prepared: ReturnType<typeof prepareContractCallPreflight>;
-  try {
-    prepared = prepareContractCallPreflight(root.rail);
-  } catch {
-    fail(ERC20_TRANSFER_PREFLIGHT_VALIDATION.RailInvalid);
-  }
-  const data = encodeErc20TransferCalldata(canonicalTransfer);
-  if (
-    prepared.source.chain.id !== selectedToken.chainId ||
-    prepared.source.call.to?.toLowerCase() !== selectedToken.contractAddress ||
-    prepared.source.call.value !== 0n ||
-    prepared.source.call.data !== data ||
-    prepared.source.intent.call.to !== prepared.source.call.to ||
-    prepared.source.intent.call.value !== 0n ||
-    prepared.source.intent.call.data !== data ||
-    prepared.source.expiresAtMs - prepared.source.observedAtMs >
-      MAX_ERC20_TRANSFER_PREFLIGHT_TTL_MS
-  )
-    fail(ERC20_TRANSFER_PREFLIGHT_VALIDATION.IntentMismatch);
-  return Object.freeze({
-    token: selectedToken,
-    transfer: canonicalTransfer,
-    tokenBalance: canonicalBalance,
-    rail: prepared,
-  });
-}
-
-export function prepareErc20TransferPreflight(
-  input: unknown,
-): Erc20TransferPreflightPreparation {
-  const value = canonicalInput(input);
-  return Object.freeze({
-    phase: "erc20-transfer-simulation-prepared" as const,
-    profile: ERC20_TRANSFER_PREFLIGHT_PROFILE,
-    confirmable: false as const,
-    ...value,
-    fingerprint: preparationFingerprint(value),
-  });
-}
-
-export function createErc20TransferPreflight(
-  input: unknown,
-): Erc20TransferPreflight {
-  const root = exactRecord(
-    input,
-    ["prepared", "simulation", "evaluatedAtMs"],
-    ERC20_TRANSFER_PREFLIGHT_VALIDATION.InvalidShape,
-  );
-  const preparedRoot = exactRecord(
-    root.prepared,
-    [
-      "phase",
-      "profile",
-      "confirmable",
-      "token",
-      "transfer",
-      "tokenBalance",
-      "rail",
-      "fingerprint",
-    ],
-    ERC20_TRANSFER_PREFLIGHT_VALIDATION.InvalidShape,
-  );
-  if (
-    preparedRoot.phase !== "erc20-transfer-simulation-prepared" ||
-    preparedRoot.profile !== ERC20_TRANSFER_PREFLIGHT_PROFILE ||
-    preparedRoot.confirmable !== false
-  )
-    fail(ERC20_TRANSFER_PREFLIGHT_VALIDATION.InvalidShape);
-  const value = canonicalInput({
-    token: preparedRoot.token,
-    transfer: preparedRoot.transfer,
-    tokenBalance: preparedRoot.tokenBalance,
-    rail: (preparedRoot.rail as { source: unknown }).source,
-  });
-  const expectedPrepared = prepareErc20TransferPreflight({
-    token: value.token,
-    transfer: value.transfer,
-    tokenBalance: value.tokenBalance,
-    rail: value.rail.source,
-  });
-  if (preparedRoot.fingerprint !== expectedPrepared.fingerprint)
-    fail(ERC20_TRANSFER_PREFLIGHT_VALIDATION.InvalidShape);
-  let rail: ContractCallPreflight;
-  try {
-    rail = createContractCallPreflight({
-      prepared: value.rail,
-      simulation: root.simulation as ContractCallSimulationProof,
-      evaluatedAtMs: root.evaluatedAtMs,
-    });
-  } catch {
-    fail(ERC20_TRANSFER_PREFLIGHT_VALIDATION.RailInvalid);
-  }
-  const nativeFeeCoverage = Object.freeze({
-    anchored: rail.evidence.balances.anchored,
-    pending: rail.evidence.balances.pending,
-    maximumFee: rail.maximumCost,
-    remainingMinimum: rail.remainingBalance,
-  });
-  return Object.freeze({
-    phase: "erc20-transfer-preflight-evidence" as const,
-    profile: ERC20_TRANSFER_PREFLIGHT_PROFILE,
-    confirmable: false as const,
-    token: value.token,
-    transfer: value.transfer,
-    tokenBalance: value.tokenBalance,
-    nativeFeeCoverage,
-    rail,
-    fingerprint: evidenceFingerprint({ ...value, rail }),
-  });
 }
 
 /** Structural, exact snapshot validation only; fresh execution must rebuild preflight. */
@@ -534,63 +359,24 @@ export function validateErc20TransferPreflight(
     root.confirmable !== false
   )
     fail(ERC20_TRANSFER_PREFLIGHT_VALIDATION.InvalidShape);
-  let rail: ContractCallPreflight;
-  try {
-    rail = revalidateContractCallPreflight(root.rail);
-  } catch {
-    fail(ERC20_TRANSFER_PREFLIGHT_VALIDATION.RailInvalid);
-  }
-  const selectedToken = token(root.token);
-  const canonicalTransfer = decodeErc20TransferCalldata(
-    encodeErc20TransferCalldata(root.transfer as Erc20Transfer),
-  );
-  const canonicalBalance = balance(root.tokenBalance, canonicalTransfer.amount);
-  const data = encodeErc20TransferCalldata(canonicalTransfer);
-  if (
-    rail.chain.id !== selectedToken.chainId ||
-    rail.call.to?.toLowerCase() !== selectedToken.contractAddress ||
-    rail.call.value !== 0n ||
-    rail.call.data !== data ||
-    rail.intent.call.to !== rail.call.to ||
-    rail.intent.call.value !== 0n ||
-    rail.intent.call.data !== data ||
-    rail.evidence.expiresAtMs - rail.evidence.observedAtMs >
-      MAX_ERC20_TRANSFER_PREFLIGHT_TTL_MS
-  )
-    fail(ERC20_TRANSFER_PREFLIGHT_VALIDATION.IntentMismatch);
+  const rebuilt = createErc20TransferPreflightFromCompletedRail({
+    token: root.token,
+    transfer: root.transfer,
+    tokenBalance: root.tokenBalance,
+    rail: root.rail,
+  });
   const coverage = exactRecord(
     root.nativeFeeCoverage,
     ["anchored", "pending", "maximumFee", "remainingMinimum"],
     ERC20_TRANSFER_PREFLIGHT_VALIDATION.NativeFeeCoverageInvalid,
   );
   if (
-    coverage.anchored !== rail.evidence.balances.anchored ||
-    coverage.pending !== rail.evidence.balances.pending ||
-    coverage.maximumFee !== rail.maximumCost ||
-    coverage.remainingMinimum !== rail.remainingBalance
+    coverage.anchored !== rebuilt.nativeFeeCoverage.anchored ||
+    coverage.pending !== rebuilt.nativeFeeCoverage.pending ||
+    coverage.maximumFee !== rebuilt.nativeFeeCoverage.maximumFee ||
+    coverage.remainingMinimum !== rebuilt.nativeFeeCoverage.remainingMinimum
   )
     fail(ERC20_TRANSFER_PREFLIGHT_VALIDATION.NativeFeeCoverageInvalid);
-  const rebuilt = Object.freeze({
-    phase: "erc20-transfer-preflight-evidence" as const,
-    profile: ERC20_TRANSFER_PREFLIGHT_PROFILE,
-    confirmable: false as const,
-    token: selectedToken,
-    transfer: canonicalTransfer,
-    tokenBalance: canonicalBalance,
-    nativeFeeCoverage: Object.freeze({
-      anchored: rail.evidence.balances.anchored,
-      pending: rail.evidence.balances.pending,
-      maximumFee: rail.maximumCost,
-      remainingMinimum: rail.remainingBalance,
-    }),
-    rail,
-    fingerprint: evidenceFingerprint({
-      token: selectedToken,
-      transfer: canonicalTransfer,
-      tokenBalance: canonicalBalance,
-      rail,
-    }),
-  });
   if (root.fingerprint !== rebuilt.fingerprint)
     fail(ERC20_TRANSFER_PREFLIGHT_VALIDATION.InvalidShape);
   return rebuilt;
@@ -610,9 +396,8 @@ export function createErc20TransferPreflightFromCompletedRail(
     ERC20_TRANSFER_PREFLIGHT_VALIDATION.InvalidShape,
   );
   const selectedToken = token(root.token);
-  const canonicalTransfer = decodeErc20TransferCalldata(
-    encodeErc20TransferCalldata(root.transfer as Erc20Transfer),
-  );
+  const data = encodeErc20TransferCalldata(root.transfer as Erc20Transfer);
+  const canonicalTransfer = decodeErc20TransferCalldata(data);
   const canonicalBalance = balance(root.tokenBalance, canonicalTransfer.amount);
   let rail: ContractCallPreflight;
   try {
@@ -620,7 +405,6 @@ export function createErc20TransferPreflightFromCompletedRail(
   } catch {
     fail(ERC20_TRANSFER_PREFLIGHT_VALIDATION.RailInvalid);
   }
-  const data = encodeErc20TransferCalldata(canonicalTransfer);
   if (
     rail.chain.id !== selectedToken.chainId ||
     rail.call.to?.toLowerCase() !== selectedToken.contractAddress ||

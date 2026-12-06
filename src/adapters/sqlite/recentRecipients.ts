@@ -1,5 +1,6 @@
 import type { SQLiteDatabase } from "expo-sqlite";
 
+import { createListenerSet } from "../../domain/listenerSet";
 import {
   canonicalRecentRecipient,
   MAX_RECENT_RECIPIENTS,
@@ -15,23 +16,16 @@ interface RecentRecipientRow {
   readonly confirmed_at: unknown;
 }
 
-const listeners = new Set<() => void>();
+const listeners = createListenerSet();
 
 /** Post-commit signal only; readers always re-read scoped SQLite state. */
 export function subscribeToRecentRecipients(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+  return listeners.subscribe(listener);
 }
 
 /** Call only after an outer transaction that changed recipient memory commits. */
 export function notifyRecentRecipientsChanged() {
-  for (const listener of listeners) {
-    try {
-      listener();
-    } catch {
-      // Convenience state cannot let one presentation listener block another.
-    }
-  }
+  listeners.notify();
 }
 
 export interface RecentRecipientSetting {

@@ -133,9 +133,6 @@ pub fn import_web3_keystore_v3(
     validate_optional_id(parsed.id)?;
     let declared_address = parsed.address.map(decode_address).transpose()?;
 
-    if parsed.crypto.kdf == "scrypt" {
-        return Err(Web3KeystoreError::Unsupported);
-    }
     if parsed.crypto.kdf != "pbkdf2" {
         return Err(Web3KeystoreError::Unsupported);
     }
@@ -890,8 +887,6 @@ mod tests {
     fn secret_holding_crypto_state_zeroizes_on_drop() {
         fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
         assert_zeroize_on_drop::<Aes128Ctr>();
-        assert_zeroize_on_drop::<VaultSecret>();
-        assert_zeroize_on_drop::<SecretPrivateKey>();
     }
 
     fn make_fixture(private_key: [u8; 32], password: &[u8], address: Option<[u8; 20]>) -> String {

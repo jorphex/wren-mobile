@@ -38,6 +38,7 @@ import {
 } from "../../src/adapters/nativeVault/signingProfiles";
 import {
   buildEndpointEditedChain,
+  ChainEndpointValidationError,
   MAX_CHAIN_ENDPOINTS,
   moveRpcEndpoint,
   nextRpcEndpointId,
@@ -285,7 +286,8 @@ export default function NetworkEndpointEditorScreen() {
         setMessage(
           error instanceof RpcAdapterError && error.code === "unavailable"
             ? "Every enabled endpoint must respond over HTTPS and report this exact chain ID."
-            : error instanceof Error && error.message.includes("enabled")
+            : error instanceof ChainEndpointValidationError &&
+                error.code === "no-enabled-endpoint"
               ? error.message
               : "These RPC changes could not be saved. Reopen this network and try again.",
         );
@@ -745,9 +747,6 @@ const styles = StyleSheet.create({
     minWidth: 48,
     paddingHorizontal: wrenSpace[2],
   },
-  actionText: { ...wrenTextStyles.small, color: wrenColors.gold },
-  dangerText: { ...wrenTextStyles.small, color: wrenColors.danger },
-  error: { ...wrenTextStyles.small, color: wrenColors.danger },
   disabled: { opacity: 0.42 },
   pressed: { opacity: 0.68 },
 });

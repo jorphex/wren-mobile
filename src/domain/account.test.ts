@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import {
-  canAccountSign,
-  createSecretAccount,
-  createWatchOnlyAccount,
-} from "./account";
+import { createSecretAccount, createWatchOnlyAccount } from "./account";
 
 describe("accounts", () => {
   test("normalizes a valid EVM address and derives a stable public identifier", () => {
@@ -18,7 +14,6 @@ describe("accounts", () => {
       type: "watch",
       address: "0x000000000000000000000000000000000000dEaD",
     });
-    assert.equal(canAccountSign(account), false);
     assert.equal(Object.isFrozen(account), true);
   });
 
@@ -38,7 +33,6 @@ describe("accounts", () => {
       seed.id,
       "local:0123456789abcdef0123456789abcdef:0x000000000000000000000000000000000000dead",
     );
-    assert.equal(canAccountSign(seed), true);
     assert.equal(Object.isFrozen(seed), true);
 
     const privateKey = createSecretAccount({
@@ -47,7 +41,7 @@ describe("accounts", () => {
       vaultId: "fedcba9876543210fedcba9876543210",
       derivationPath: null,
     });
-    assert.equal(canAccountSign(privateKey), true);
+    assert.equal(privateKey.type, "private-key");
   });
 
   test("rejects inconsistent or noncanonical secret-account metadata", () => {

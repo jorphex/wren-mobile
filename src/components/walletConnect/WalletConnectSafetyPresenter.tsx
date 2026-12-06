@@ -61,7 +61,7 @@ export function WalletConnectSafetyPresenter({
           }
         }}
         pending={busy}
-        title={safe ? safeTitle(safe.kind) : "WalletConnect request"}
+        title={safe ? SAFE_TITLES[safe.kind] : "WalletConnect request"}
         visible={safe !== undefined}
       >
         {safe ? (
@@ -168,13 +168,11 @@ function SafeMethodFacts({
       </WrenLedgerSection>
       <WrenLedgerSection title="Request">
         {"requiredMethods" in review.request ? (
-          <>
-            <WrenFactRow
-              label="Methods"
-              value={review.request.requiredMethods.join(", ") || "None"}
-              valueRole="technical"
-            />
-          </>
+          <WrenFactRow
+            label="Methods"
+            value={review.request.requiredMethods.join(", ") || "None"}
+            valueRole="technical"
+          />
         ) : "chainName" in review.request ? (
           <>
             <WrenFactRow label="Network" value={review.request.chainName} />
@@ -311,31 +309,40 @@ function GuardrailWarningFacts({
   );
 }
 
-function safeTitle(kind: "permission" | "add-chain" | "watch-asset") {
-  return kind === "permission"
-    ? "Review app access"
-    : kind === "add-chain"
-      ? "Review network addition"
-      : "Review token addition";
-}
+const SAFE_TITLES: Readonly<
+  Record<"permission" | "add-chain" | "watch-asset", string>
+> = {
+  permission: "Review app access",
+  "add-chain": "Review network addition",
+  "watch-asset": "Review token addition",
+};
+
+const VIOLATION_LABELS: Readonly<
+  Record<
+    NonNullable<
+      WalletConnectState["guardrailWarning"]
+    >["review"]["violations"][number]["code"],
+    string
+  >
+> = {
+  expired: "Policy expired",
+  "native-value-exceeded": "Native value exceeds policy",
+  "native-value-unverifiable": "Native value cannot be verified",
+  "spender-not-allowed": "Spender is not allowed",
+  "spenders-unverifiable": "Spender cannot be verified",
+  "target-not-allowed": "Target is not allowed",
+  "targets-unverifiable": "Target cannot be verified",
+  "token-amount-exceeded": "Token amount exceeds policy",
+  "token-amounts-unverifiable": "Token amount cannot be verified",
+  "token-not-allowed": "Token is not allowed",
+};
+
 function violationLabel(
   violation: NonNullable<
     WalletConnectState["guardrailWarning"]
   >["review"]["violations"][number],
 ) {
-  const labels: Record<typeof violation.code, string> = {
-    expired: "Policy expired",
-    "native-value-exceeded": "Native value exceeds policy",
-    "native-value-unverifiable": "Native value cannot be verified",
-    "spender-not-allowed": "Spender is not allowed",
-    "spenders-unverifiable": "Spender cannot be verified",
-    "target-not-allowed": "Target is not allowed",
-    "targets-unverifiable": "Target cannot be verified",
-    "token-amount-exceeded": "Token amount exceeds policy",
-    "token-amounts-unverifiable": "Token amount cannot be verified",
-    "token-not-allowed": "Token is not allowed",
-  };
-  return labels[violation.code];
+  return VIOLATION_LABELS[violation.code];
 }
 function AuthorityAddressFacts({
   label,

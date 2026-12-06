@@ -6,9 +6,15 @@ import { createSessionGrant } from "../domain/walletConnect";
 import type { WalletCallExecutionRuntime } from "./walletCallExecution";
 import {
   resolveWalletCallTransportRequest,
-  snapshotWalletCallTransportRequest,
   snapshotWalletCallTransportRequestResult,
 } from "./walletCallWalletConnect";
+
+function snapshotWalletCallTransportRequest(
+  ...args: Parameters<typeof snapshotWalletCallTransportRequestResult>
+) {
+  const result = snapshotWalletCallTransportRequestResult(...args);
+  return result.outcome === "snapshot" ? result.snapshot : undefined;
+}
 
 const now = 1_800_000_000;
 const topic = "a".repeat(64);

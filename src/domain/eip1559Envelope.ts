@@ -1025,19 +1025,6 @@ export function createEip1559ReplacementIntent(
   });
 }
 
-/** Any fresh-evidence drift invalidates the previous replacement review. */
-export function assertEip1559ReplacementIntentStable(
-  expectedCandidate: unknown,
-  actualCandidate: unknown,
-): Eip1559ReplacementIntent {
-  const expected = snapshotEip1559ReplacementIntent(expectedCandidate);
-  const actual = snapshotEip1559ReplacementIntent(actualCandidate);
-  if (expected.fingerprint !== actual.fingerprint) {
-    fail("replacement-evidence-changed");
-  }
-  return actual;
-}
-
 /** Reconstructs a persisted replacement evidence object without trusting it. */
 export function snapshotEip1559ReplacementIntent(
   candidate: unknown,

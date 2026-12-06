@@ -1,6 +1,7 @@
 import { getAddress, ZeroAddress } from "ethers";
 
 import { canonicalizeEip155ChainId, type Eip155ChainId } from "./chain";
+import { captureExactRecord as captureRecord } from "./exactRecord";
 import { isNoncharacter } from "./textSafety";
 
 const MAX_ASSET_NAME_LENGTH = 128;
@@ -90,34 +91,7 @@ function captureExactRecord(
   expectedKeys: readonly string[],
   message: string,
 ): ExactRecord {
-  if (!input || typeof input !== "object" || Array.isArray(input)) {
-    fail(message);
-  }
-
-  try {
-    const prototype = Object.getPrototypeOf(input);
-    const keys = Reflect.ownKeys(input);
-    if (
-      (prototype !== Object.prototype && prototype !== null) ||
-      keys.length !== expectedKeys.length ||
-      keys.some((key) => typeof key !== "string" || !expectedKeys.includes(key))
-    ) {
-      fail(message);
-    }
-
-    const captured = Object.create(null) as ExactRecord;
-    for (const key of expectedKeys) {
-      const descriptor = Object.getOwnPropertyDescriptor(input, key);
-      if (!descriptor?.enumerable || !("value" in descriptor)) fail(message);
-      captured[key] = descriptor.value;
-    }
-    return captured;
-  } catch (error) {
-    if (error instanceof Error && error.message.startsWith("Invalid ERC-20")) {
-      throw error;
-    }
-    fail(message);
-  }
+  return captureRecord(input, expectedKeys, () => fail(message));
 }
 
 function canonicalText(
@@ -303,13 +277,6 @@ function snapshotFromUnknown(input: unknown): Erc20BalanceSnapshot {
 /** Build a deeply frozen balance observation from strict public evidence. */
 export function createErc20BalanceSnapshot(
   input: Erc20BalanceSnapshotInput,
-): Erc20BalanceSnapshot {
-  return snapshotFromUnknown(input);
-}
-
-/** Revalidate and newly own a snapshot received across an untrusted boundary. */
-export function revalidateErc20BalanceSnapshot(
-  input: unknown,
 ): Erc20BalanceSnapshot {
   return snapshotFromUnknown(input);
 }

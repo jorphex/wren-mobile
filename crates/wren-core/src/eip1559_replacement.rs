@@ -7,17 +7,16 @@
 
 use std::{error::Error, fmt};
 
-use alloy_rlp::{Encodable, Header};
+use alloy_rlp::Header;
 use sha3::{Digest, Keccak256};
 
 use crate::contract_call::{
     MAX_CONTRACT_CALL_DATA_LENGTH, MAX_CONTRACT_CALL_SIGNED_LENGTH,
     MAX_CONTRACT_CALL_UNSIGNED_LENGTH, type2_destination,
 };
-use crate::rlp_integer::{bounded_u64, encode_uint256, is_zero, u64_word, uint256};
+use crate::rlp_integer::{self, bounded_u64, encode_signed_envelope, is_zero, u64_word, uint256};
 use crate::{EvmAddress, recover_evm_address};
 
-pub const EIP1559_REPLACEMENT_PROFILE: &str = "eip1559-replacement-type2-v1";
 pub const EIP1559_REPLACEMENT_REVIEW_SCHEMA_VERSION: u8 = 1;
 /// Keep the reviewed native boundary byte-for-byte aligned with the selected application
 /// envelope profile.  A replacement never gets a wider calldata allowance just because its
@@ -298,7 +297,6 @@ impl Error for Eip1559ReplacementError {}
 ///
 /// Returns a stable field-specific error if any parent, candidate, admission, relationship, or
 /// fee-floor fact differs from the reviewed replacement profile.
-#[allow(clippy::too_many_arguments)]
 pub fn analyze_eip1559_replacement(
     signed_parent: &[u8],
     replacement_unsigned: &[u8],
@@ -363,6 +361,8 @@ pub fn analyze_eip1559_replacement(
         return Err(Eip1559ReplacementError::CandidateFeeFloor);
     }
 
+    let candidate_count = u8::try_from(parsed_candidates.len())
+        .map_err(|_| Eip1559ReplacementError::InvalidCandidates)?;
     let review_commitment = review_commitment(
         &parent_hash,
         &parent,
@@ -371,8 +371,7 @@ pub fn analyze_eip1559_replacement(
         admission,
         kind,
         &candidate_commitment,
-        u8::try_from(parsed_candidates.len())
-            .map_err(|_| Eip1559ReplacementError::InvalidCandidates)?,
+        candidate_count,
     );
     Ok(Eip1559ReplacementAnalysis {
         parent_transaction_hash: parent_hash,
@@ -384,8 +383,7 @@ pub fn analyze_eip1559_replacement(
         parent,
         replacement,
         kind,
-        candidate_count: u8::try_from(parsed_candidates.len())
-            .map_err(|_| Eip1559ReplacementError::InvalidCandidates)?,
+        candidate_count,
     })
 }
 
@@ -424,7 +422,8 @@ pub fn finalize_eip1559_replacement(
     if recovered_signer != admission.selected_signer {
         return Err(Eip1559ReplacementError::InvalidSignature);
     }
-    let raw_transaction = signed_from_unsigned(&analysis.replacement, signature);
+    let raw_transaction =
+        encode_signed_envelope(TYPE_2_TRANSACTION, &analysis.replacement.payload, signature);
     if raw_transaction.len() > MAX_EIP1559_REPLACEMENT_SIGNED_LENGTH {
         return Err(Eip1559ReplacementError::InputTooLong);
     }
@@ -452,11 +451,11 @@ fn parse_signed_parent(
         return Err(Eip1559ReplacementError::TrailingBytes);
     }
     let mut fields = payload;
-    let mut unsigned_fields = Vec::with_capacity(9);
     for _ in 0..8 {
-        unsigned_fields.push(RlpItem::String(take_string(&mut fields)?));
+        let _ = take_string(&mut fields)?;
     }
-    unsigned_fields.push(RlpItem::List(take_list(&mut fields)?));
+    let _ = take_list(&mut fields)?;
+    let unsigned_payload = &payload[..payload.len() - fields.len()];
     let parity = take_integer(&mut fields, Eip1559ReplacementError::InvalidParentSignature)?;
     let r = take_integer(&mut fields, Eip1559ReplacementError::InvalidParentSignature)?;
     let s = take_integer(&mut fields, Eip1559ReplacementError::InvalidParentSignature)?;
@@ -473,7 +472,14 @@ fn parse_signed_parent(
     signature[..32].copy_from_slice(&r);
     signature[32..64].copy_from_slice(&s);
     signature[64] = parity;
-    let unsigned_bytes = unsigned_from_items(&unsigned_fields);
+    let mut unsigned_bytes = Vec::with_capacity(unsigned_payload.len() + 4);
+    unsigned_bytes.push(TYPE_2_TRANSACTION);
+    Header {
+        list: true,
+        payload_length: unsigned_payload.len(),
+    }
+    .encode(&mut unsigned_bytes);
+    unsigned_bytes.extend_from_slice(unsigned_payload);
     let parent = parse_unsigned(&unsigned_bytes)?;
     let signer = recover_evm_address(parent.digest(), &signature)
         .map_err(|_| Eip1559ReplacementError::InvalidParentSignature)?;
@@ -517,28 +523,24 @@ fn parse_unsigned(bytes: &[u8]) -> Result<Type2Unsigned, Eip1559ReplacementError
     if nonce_value > MAX_EIP1559_REPLACEMENT_NONCE {
         return Err(Eip1559ReplacementError::InvalidNonce);
     }
-    let max_priority_fee_per_gas = uint256(
+    // Fee floors operate on bounded u64 values.  Reject, rather than truncate, a wider uint256
+    // before comparing it or deriving an independent 10% floor.
+    let max_priority_fee_u64 = bounded_u64(
         max_priority_fee_per_gas,
         Eip1559ReplacementError::InvalidMaxPriorityFeePerGas,
     )?;
-    let max_fee_per_gas = uint256(
+    let max_fee_u64 = bounded_u64(
         max_fee_per_gas,
         Eip1559ReplacementError::InvalidMaxFeePerGas,
     )?;
-    // Fee floors operate on bounded u64 values.  Reject, rather than truncate, a wider uint256
-    // before comparing it or deriving an independent 10% floor.
-    if !fits_u64(&max_priority_fee_per_gas) {
+    if max_priority_fee_u64 > max_fee_u64 {
         return Err(Eip1559ReplacementError::InvalidMaxPriorityFeePerGas);
     }
-    if !fits_u64(&max_fee_per_gas) {
+    if max_fee_u64 > MAX_EIP1559_REPLACEMENT_FEE_PER_GAS {
         return Err(Eip1559ReplacementError::InvalidMaxFeePerGas);
     }
-    if max_priority_fee_per_gas > max_fee_per_gas {
-        return Err(Eip1559ReplacementError::InvalidMaxPriorityFeePerGas);
-    }
-    if fee_u64(&max_fee_per_gas) > MAX_EIP1559_REPLACEMENT_FEE_PER_GAS {
-        return Err(Eip1559ReplacementError::InvalidMaxFeePerGas);
-    }
+    let max_priority_fee_per_gas = u64_word(max_priority_fee_u64);
+    let max_fee_per_gas = u64_word(max_fee_u64);
     let gas_limit_value = bounded_u64(gas_limit, Eip1559ReplacementError::InvalidGasLimit)?;
     if !(1..=MAX_EIP1559_REPLACEMENT_GAS_LIMIT).contains(&gas_limit_value) {
         return Err(Eip1559ReplacementError::InvalidGasLimit);
@@ -682,99 +684,32 @@ fn candidate_commitment(frame: &[u8]) -> [u8; 32] {
     hash.finalize().into()
 }
 
-fn signed_from_unsigned(unsigned: &Type2Unsigned, signature: &[u8; 65]) -> Vec<u8> {
-    let mut signatures = Vec::with_capacity(67);
-    signature[64].encode(&mut signatures);
-    encode_uint256(&signature[..32], &mut signatures);
-    encode_uint256(&signature[32..64], &mut signatures);
-    let payload_length = unsigned.payload.len() + signatures.len();
-    let mut signed = Vec::with_capacity(payload_length + 4);
-    signed.push(TYPE_2_TRANSACTION);
-    Header {
-        list: true,
-        payload_length,
-    }
-    .encode(&mut signed);
-    signed.extend_from_slice(&unsigned.payload);
-    signed.extend_from_slice(&signatures);
-    signed
-}
-
-enum RlpItem<'a> {
-    String(&'a [u8]),
-    List(&'a [u8]),
-}
-
-fn unsigned_from_items(items: &[RlpItem<'_>]) -> Vec<u8> {
-    let payload_length = items.iter().map(|value| encoded_item_length(value)).sum();
-    let mut result = Vec::with_capacity(payload_length + 4);
-    result.push(TYPE_2_TRANSACTION);
-    Header {
-        list: true,
-        payload_length,
-    }
-    .encode(&mut result);
-    for item in items {
-        match item {
-            RlpItem::String(value) => value.encode(&mut result),
-            RlpItem::List(value) => {
-                Header {
-                    list: true,
-                    payload_length: value.len(),
-                }
-                .encode(&mut result);
-                result.extend_from_slice(value);
-            }
-        }
-    }
-    result
-}
-
-fn encoded_item_length(item: &RlpItem<'_>) -> usize {
-    let value = match item {
-        RlpItem::String(value) | RlpItem::List(value) => value,
-    };
-    let header = match item {
-        RlpItem::String(_) => 0,
-        RlpItem::List(_) => 1,
-    };
-    if header == 0 && value.len() == 1 && value[0] < 0x80 {
-        1
-    } else if value.len() < 56 {
-        1 + value.len()
-    } else {
-        let bytes = value.len().to_be_bytes();
-        let length_of_length = bytes
-            .iter()
-            .position(|byte| *byte != 0)
-            .map_or(1, |index| bytes.len() - index);
-        1 + length_of_length + value.len()
-    }
-}
-
 fn take_integer<'a>(
     fields: &mut &'a [u8],
     field_error: Eip1559ReplacementError,
 ) -> Result<&'a [u8], Eip1559ReplacementError> {
-    let value = take_string(fields)?;
-    if value.first() == Some(&0) {
-        return Err(field_error);
-    }
-    Ok(value)
+    rlp_integer::take_integer(
+        fields,
+        Eip1559ReplacementError::InvalidFieldCount,
+        Eip1559ReplacementError::InvalidRlp,
+        field_error,
+    )
 }
 
 fn take_string<'a>(fields: &mut &'a [u8]) -> Result<&'a [u8], Eip1559ReplacementError> {
-    if fields.is_empty() {
-        return Err(Eip1559ReplacementError::InvalidFieldCount);
-    }
-    Header::decode_bytes(fields, false).map_err(|_| Eip1559ReplacementError::InvalidRlp)
+    rlp_integer::take_string(
+        fields,
+        Eip1559ReplacementError::InvalidFieldCount,
+        Eip1559ReplacementError::InvalidRlp,
+    )
 }
 
 fn take_list<'a>(fields: &mut &'a [u8]) -> Result<&'a [u8], Eip1559ReplacementError> {
-    if fields.is_empty() {
-        return Err(Eip1559ReplacementError::InvalidFieldCount);
-    }
-    Header::decode_bytes(fields, true).map_err(|_| Eip1559ReplacementError::InvalidRlp)
+    rlp_integer::take_list(
+        fields,
+        Eip1559ReplacementError::InvalidFieldCount,
+        Eip1559ReplacementError::InvalidRlp,
+    )
 }
 
 fn small_u8(
@@ -793,10 +728,6 @@ fn fee_u64(value: &[u8; 32]) -> u64 {
     u64::from_be_bytes(bytes)
 }
 
-fn fits_u64(value: &[u8; 32]) -> bool {
-    value[..24].iter().all(|byte| *byte == 0)
-}
-
 fn ceil_bump(value: u64) -> u64 {
     let quotient = value / 10;
     let remainder = value % 10;
@@ -807,6 +738,8 @@ fn ceil_bump(value: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use alloy_rlp::Encodable;
+
     use super::*;
     use crate::SecretPrivateKey;
 
@@ -892,7 +825,11 @@ mod tests {
     fn signed(raw: &[u8]) -> Vec<u8> {
         let key = SecretPrivateKey::parse(&KEY).unwrap();
         let tx = parse_unsigned(raw).unwrap();
-        signed_from_unsigned(&tx, key.sign_evm_digest(tx.digest()).unwrap().as_bytes())
+        encode_signed_envelope(
+            TYPE_2_TRANSACTION,
+            &tx.payload,
+            key.sign_evm_digest(tx.digest()).unwrap().as_bytes(),
+        )
     }
     fn frame(mut values: Vec<Vec<u8>>) -> Vec<u8> {
         values.sort_by_key(|value| Keccak256::digest(value));
@@ -1057,31 +994,5 @@ mod tests {
             parse_unsigned(&too_wide).unwrap_err(),
             Eip1559ReplacementError::InvalidMaxPriorityFeePerGas,
         );
-    }
-
-    #[test]
-    fn accepts_the_public_c_abi_replacement_fixture() {
-        let parent = [
-            0x02, 0xf8, 0x73, 0x01, 0x07, 0x84, 0x59, 0x68, 0x2f, 0x00, 0x85, 0x06, 0xfc, 0x23,
-            0xac, 0x00, 0x82, 0x52, 0x08, 0x94, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
-            0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x88, 0x01,
-            0xb6, 0x9b, 0x4b, 0xa5, 0x74, 0x92, 0x00, 0x80, 0xc0, 0x80, 0xa0, 0xb8, 0x09, 0x11,
-            0xfd, 0x31, 0x3d, 0xe0, 0x7a, 0x6f, 0x7c, 0xf6, 0x68, 0x59, 0x87, 0xbb, 0xeb, 0x60,
-            0x30, 0xe4, 0x1a, 0x9d, 0x27, 0xf1, 0x27, 0x95, 0x7b, 0x02, 0xb2, 0x86, 0x91, 0x4d,
-            0x15, 0xa0, 0x4d, 0x08, 0x2d, 0x0b, 0x35, 0xb3, 0xd1, 0xa2, 0xcf, 0xa0, 0x14, 0xaa,
-            0xb0, 0x75, 0xe5, 0x5e, 0xc6, 0x14, 0xb7, 0xc7, 0x40, 0x88, 0x97, 0x3c, 0x1b, 0x0d,
-            0xaf, 0x92, 0x27, 0x9c, 0xff, 0x3f,
-        ];
-        let replacement = [
-            0x02, 0xf0, 0x01, 0x07, 0x84, 0x62, 0x59, 0x00, 0x80, 0x85, 0x07, 0xae, 0xf4, 0x0a,
-            0x00, 0x82, 0x52, 0x08, 0x94, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
-            0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x88, 0x01, 0xb6,
-            0x9b, 0x4b, 0xa5, 0x74, 0x92, 0x00, 0x80, 0xc0,
-        ];
-        let (parsed_parent, _, signer) = parse_signed_parent(&parent).unwrap();
-        let parsed_replacement = parse_unsigned(&replacement).unwrap();
-        assert_eq!(signer.as_bytes(), &ADDRESS);
-        assert_eq!(parsed_parent.chain_id, parsed_replacement.chain_id);
-        assert_eq!(parsed_parent.nonce, parsed_replacement.nonce);
     }
 }

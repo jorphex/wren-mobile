@@ -2,10 +2,10 @@
 
 use std::{error::Error, fmt};
 
-use alloy_rlp::{Encodable, Header};
+use alloy_rlp::Header;
 use sha3::{Digest, Keccak256};
 
-use crate::rlp_integer::{bounded_u64, encode_uint256, is_zero, u64_word, uint256};
+use crate::rlp_integer::{self, bounded_u64, encode_signed_envelope, is_zero, u64_word, uint256};
 use crate::{EvmAddress, recover_evm_address};
 
 pub const MAX_ERC20_TRANSFER_UNSIGNED_LENGTH: usize = 1_024;
@@ -255,20 +255,7 @@ pub fn finalize_erc20_transfer(
     if recovered_signer != admission.selected_signer {
         return Err(Erc20TransferError::SignerMismatch);
     }
-    let mut signature_fields = Vec::with_capacity(67);
-    signature[64].encode(&mut signature_fields);
-    encode_uint256(&signature[..32], &mut signature_fields);
-    encode_uint256(&signature[32..64], &mut signature_fields);
-    let payload_length = analysis.unsigned_payload.len() + signature_fields.len();
-    let mut raw_transaction = Vec::with_capacity(payload_length + 4);
-    raw_transaction.push(TYPE_2);
-    Header {
-        list: true,
-        payload_length,
-    }
-    .encode(&mut raw_transaction);
-    raw_transaction.extend_from_slice(&analysis.unsigned_payload);
-    raw_transaction.extend_from_slice(&signature_fields);
+    let raw_transaction = encode_signed_envelope(TYPE_2, &analysis.unsigned_payload, signature);
     if raw_transaction.len() > MAX_ERC20_TRANSFER_SIGNED_LENGTH {
         return Err(Erc20TransferError::InputTooLong);
     }
@@ -318,27 +305,31 @@ fn take_integer<'a>(
     fields: &mut &'a [u8],
     error: Erc20TransferError,
 ) -> Result<&'a [u8], Erc20TransferError> {
-    let value = take_string(fields)?;
-    if value.first() == Some(&0) {
-        Err(error)
-    } else {
-        Ok(value)
-    }
+    rlp_integer::take_integer(
+        fields,
+        Erc20TransferError::InvalidFieldCount,
+        Erc20TransferError::InvalidRlp,
+        error,
+    )
 }
 fn take_string<'a>(fields: &mut &'a [u8]) -> Result<&'a [u8], Erc20TransferError> {
-    if fields.is_empty() {
-        return Err(Erc20TransferError::InvalidFieldCount);
-    }
-    Header::decode_bytes(fields, false).map_err(|_| Erc20TransferError::InvalidRlp)
+    rlp_integer::take_string(
+        fields,
+        Erc20TransferError::InvalidFieldCount,
+        Erc20TransferError::InvalidRlp,
+    )
 }
 fn take_list<'a>(fields: &mut &'a [u8]) -> Result<&'a [u8], Erc20TransferError> {
-    if fields.is_empty() {
-        return Err(Erc20TransferError::InvalidFieldCount);
-    }
-    Header::decode_bytes(fields, true).map_err(|_| Erc20TransferError::InvalidRlp)
+    rlp_integer::take_list(
+        fields,
+        Erc20TransferError::InvalidFieldCount,
+        Erc20TransferError::InvalidRlp,
+    )
 }
 #[cfg(test)]
 mod tests {
+    use alloy_rlp::Encodable;
+
     use super::*;
     use crate::SecretPrivateKey;
     fn field(value: &[u8]) -> Vec<u8> {

@@ -1,5 +1,7 @@
 import type { SQLiteDatabase } from "expo-sqlite";
 
+import { createListenerSet } from "../../domain/listenerSet";
+
 import {
   revalidateTransactionNotificationPreference,
   revalidateTransactionNotificationSetting,
@@ -33,7 +35,7 @@ export interface TerminalTransactionNotificationReservation {
 
 const OPERATION_ID = /^txop:[0-9a-f]{32}$/;
 const HASH = /^0x[0-9a-f]{64}$/;
-const listeners = new Set<() => void>();
+const listeners = createListenerSet();
 
 function fail(): never {
   throw new Error("Transaction notification preference is corrupt");
@@ -43,19 +45,12 @@ function fail(): never {
 export function subscribeToTransactionNotificationPreference(
   listener: () => void,
 ): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+  return listeners.subscribe(listener);
 }
 
 /** For one larger caller-owned transaction that has already committed. */
 export function notifyTransactionNotificationPreferenceChanged(): void {
-  for (const listener of listeners) {
-    try {
-      listener();
-    } catch {
-      // One consumer cannot block another local preference refresh.
-    }
-  }
+  listeners.notify();
 }
 
 function revalidateReservation(

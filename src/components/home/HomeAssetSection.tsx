@@ -13,7 +13,7 @@ import {
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../design/wren";
 import {
   AssetBalanceRow,
-  type AssetBalanceQuote,
+  assetBalanceQuoteFromPresentation,
 } from "../assets/AssetBalanceRow";
 import { WrenLedgerSection } from "../WrenLedger";
 
@@ -140,7 +140,7 @@ export function HomeAssetSection({
               native
               network={networkName}
               onPress={onOpenNative}
-              quote={homeAssetQuote(
+              quote={assetBalanceQuoteFromPresentation(
                 nativePrice,
                 requestedPriceAssetIds.has(item.assetId),
               )}
@@ -171,7 +171,7 @@ export function HomeAssetSection({
             onPress={() =>
               onOpenToken(definition.contractAddress, definition.chainId)
             }
-            quote={homeAssetQuote(
+            quote={assetBalanceQuoteFromPresentation(
               tokenPrices.get(definition.assetId),
               requestedPriceAssetIds.has(item.assetId),
             )}
@@ -207,35 +207,6 @@ export function HomeAssetContinuation({
   );
 }
 
-function homeAssetQuote(
-  presentation: ReturnType<typeof createAssetPricePresentation> | undefined,
-  loading: boolean,
-): AssetBalanceQuote {
-  if (!presentation) {
-    return Object.freeze({
-      unitPrice: loading ? "$ …" : "$ —",
-      changePercent: loading ? "…" : "—%",
-      positionValue: loading ? "$ …" : "$ —",
-      changeTone: "neutral",
-      accessibilityLabel: loading ? "Price loading" : "Price unavailable",
-    });
-  }
-  const changeTone =
-    presentation.changeBasisPoints === null ||
-    presentation.changeBasisPoints === 0n
-      ? "neutral"
-      : presentation.changeBasisPoints > 0n
-        ? "positive"
-        : "negative";
-  return Object.freeze({
-    unitPrice: presentation.unitPrice,
-    changePercent: presentation.changePercent,
-    positionValue: presentation.holdingValue,
-    changeTone,
-    accessibilityLabel: `${presentation.unitPrice} unit price, ${presentation.changePercent} over 24 hours, ${presentation.holdingValue} holding value`,
-  });
-}
-
 const styles = StyleSheet.create({
   continuation: {
     alignItems: "center",
@@ -244,10 +215,6 @@ const styles = StyleSheet.create({
     minHeight: 52,
     paddingHorizontal: wrenSpace[3],
     paddingVertical: wrenSpace[2],
-  },
-  continuationAction: {
-    ...wrenTextStyles.small,
-    color: wrenColors.gold,
   },
   continuationLabel: {
     ...wrenTextStyles.small,

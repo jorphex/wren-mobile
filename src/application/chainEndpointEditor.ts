@@ -6,6 +6,19 @@ import {
 
 export const MAX_CHAIN_ENDPOINTS = 5;
 
+export type ChainEndpointValidationCode =
+  "invalid-count" | "no-enabled-endpoint" | "duplicate-url";
+
+export class ChainEndpointValidationError extends Error {
+  constructor(
+    readonly code: ChainEndpointValidationCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ChainEndpointValidationError";
+  }
+}
+
 export function nextRpcEndpointId(
   endpoints: readonly EvmRpcEndpoint[],
 ): string {
@@ -22,15 +35,26 @@ export function buildEndpointEditedChain(
   endpoints: readonly EvmRpcEndpoint[],
 ): EvmChainConfig {
   if (endpoints.length < 1 || endpoints.length > MAX_CHAIN_ENDPOINTS) {
-    throw new Error("A network needs between one and five RPC endpoints");
+    throw new ChainEndpointValidationError(
+      "invalid-count",
+      "A network needs between one and five RPC endpoints",
+    );
   }
   if (!endpoints.some(({ enabled }) => enabled)) {
-    throw new Error("At least one RPC endpoint must remain enabled");
+    throw new ChainEndpointValidationError(
+      "no-enabled-endpoint",
+      "At least one RPC endpoint must remain enabled",
+    );
   }
   const urls = new Set<string>();
   for (const endpoint of endpoints) {
     const key = endpoint.url.toLowerCase();
-    if (urls.has(key)) throw new Error("RPC endpoint URLs must be unique");
+    if (urls.has(key)) {
+      throw new ChainEndpointValidationError(
+        "duplicate-url",
+        "RPC endpoint URLs must be unique",
+      );
+    }
     urls.add(key);
   }
   return createEvmChain({

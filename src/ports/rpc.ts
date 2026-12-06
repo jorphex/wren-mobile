@@ -97,6 +97,3 @@ export interface RpcPort {
    */
   request(method: string, params?: unknown): Promise<unknown>;
 }
-
-export type RpcEndpointConfig = RpcEndpoint;
-export type RpcHealth = RpcEndpointHealth;

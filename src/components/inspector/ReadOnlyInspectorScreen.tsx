@@ -226,7 +226,7 @@ export function ReadOnlyInspectorScreen({
             <WrenSelectionOption
               compact
               key={candidate}
-              label={modeLabel(candidate)}
+              label={MODE_LABELS[candidate]}
               onPress={() => {
                 cancel();
                 setMode(candidate);
@@ -599,18 +599,12 @@ function Fact({
   );
 }
 
-function modeLabel(mode: InspectorMode): string {
-  switch (mode) {
-    case "transaction":
-      return "Transaction";
-    case "calldata":
-      return "Calldata";
-    case "typed-data":
-      return "Typed data";
-    case "json-rpc":
-      return "JSON-RPC";
-  }
-}
+const MODE_LABELS: Readonly<Record<InspectorMode, string>> = {
+  transaction: "Transaction",
+  calldata: "Calldata",
+  "typed-data": "Typed data",
+  "json-rpc": "JSON-RPC",
+};
 
 const styles = StyleSheet.create({
   modeRow: {

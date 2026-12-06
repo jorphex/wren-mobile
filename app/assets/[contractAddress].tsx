@@ -660,10 +660,6 @@ const styles = StyleSheet.create({
     position: "absolute",
     width: 1,
   },
-  note: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textMuted,
-  },
   errorInline: {
     ...wrenTextStyles.small,
     color: wrenColors.danger,

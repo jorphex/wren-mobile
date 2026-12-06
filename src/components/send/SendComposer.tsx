@@ -661,7 +661,7 @@ export function SendAddressScanner({
   );
 }
 
-export function SendNetworkIdentity({
+function SendNetworkIdentity({
   chainId,
   name,
   symbol,
@@ -747,17 +747,6 @@ const styles = StyleSheet.create({
     color: wrenColors.textPrimary,
     marginTop: wrenSpace[1],
   },
-  field: { gap: wrenSpace[2] },
-  /* Shared section-label recipe, identical to WrenLedger section titles. */
-  fieldLabel: {
-    color: wrenColors.textMuted,
-    fontFamily: wrenFonts.uiSemibold,
-    fontSize: 12,
-    letterSpacing: 1.4,
-    lineHeight: 16,
-    textTransform: "uppercase",
-  },
-  formSection: { gap: wrenSpace[2] },
   hint: {
     ...wrenTextStyles.small,
     color: wrenColors.textTertiary,
@@ -891,15 +880,6 @@ const styles = StyleSheet.create({
     ...wrenTextStyles.caption,
     color: wrenColors.textPrimary,
     fontFamily: wrenFonts.monoRegular,
-  },
-  authorityLabel: {
-    ...wrenTextStyles.caption,
-    color: wrenColors.textMuted,
-  },
-  modalBody: {
-    ...wrenTextStyles.small,
-    color: wrenColors.textTertiary,
-    marginTop: wrenSpace[2],
   },
   contactList: {
     paddingHorizontal: wrenSpace[3],

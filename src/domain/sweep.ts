@@ -1,6 +1,7 @@
 import { getAddress, keccak256, toUtf8Bytes } from "ethers";
 
 import { canonicalizeEip155ChainId, type Eip155ChainId } from "./chain";
+import { captureExactRecord, deepFreeze } from "./exactRecord";
 
 export const SWEEP_SCHEMA_VERSION = 1 as const;
 /** Native WalletCall review and receipt persistence currently support four calls. */
@@ -190,33 +191,7 @@ function exactRecord(
   keys: readonly string[],
   code: SweepFailureCode,
 ): ExactRecord {
-  try {
-    if (
-      !candidate ||
-      typeof candidate !== "object" ||
-      Array.isArray(candidate)
-    ) {
-      fail(code);
-    }
-    const prototype = Object.getPrototypeOf(candidate);
-    const ownKeys = Reflect.ownKeys(candidate);
-    if (
-      (prototype !== Object.prototype && prototype !== null) ||
-      ownKeys.length !== keys.length ||
-      ownKeys.some((key) => typeof key !== "string" || !keys.includes(key))
-    ) {
-      fail(code);
-    }
-    const result = Object.create(null) as ExactRecord;
-    for (const key of keys) {
-      const descriptor = Object.getOwnPropertyDescriptor(candidate, key);
-      if (!descriptor?.enumerable || !("value" in descriptor)) fail(code);
-      result[key] = descriptor.value;
-    }
-    return result;
-  } catch {
-    fail(code);
-  }
+  return captureExactRecord(candidate, keys, () => fail(code));
 }
 
 function exactArray(
@@ -329,16 +304,6 @@ function evidenceTimes(
     observedAtMs: observedCandidate as number,
     expiresAtMs: expiresCandidate as number,
   });
-}
-
-function deepFreeze<T>(value: T): T {
-  if (value && typeof value === "object" && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    for (const child of Object.values(value as Record<string, unknown>)) {
-      deepFreeze(child);
-    }
-  }
-  return value;
 }
 
 function fingerprint(parts: readonly string[]): `0x${string}` {

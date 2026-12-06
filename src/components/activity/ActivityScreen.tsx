@@ -673,7 +673,6 @@ const styles = StyleSheet.create({
     color: wrenColors.textTertiary,
     maxWidth: 360,
   },
-  pressed: { opacity: 0.62 },
   clearFooter: {
     paddingHorizontal: wrenSpace[3],
     paddingTop: wrenSpace[2],

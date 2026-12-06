@@ -37,30 +37,21 @@ const ARTWORK_SOURCES: Readonly<
   weth: require("../../../assets/tokens/ethereum-mainnet/weth.png") as number,
 });
 
-export const assetChainColorFor = (chainId: string) => {
-  switch (chainId) {
-    case "eip155:1":
-      return wrenColors.chainEthereum;
-    case "eip155:10":
-      return wrenColors.chainOptimism;
-    case "eip155:100":
-      return wrenColors.chainGnosis;
-    case "eip155:137":
-      return wrenColors.chainPolygon;
-    case "eip155:8453":
-      return wrenColors.chainBase;
-    case "eip155:42161":
-      return wrenColors.chainArbitrum;
-    case "eip155:747474":
-      return wrenColors.chainKatana;
-    case "eip155:84532":
-    case "eip155:11155111":
-    case "eip155:11155420":
-      return wrenColors.chainTestnet;
-    default:
-      return wrenColors.chainCustom;
-  }
-};
+const CHAIN_COLORS: ReadonlyMap<string, string> = new Map([
+  ["eip155:1", wrenColors.chainEthereum],
+  ["eip155:10", wrenColors.chainOptimism],
+  ["eip155:100", wrenColors.chainGnosis],
+  ["eip155:137", wrenColors.chainPolygon],
+  ["eip155:8453", wrenColors.chainBase],
+  ["eip155:42161", wrenColors.chainArbitrum],
+  ["eip155:747474", wrenColors.chainKatana],
+  ["eip155:84532", wrenColors.chainTestnet],
+  ["eip155:11155111", wrenColors.chainTestnet],
+  ["eip155:11155420", wrenColors.chainTestnet],
+]);
+
+export const assetChainColorFor = (chainId: string) =>
+  CHAIN_COLORS.get(chainId) ?? wrenColors.chainCustom;
 
 export function AssetMark({
   chainColor,

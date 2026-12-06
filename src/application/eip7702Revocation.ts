@@ -221,7 +221,7 @@ function now(clock: () => number): number {
  * account code is cleared. Authorization processing is independently enforced
  * by the type-4 parser and post-receipt code-clearance check.
  */
-export async function buildAdmittedEip7702RevocationPreflight(
+async function buildAdmittedEip7702RevocationPreflight(
   database: SQLiteDatabase,
   rpc: RpcPort,
   options: Readonly<{
@@ -508,7 +508,7 @@ async function revalidateSignedEvidence(
   }
 }
 
-export async function executeAdmittedEip7702Revocation(
+async function executeAdmittedEip7702Revocation(
   database: SQLiteDatabase,
   rpc: RpcPort,
   native: Eip7702RevocationNativePort,

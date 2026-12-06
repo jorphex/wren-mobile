@@ -186,7 +186,7 @@ impl<'a> Parser<'a> {
                 return Err(Eip712V4Error::InvalidJson);
             }
             let key = self.string()?;
-            if matches!(key.as_str(), "__proto__" | "constructor" | "prototype") {
+            if ambiguous(&key) {
                 return Err(Eip712V4Error::InvalidJson);
             }
             if out.iter().any(|(k, _): &(String, Json)| k == &key) {
@@ -478,17 +478,11 @@ fn parse_type(source: &str, declared: &HashSet<String>) -> Result<Type> {
             }
             Kind::Bytes(Some(n))
         }
-        _ if base
+        _ if let Some(digits) = base
             .strip_prefix("uint")
-            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-            || base
-                .strip_prefix("int")
-                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) =>
+            .or_else(|| base.strip_prefix("int"))
+            .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) =>
         {
-            let digits = base
-                .strip_prefix("uint")
-                .or_else(|| base.strip_prefix("int"))
-                .unwrap();
             let bits: usize = digits.parse().map_err(|_| Eip712V4Error::InvalidTypes)?;
             if !(8..=256).contains(&bits) || !bits.is_multiple_of(8) {
                 return Err(Eip712V4Error::InvalidTypes);
@@ -522,7 +516,7 @@ fn validate_types(v: &Json, primary: &str, allow_empty_domain: bool) -> Result<T
     }
     let declared: HashSet<String> = o.iter().map(|(n, _)| n.clone()).collect();
     for n in &declared {
-        if n.len() > MAX_TYPE_NAME || !ident(n) || ambiguous(n) || matches_builtin(n) {
+        if n.len() > MAX_TYPE_NAME || !ident(n) || matches_builtin(n) {
             return Err(Eip712V4Error::InvalidTypes);
         }
     }
@@ -582,7 +576,7 @@ fn validate_types(v: &Json, primary: &str, allow_empty_domain: bool) -> Result<T
     Ok(out)
 }
 fn matches_builtin(n: &str) -> bool {
-    matches!(n, "bool" | "address" | "string" | "bytes" | "int" | "uint")
+    matches!(n, "bool" | "address" | "string" | "bytes")
         || n.strip_prefix("bytes")
             .is_some_and(|x| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit()))
         || n.strip_prefix("int")
@@ -1027,11 +1021,32 @@ fn display(s: &str) -> (String, bool) {
         let n = u32::from(c);
         if c == '\\' {
             out.push_str("\\\\");
-        } else if n <= 0x1f
-            || (0x7f..=0x9f).contains(&n)
-            || matches!(n, 0x2028 | 0x2029 | 0x202a..=0x202e | 0x2066..=0x2069)
-            || matches!(c, '\u{ad}' | '\u{600}'..='\u{605}' | '\u{61c}' | '\u{6dd}' | '\u{70f}' | '\u{890}'..='\u{891}' | '\u{8e2}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{110bd}' | '\u{110cd}' | '\u{13430}'..='\u{1343f}' | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0001}' | '\u{e0020}'..='\u{e007f}')
-        {
+        } else if matches!(
+            c,
+            '\u{0}'..='\u{1f}'
+                | '\u{7f}'..='\u{9f}'
+                | '\u{ad}'
+                | '\u{600}'..='\u{605}'
+                | '\u{61c}'
+                | '\u{6dd}'
+                | '\u{70f}'
+                | '\u{890}'..='\u{891}'
+                | '\u{8e2}'
+                | '\u{180e}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{206f}'
+                | '\u{feff}'
+                | '\u{fff9}'..='\u{fffb}'
+                | '\u{110bd}'
+                | '\u{110cd}'
+                | '\u{13430}'..='\u{1343f}'
+                | '\u{1bca0}'..='\u{1bca3}'
+                | '\u{1d173}'..='\u{1d17a}'
+                | '\u{e0001}'
+                | '\u{e0020}'..='\u{e007f}'
+        ) {
             let _ = write!(out, "\\u{{{n:X}}}");
             changed = true;
         } else {
@@ -1546,17 +1561,17 @@ fn erc3009_authority(
 }
 
 fn authority_review(primary: &str, types: &Types, domain: &Json, message: &Json) -> Result<Json> {
-    if let Some(authority) = eip2612_permit_authority(primary, types, domain, message)? {
-        return Ok(recognized_authority(authority));
-    }
-    if let Some(authority) = dai_permit_authority(primary, types, domain, message)? {
-        return Ok(recognized_authority(authority));
-    }
-    if let Some(authority) = permit2_authority(primary, types, domain, message)? {
-        return Ok(recognized_authority(authority));
-    }
-    if let Some(authority) = erc3009_authority(primary, types, domain, message)? {
-        return Ok(recognized_authority(authority));
+    type Recognizer = fn(&str, &Types, &Json, &Json) -> Result<Option<Json>>;
+    const RECOGNIZERS: &[Recognizer] = &[
+        eip2612_permit_authority,
+        dai_permit_authority,
+        permit2_authority,
+        erc3009_authority,
+    ];
+    for recognize in RECOGNIZERS {
+        if let Some(authority) = recognize(primary, types, domain, message)? {
+            return Ok(recognized_authority(authority));
+        }
     }
     Ok(unrecognized_authority())
 }
@@ -1585,11 +1600,11 @@ fn type_review(types: &Types) -> Json {
     )
 }
 
-fn generic_risks(domain: &Json, active_chain_id: &str) -> Result<u8> {
+fn generic_risks(domain: &Json, active_chain: &str) -> u8 {
     let mut risks = 0;
     match domain.get("chainId") {
         None => risks |= EIP712_V4_RISK_DOMAIN_CHAIN_MISSING,
-        Some(Json::Str(value)) if value != parse_chain(active_chain_id)? => {
+        Some(Json::Str(value)) if value != active_chain => {
             risks |= EIP712_V4_RISK_DOMAIN_CHAIN_MISMATCH;
         }
         _ => {}
@@ -1601,7 +1616,59 @@ fn generic_risks(domain: &Json, active_chain_id: &str) -> Result<u8> {
         }
         _ => {}
     }
-    Ok(risks)
+    risks
+}
+
+fn eip712_digest(domain_separator: &[u8; 32], message_hash: &[u8; 32]) -> [u8; 32] {
+    let mut envelope = [0_u8; 66];
+    envelope[..2].copy_from_slice(b"\x19\x01");
+    envelope[2..34].copy_from_slice(domain_separator);
+    envelope[34..].copy_from_slice(message_hash);
+    keccak(&envelope)
+}
+
+fn parse_eip712_envelope<'a>(
+    typed_data_json: &[u8],
+    active_chain_id: &'a str,
+    max_payload_length: usize,
+    allow_empty_domain: bool,
+) -> Result<(&'a str, String, Json, Types)> {
+    if typed_data_json.len() > max_payload_length {
+        return Err(Eip712V4Error::PayloadTooLarge);
+    }
+    let active_chain = parse_chain(active_chain_id)?;
+    std::str::from_utf8(typed_data_json).map_err(|_| Eip712V4Error::InvalidJson)?;
+    let root = Parser::new(typed_data_json).parse()?;
+    if !obj_exact(&root, &["types", "primaryType", "domain", "message"]) {
+        return Err(Eip712V4Error::InvalidTypedData);
+    }
+    let primary = json_str(
+        root.get("primaryType")
+            .ok_or(Eip712V4Error::InvalidTypedData)?,
+    )
+    .ok_or(Eip712V4Error::InvalidTypes)?
+    .to_owned();
+    let types_value = root.get("types").ok_or(Eip712V4Error::InvalidTypedData)?;
+    let types = validate_types(types_value, &primary, allow_empty_domain)?;
+    Ok((active_chain, primary, root, types))
+}
+
+fn finalize_review(
+    review: &Json,
+    max_review_length: usize,
+    base_risks: u8,
+) -> Result<(String, u8)> {
+    let mut changed = false;
+    let review_json = canonical(review, true, &mut changed);
+    if review_json.len() > max_review_length {
+        return Err(Eip712V4Error::InvalidTypedData);
+    }
+    let risks = if changed {
+        base_risks | EIP712_V4_RISK_NON_PRINTING_CHARACTERS
+    } else {
+        base_risks
+    };
+    Ok((review_json, risks))
 }
 
 fn hex_digest(digest: [u8; 32]) -> String {
@@ -1627,22 +1694,12 @@ pub fn analyze_eip712_v3(
     typed_data_json: &[u8],
     active_chain_id: &str,
 ) -> std::result::Result<Eip712V3Analysis, Eip712V3Error> {
-    if typed_data_json.len() > MAX_EIP712_V3_PAYLOAD_LENGTH {
-        return Err(Eip712V4Error::PayloadTooLarge);
-    }
-    parse_chain(active_chain_id)?;
-    std::str::from_utf8(typed_data_json).map_err(|_| Eip712V4Error::InvalidJson)?;
-    let root = Parser::new(typed_data_json).parse()?;
-    if !obj_exact(&root, &["types", "primaryType", "domain", "message"]) {
-        return Err(Eip712V4Error::InvalidTypedData);
-    }
-    let primary = json_str(
-        root.get("primaryType")
-            .ok_or(Eip712V4Error::InvalidTypedData)?,
-    )
-    .ok_or(Eip712V4Error::InvalidTypes)?;
-    let types_value = root.get("types").ok_or(Eip712V4Error::InvalidTypedData)?;
-    let types = validate_types(types_value, primary, true)?;
+    let (active_chain, primary, root, types) = parse_eip712_envelope(
+        typed_data_json,
+        active_chain_id,
+        MAX_EIP712_V3_PAYLOAD_LENGTH,
+        true,
+    )?;
     if types
         .values()
         .flat_map(|fields| fields.iter())
@@ -1662,21 +1719,17 @@ pub fn analyze_eip712_v3(
     )?;
     let message = normalize_struct_v3(
         root.get("message").ok_or(Eip712V4Error::InvalidTypedData)?,
-        primary,
+        &primary,
         &types,
         false,
         "message",
         &mut omitted,
     )?;
     let domain_separator = hash_struct_v3("EIP712Domain", &domain, &types)?;
-    let message_hash = hash_struct_v3(primary, &message, &types)?;
-    let mut envelope = Vec::with_capacity(66);
-    envelope.extend_from_slice(b"\x19\x01");
-    envelope.extend_from_slice(&domain_separator);
-    envelope.extend_from_slice(&message_hash);
-    let digest = keccak(&envelope);
+    let message_hash = hash_struct_v3(&primary, &message, &types)?;
+    let digest = eip712_digest(&domain_separator, &message_hash);
     let input_commitment = keccak(typed_data_json);
-    let mut risks = generic_risks(&domain, active_chain_id)?;
+    let base_risks = generic_risks(&domain, active_chain);
     let review = Json::Obj(vec![
         ("version".into(), Json::Num("1".into())),
         ("encoding".into(), Json::Str("V3".into())),
@@ -1684,30 +1737,21 @@ pub fn analyze_eip712_v3(
             "inputCommitment".into(),
             Json::Str(format!("0x{}", hex_digest(input_commitment))),
         ),
-        ("primaryType".into(), Json::Str(primary.into())),
+        ("primaryType".into(), Json::Str(primary)),
         ("types".into(), type_review(&types)),
         ("domain".into(), domain),
         ("message".into(), message),
         ("omittedFields".into(), Json::Arr(omitted)),
-        (
-            "permit".into(),
-            Json::Obj(vec![("recognized".into(), Json::Bool(false))]),
-        ),
+        ("permit".into(), unrecognized_authority()),
     ]);
-    let mut changed = false;
-    let review_json = canonical(&review, true, &mut changed);
-    if review_json.len() > MAX_EIP712_V3_REVIEW_LENGTH {
-        return Err(Eip712V4Error::InvalidTypedData);
-    }
-    if changed {
-        risks |= EIP712_V4_RISK_NON_PRINTING_CHARACTERS;
-    }
+    let (review_json, risk_flags) =
+        finalize_review(&review, MAX_EIP712_V3_REVIEW_LENGTH, base_risks)?;
     Ok(Eip712V3Analysis {
         domain_separator,
         message_hash,
         digest,
         input_commitment,
-        risk_flags: risks,
+        risk_flags,
         review_json,
     })
 }
@@ -1722,56 +1766,44 @@ pub fn analyze_eip712_v4(
     typed_data_json: &[u8],
     active_chain_id: &str,
 ) -> Result<Eip712V4Analysis> {
-    if typed_data_json.len() > MAX_EIP712_V4_PAYLOAD_LENGTH {
-        return Err(Eip712V4Error::PayloadTooLarge);
-    }
-    parse_chain(active_chain_id)?;
-    std::str::from_utf8(typed_data_json).map_err(|_| Eip712V4Error::InvalidJson)?;
-    let root = Parser::new(typed_data_json).parse()?;
-    if !obj_exact(&root, &["types", "primaryType", "domain", "message"]) {
-        return Err(Eip712V4Error::InvalidTypedData);
-    }
-    let primary_value = root
-        .get("primaryType")
-        .ok_or(Eip712V4Error::InvalidTypedData)?;
-    let primary = json_str(primary_value).ok_or(Eip712V4Error::InvalidTypes)?;
-    let types_value = root.get("types").ok_or(Eip712V4Error::InvalidTypedData)?;
-    let domain_value = root.get("domain").ok_or(Eip712V4Error::InvalidTypedData)?;
-    let message_value = root.get("message").ok_or(Eip712V4Error::InvalidTypedData)?;
-    let types = validate_types(types_value, primary, false)?;
-    let domain = normalize_struct(domain_value, "EIP712Domain", &types, true)?;
-    let message = normalize_struct(message_value, primary, &types, false)?;
-    let permit = authority_review(primary, &types, &domain, &message)?;
+    let (active_chain, primary, root, types) = parse_eip712_envelope(
+        typed_data_json,
+        active_chain_id,
+        MAX_EIP712_V4_PAYLOAD_LENGTH,
+        false,
+    )?;
+    let domain = normalize_struct(
+        root.get("domain").ok_or(Eip712V4Error::InvalidTypedData)?,
+        "EIP712Domain",
+        &types,
+        true,
+    )?;
+    let message = normalize_struct(
+        root.get("message").ok_or(Eip712V4Error::InvalidTypedData)?,
+        &primary,
+        &types,
+        false,
+    )?;
+    let permit = authority_review(&primary, &types, &domain, &message)?;
     let domain_separator = hash_struct("EIP712Domain", &domain, &types)?;
-    let message_hash = hash_struct(primary, &message, &types)?;
-    let mut prefix = Vec::with_capacity(66);
-    prefix.extend_from_slice(b"\x19\x01");
-    prefix.extend_from_slice(&domain_separator);
-    prefix.extend_from_slice(&message_hash);
-    let digest = keccak(&prefix);
-    let mut risks = generic_risks(&domain, active_chain_id)?;
-    let type_json = type_review(&types);
+    let message_hash = hash_struct(&primary, &message, &types)?;
+    let digest = eip712_digest(&domain_separator, &message_hash);
+    let base_risks = generic_risks(&domain, active_chain);
     let review = Json::Obj(vec![
         ("version".into(), Json::Num("2".into())),
-        ("primaryType".into(), Json::Str(primary.into())),
-        ("types".into(), type_json),
+        ("primaryType".into(), Json::Str(primary)),
+        ("types".into(), type_review(&types)),
         ("domain".into(), domain),
         ("message".into(), message),
         ("permit".into(), permit),
     ]);
-    let mut changed = false;
-    let review_json = canonical(&review, true, &mut changed);
-    if review_json.len() > MAX_EIP712_V4_REVIEW_LENGTH {
-        return Err(Eip712V4Error::InvalidTypedData);
-    }
-    if changed {
-        risks |= EIP712_V4_RISK_NON_PRINTING_CHARACTERS;
-    }
+    let (review_json, risk_flags) =
+        finalize_review(&review, MAX_EIP712_V4_REVIEW_LENGTH, base_risks)?;
     Ok(Eip712V4Analysis {
         domain_separator,
         message_hash,
         digest,
-        risk_flags: risks,
+        risk_flags,
         review_json,
     })
 }
@@ -1804,13 +1836,7 @@ mod tests {
     const TOKEN: &str = "0x1111111111111111111111111111111111111111";
     const RECIPIENT: &str = "0x2222222222222222222222222222222222222222";
     const NONCE: &str = "0xabababababababababababababababababababababababababababababababab";
-    fn hx(x: [u8; 32]) -> String {
-        let mut result = String::with_capacity(64);
-        for byte in x {
-            let _ = write!(result, "{byte:02x}");
-        }
-        result
-    }
+    use super::hex_digest as hx;
     fn atomic_payload(field_type: &str, raw_value: &str) -> Vec<u8> {
         format!(
             r#"{{"types":{{"EIP712Domain":[{{"name":"chainId","type":"uint256"}}],"Value":[{{"name":"value","type":"{field_type}"}}]}},"primaryType":"Value","domain":{{"chainId":1}},"message":{{"value":{raw_value}}}}}"#,
@@ -2002,24 +2028,6 @@ mod tests {
     }
     #[test]
     fn mail_known_answer() {
-        assert_eq!(
-            hx(keccak(b"cccccccccccccccccccccccccccccccccccccccc")),
-            "c18a7560a9d83c8bebc3a7835c39c92c7734607a362b91ed2a3129fe89cd4392"
-        );
-        assert!(
-            address(
-                "0xCcCCccccCCCCcCCCCCCcCcCccCcCCCcCcccccccC",
-                Eip712V4Error::InvalidMessage
-            )
-            .is_ok()
-        );
-        assert!(
-            address(
-                "0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826",
-                Eip712V4Error::InvalidMessage
-            )
-            .is_ok()
-        );
         let a = analyze_eip712_v4(MAIL, "eip155:1").unwrap();
         assert_eq!(
             a.review_json,

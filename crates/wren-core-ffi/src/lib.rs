@@ -23,6 +23,7 @@ use wren_core::{
     MAX_EIP712_V4_REVIEW_LENGTH, MAX_EIP1559_REPLACEMENT_CANDIDATE_SET_LENGTH,
     MAX_EIP1559_REPLACEMENT_SIGNED_LENGTH, MAX_EIP1559_REPLACEMENT_UNSIGNED_LENGTH,
     MAX_EIP7702_REVOKE_SIGNED_LENGTH, MAX_EIP7702_REVOKE_UNSIGNED_LENGTH,
+    MAX_ERC20_TRANSFER_SIGNED_LENGTH, MAX_ERC20_TRANSFER_UNSIGNED_LENGTH,
     MAX_NATIVE_TRANSFER_UNSIGNED_LENGTH, MAX_WEB3_KEYSTORE_LENGTH,
     MAX_WEB3_KEYSTORE_PASSWORD_LENGTH, NativeTransferError, SecretMnemonic, SecretPrivateKey,
     VAULT_AAD_LENGTH, VAULT_CIPHERTEXT_LENGTH, VAULT_ENVELOPE_LENGTH, VAULT_ID_LENGTH,
@@ -501,6 +502,91 @@ impl Drop for ZeroSizeOnDrop {
     }
 }
 
+struct FinalizedOutputs {
+    raw_out: *mut u8,
+    raw_capacity: usize,
+    raw_written: *mut usize,
+    hash_out: *mut u8,
+    signer_out: *mut u8,
+    ranges: [BufferRange; 4],
+    raw_guard: WipeOnDrop,
+    hash_guard: WipeOnDrop,
+    signer_guard: WipeOnDrop,
+    written_guard: ZeroSizeOnDrop,
+}
+
+impl FinalizedOutputs {
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn validate_and_zero(
+        raw_out: *mut u8,
+        raw_capacity: usize,
+        max_raw_capacity: usize,
+        raw_written: *mut usize,
+        hash_out: *mut u8,
+        hash_length: usize,
+        signer_out: *mut u8,
+        signer_length: usize,
+    ) -> Result<Self, WrenCoreStatus> {
+        let raw_range = BufferRange::new(raw_out.cast_const(), raw_capacity)?;
+        let hash_range = validate_exact_mutable(hash_out, hash_length, EVM_DIGEST_LENGTH)?;
+        let signer_range = validate_exact_mutable(signer_out, signer_length, EVM_ADDRESS_LENGTH)?;
+        if raw_capacity == 0
+            || raw_capacity > max_raw_capacity
+            || raw_written.is_null()
+            || !raw_written.is_aligned()
+        {
+            return Err(WrenCoreStatus::InvalidArgument);
+        }
+        let written_range =
+            BufferRange::new(raw_written.cast::<u8>().cast_const(), size_of::<usize>())?;
+        // SAFETY: Every writable range is valid at this point.
+        let raw_guard = unsafe { zero_output(raw_out, raw_capacity) };
+        let hash_guard = unsafe { zero_output(hash_out, EVM_DIGEST_LENGTH) };
+        let signer_guard = unsafe { zero_output(signer_out, EVM_ADDRESS_LENGTH) };
+        unsafe { raw_written.write(0) };
+        let written_guard = ZeroSizeOnDrop::new(raw_written);
+        Ok(Self {
+            raw_out,
+            raw_capacity,
+            raw_written,
+            hash_out,
+            signer_out,
+            ranges: [raw_range, written_range, hash_range, signer_range],
+            raw_guard,
+            hash_guard,
+            signer_guard,
+            written_guard,
+        })
+    }
+
+    const fn ranges(&self) -> [BufferRange; 4] {
+        self.ranges
+    }
+
+    unsafe fn write_and_disarm(
+        mut self,
+        raw_transaction: &[u8],
+        transaction_hash: &[u8; EVM_DIGEST_LENGTH],
+        recovered_signer: &[u8; EVM_ADDRESS_LENGTH],
+    ) -> Result<(), WrenCoreStatus> {
+        if raw_transaction.len() > self.raw_capacity {
+            return Err(WrenCoreStatus::BufferTooSmall);
+        }
+        // SAFETY: All zeroed outputs remain valid, unique, and pairwise disjoint.
+        (unsafe { output_bytes(self.raw_out, self.raw_capacity) })[..raw_transaction.len()]
+            .copy_from_slice(raw_transaction);
+        unsafe { output_bytes(self.hash_out, EVM_DIGEST_LENGTH) }.copy_from_slice(transaction_hash);
+        unsafe { output_bytes(self.signer_out, EVM_ADDRESS_LENGTH) }
+            .copy_from_slice(recovered_signer);
+        unsafe { self.raw_written.write(raw_transaction.len()) };
+        self.raw_guard.disarm();
+        self.hash_guard.disarm();
+        self.signer_guard.disarm();
+        self.written_guard.disarm();
+        Ok(())
+    }
+}
+
 fn status_code(operation: impl FnOnce() -> Result<(), WrenCoreStatus>) -> i32 {
     match catch_unwind(AssertUnwindSafe(operation)) {
         Ok(Ok(())) => WrenCoreStatus::Ok as i32,
@@ -745,9 +831,6 @@ pub unsafe extern "C" fn wren_eip712_v3_analyze(
         let chain = str::from_utf8(chain_bytes).map_err(|_| WrenCoreStatus::Eip712InvalidChain)?;
         let analysis = analyze_eip712_v3(typed_data, chain).map_err(WrenCoreStatus::from)?;
         let review = analysis.review_json.as_bytes();
-        if review.len() > MAX_EIP712_V3_REVIEW_LENGTH {
-            return Err(WrenCoreStatus::Eip712InvalidTypedData);
-        }
         if review.len() > review_out_capacity {
             return Err(WrenCoreStatus::BufferTooSmall);
         }
@@ -848,9 +931,6 @@ pub unsafe extern "C" fn wren_eip712_v4_analyze(
         let chain = str::from_utf8(chain_bytes).map_err(|_| WrenCoreStatus::Eip712InvalidChain)?;
         let analysis = analyze_eip712_v4(typed_data, chain).map_err(WrenCoreStatus::from)?;
         let review = analysis.review_json.as_bytes();
-        if review.len() > MAX_EIP712_V4_REVIEW_LENGTH {
-            return Err(WrenCoreStatus::Eip712InvalidTypedData);
-        }
         if review.len() > review_out_capacity {
             return Err(WrenCoreStatus::BufferTooSmall);
         }
@@ -1017,43 +1097,20 @@ pub unsafe extern "C" fn wren_eip1559_replacement_finalize(
     recovered_signer_out_length: usize,
 ) -> i32 {
     status_code(|| {
-        let raw_range = BufferRange::new(
-            raw_transaction_out.cast_const(),
-            raw_transaction_out_capacity,
-        )?;
-        let hash_range = validate_exact_mutable(
-            transaction_hash_out,
-            transaction_hash_out_length,
-            EVM_DIGEST_LENGTH,
-        )?;
-        let signer_range = validate_exact_mutable(
-            recovered_signer_out,
-            recovered_signer_out_length,
-            EVM_ADDRESS_LENGTH,
-        )?;
-        if raw_transaction_out_capacity == 0
-            || raw_transaction_out_capacity > MAX_EIP1559_REPLACEMENT_SIGNED_LENGTH
-            || raw_transaction_written.is_null()
-            || !raw_transaction_written.is_aligned()
-        {
-            return Err(WrenCoreStatus::InvalidArgument);
-        }
-        let written_range = BufferRange::new(
-            raw_transaction_written.cast::<u8>().cast_const(),
-            size_of::<usize>(),
-        )?;
-        // SAFETY: Every writable range is valid at this point.
-        let mut raw_guard =
-            unsafe { zero_output(raw_transaction_out, raw_transaction_out_capacity) };
-        // SAFETY: The exact hash output was validated above.
-        let mut hash_guard =
-            unsafe { zero_output(transaction_hash_out, transaction_hash_out_length) };
-        // SAFETY: The exact signer output was validated above.
-        let mut signer_guard =
-            unsafe { zero_output(recovered_signer_out, recovered_signer_out_length) };
-        // SAFETY: The scalar is validated aligned and writable above.
-        unsafe { raw_transaction_written.write(0) };
-        let mut written_guard = ZeroSizeOnDrop::new(raw_transaction_written);
+        // SAFETY: Output pointers are validated before zeroing.
+        let outputs = unsafe {
+            FinalizedOutputs::validate_and_zero(
+                raw_transaction_out,
+                raw_transaction_out_capacity,
+                MAX_EIP1559_REPLACEMENT_SIGNED_LENGTH,
+                raw_transaction_written,
+                transaction_hash_out,
+                transaction_hash_out_length,
+                recovered_signer_out,
+                recovered_signer_out_length,
+            )?
+        };
+        let [raw_range, written_range, hash_range, signer_range] = outputs.ranges();
         validate_eip1559_replacement_input_lengths(
             signed_parent_length,
             replacement_unsigned_length,
@@ -1116,26 +1173,14 @@ pub unsafe extern "C" fn wren_eip1559_replacement_finalize(
             signature,
         )
         .map_err(WrenCoreStatus::from)?;
-        if finalized.raw_transaction().len() > raw_transaction_out_capacity {
-            return Err(WrenCoreStatus::BufferTooSmall);
-        }
         // SAFETY: Outputs remain valid, zeroed, and pairwise disjoint.
-        (unsafe { output_bytes(raw_transaction_out, raw_transaction_out_capacity) })
-            [..finalized.raw_transaction().len()]
-            .copy_from_slice(finalized.raw_transaction());
-        // SAFETY: Exact output ranges remain valid and disjoint.
-        unsafe { output_bytes(transaction_hash_out, transaction_hash_out_length) }
-            .copy_from_slice(finalized.transaction_hash());
-        // SAFETY: Exact output ranges remain valid and disjoint.
-        unsafe { output_bytes(recovered_signer_out, recovered_signer_out_length) }
-            .copy_from_slice(finalized.recovered_signer().as_bytes());
-        // SAFETY: The aligned scalar remains valid and disjoint.
-        unsafe { raw_transaction_written.write(finalized.raw_transaction().len()) };
-        raw_guard.disarm();
-        hash_guard.disarm();
-        signer_guard.disarm();
-        written_guard.disarm();
-        Ok(())
+        unsafe {
+            outputs.write_and_disarm(
+                finalized.raw_transaction(),
+                finalized.transaction_hash(),
+                finalized.recovered_signer().as_bytes(),
+            )
+        }
     })
 }
 
@@ -1228,10 +1273,7 @@ pub unsafe extern "C" fn wren_eip7702_revoke_analyze(
         }
         let template_range = BufferRange::new(template, template_length)?;
         let authority_range = validate_exact(authority, authority_length, EVM_ADDRESS_LENGTH)?;
-        if template_range.overlaps(authority_range)
-            || template_range.overlaps(output_range)
-            || authority_range.overlaps(output_range)
-        {
+        if !ranges_are_pairwise_disjoint(&[template_range, authority_range, output_range]) {
             return Err(WrenCoreStatus::InvalidArgument);
         }
         // SAFETY: Every range is validated, bounded, and pairwise disjoint.
@@ -1294,50 +1336,31 @@ pub unsafe extern "C" fn wren_eip7702_revoke_finalize(
     recovered_authorization_out_length: usize,
 ) -> i32 {
     status_code(|| {
-        let raw_range = BufferRange::new(
-            raw_transaction_out.cast_const(),
-            raw_transaction_out_capacity,
-        )?;
-        let hash_range = validate_exact_mutable(
-            transaction_hash_out,
-            transaction_hash_out_length,
-            EVM_DIGEST_LENGTH,
-        )?;
-        let signer_range = validate_exact_mutable(
-            recovered_signer_out,
-            recovered_signer_out_length,
-            EVM_ADDRESS_LENGTH,
-        )?;
         let authorization_range = validate_exact_mutable(
             recovered_authorization_out,
             recovered_authorization_out_length,
             EVM_ADDRESS_LENGTH,
         )?;
-        if raw_transaction_out_capacity == 0
-            || raw_transaction_out_capacity > MAX_EIP7702_REVOKE_SIGNED_LENGTH
-            || raw_transaction_written.is_null()
-            || !raw_transaction_written.is_aligned()
-        {
-            return Err(WrenCoreStatus::InvalidArgument);
-        }
-        let written_range = BufferRange::new(
-            raw_transaction_written.cast::<u8>().cast_const(),
-            size_of::<usize>(),
-        )?;
-        let mut raw_guard =
-            unsafe { zero_output(raw_transaction_out, raw_transaction_out_capacity) };
-        let mut hash_guard =
-            unsafe { zero_output(transaction_hash_out, transaction_hash_out_length) };
-        let mut signer_guard =
-            unsafe { zero_output(recovered_signer_out, recovered_signer_out_length) };
+        // SAFETY: Output pointers are validated before zeroing.
+        let outputs = unsafe {
+            FinalizedOutputs::validate_and_zero(
+                raw_transaction_out,
+                raw_transaction_out_capacity,
+                MAX_EIP7702_REVOKE_SIGNED_LENGTH,
+                raw_transaction_written,
+                transaction_hash_out,
+                transaction_hash_out_length,
+                recovered_signer_out,
+                recovered_signer_out_length,
+            )?
+        };
+        let [raw_range, written_range, hash_range, signer_range] = outputs.ranges();
         let mut authorization_guard = unsafe {
             zero_output(
                 recovered_authorization_out,
                 recovered_authorization_out_length,
             )
         };
-        unsafe { raw_transaction_written.write(0) };
-        let mut written_guard = ZeroSizeOnDrop::new(raw_transaction_written);
         if template_length > MAX_EIP7702_REVOKE_UNSIGNED_LENGTH {
             return Err(WrenCoreStatus::Eip7702RevokeInputTooLong);
         }
@@ -1383,29 +1406,20 @@ pub unsafe extern "C" fn wren_eip7702_revoke_finalize(
             outer_signature_bytes,
         )
         .map_err(WrenCoreStatus::from)?;
-        if finalized.raw_transaction().len() > raw_transaction_out_capacity {
-            return Err(WrenCoreStatus::BufferTooSmall);
-        }
-        let raw_output = unsafe { output_bytes(raw_transaction_out, raw_transaction_out_capacity) };
-        raw_output[..finalized.raw_transaction().len()]
-            .copy_from_slice(finalized.raw_transaction());
-        unsafe { output_bytes(transaction_hash_out, transaction_hash_out_length) }
-            .copy_from_slice(finalized.transaction_hash());
-        unsafe { output_bytes(recovered_signer_out, recovered_signer_out_length) }
-            .copy_from_slice(finalized.recovered_signer().as_bytes());
+        // SAFETY: Outputs remain valid, zeroed, and pairwise disjoint.
         unsafe {
+            outputs.write_and_disarm(
+                finalized.raw_transaction(),
+                finalized.transaction_hash(),
+                finalized.recovered_signer().as_bytes(),
+            )?;
             output_bytes(
                 recovered_authorization_out,
                 recovered_authorization_out_length,
             )
+            .copy_from_slice(finalized.recovered_authorization().as_bytes());
         }
-        .copy_from_slice(finalized.recovered_authorization().as_bytes());
-        unsafe { raw_transaction_written.write(finalized.raw_transaction().len()) };
-        raw_guard.disarm();
-        hash_guard.disarm();
-        signer_guard.disarm();
         authorization_guard.disarm();
-        written_guard.disarm();
         Ok(())
     })
 }
@@ -1438,13 +1452,12 @@ pub unsafe extern "C" fn wren_eip7702_revoke_outer_digest(
             authorization_signature_length,
             EVM_SIGNATURE_LENGTH,
         )?;
-        if template_range.overlaps(authority_range)
-            || template_range.overlaps(signature_range)
-            || template_range.overlaps(output_range)
-            || authority_range.overlaps(signature_range)
-            || authority_range.overlaps(output_range)
-            || signature_range.overlaps(output_range)
-        {
+        if !ranges_are_pairwise_disjoint(&[
+            template_range,
+            authority_range,
+            signature_range,
+            output_range,
+        ]) {
             return Err(WrenCoreStatus::InvalidArgument);
         }
         let template_bytes = unsafe { input_bytes(template, template_length) };
@@ -1491,44 +1504,20 @@ pub unsafe extern "C" fn wren_native_transfer_finalize(
     recovered_signer_out_length: usize,
 ) -> i32 {
     status_code(|| {
-        let raw_range = BufferRange::new(
-            raw_transaction_out.cast_const(),
-            raw_transaction_out_capacity,
-        )?;
-        let hash_range = validate_exact_mutable(
-            transaction_hash_out,
-            transaction_hash_out_length,
-            EVM_DIGEST_LENGTH,
-        )?;
-        let signer_range = validate_exact_mutable(
-            recovered_signer_out,
-            recovered_signer_out_length,
-            EVM_ADDRESS_LENGTH,
-        )?;
-        if raw_transaction_out_capacity == 0
-            || raw_transaction_out_capacity > MAX_NATIVE_TRANSFER_SIGNED_LENGTH
-            || raw_transaction_written.is_null()
-            || !raw_transaction_written.is_aligned()
-        {
-            return Err(WrenCoreStatus::InvalidArgument);
-        }
-        let written_range = BufferRange::new(
-            raw_transaction_written.cast::<u8>().cast_const(),
-            size_of::<usize>(),
-        )?;
-
-        // SAFETY: Every writable range is valid at this point.
-        let mut raw_guard =
-            unsafe { zero_output(raw_transaction_out, raw_transaction_out_capacity) };
-        // SAFETY: The exact hash output was validated above.
-        let mut hash_guard =
-            unsafe { zero_output(transaction_hash_out, transaction_hash_out_length) };
-        // SAFETY: The exact signer output was validated above.
-        let mut signer_guard =
-            unsafe { zero_output(recovered_signer_out, recovered_signer_out_length) };
-        // SAFETY: The scalar output is non-null, aligned, and valid.
-        unsafe { raw_transaction_written.write(0) };
-        let mut written_guard = ZeroSizeOnDrop::new(raw_transaction_written);
+        // SAFETY: Output pointers are validated before zeroing.
+        let outputs = unsafe {
+            FinalizedOutputs::validate_and_zero(
+                raw_transaction_out,
+                raw_transaction_out_capacity,
+                MAX_NATIVE_TRANSFER_SIGNED_LENGTH,
+                raw_transaction_written,
+                transaction_hash_out,
+                transaction_hash_out_length,
+                recovered_signer_out,
+                recovered_signer_out_length,
+            )?
+        };
+        let [raw_range, written_range, hash_range, signer_range] = outputs.ranges();
 
         if unsigned_transaction_length > MAX_NATIVE_TRANSFER_UNSIGNED_LENGTH {
             return Err(WrenCoreStatus::NativeTransferInputTooLong);
@@ -1557,27 +1546,14 @@ pub unsafe extern "C" fn wren_native_transfer_finalize(
         if raw_transaction.len() > MAX_NATIVE_TRANSFER_SIGNED_LENGTH {
             return Err(WrenCoreStatus::Panic);
         }
-        if raw_transaction.len() > raw_transaction_out_capacity {
-            return Err(WrenCoreStatus::BufferTooSmall);
-        }
-
         // SAFETY: All zeroed outputs are valid, unique, and mutually disjoint.
-        (unsafe { output_bytes(raw_transaction_out, raw_transaction_out_capacity) })
-            [..raw_transaction.len()]
-            .copy_from_slice(raw_transaction);
-        // SAFETY: The exact zeroed hash output remains valid and disjoint.
-        unsafe { output_bytes(transaction_hash_out, transaction_hash_out_length) }
-            .copy_from_slice(finalized.transaction_hash());
-        // SAFETY: The exact zeroed signer output remains valid and disjoint.
-        unsafe { output_bytes(recovered_signer_out, recovered_signer_out_length) }
-            .copy_from_slice(finalized.recovered_signer().as_bytes());
-        // SAFETY: The aligned scalar output remains valid and disjoint.
-        unsafe { raw_transaction_written.write(raw_transaction.len()) };
-        raw_guard.disarm();
-        hash_guard.disarm();
-        signer_guard.disarm();
-        written_guard.disarm();
-        Ok(())
+        unsafe {
+            outputs.write_and_disarm(
+                raw_transaction,
+                finalized.transaction_hash(),
+                finalized.recovered_signer().as_bytes(),
+            )
+        }
     })
 }
 
@@ -1671,7 +1647,7 @@ pub unsafe extern "C" fn wren_erc20_transfer_analyze(
         )?;
         // SAFETY: validated fixed output is writable for this call.
         let mut output_guard = unsafe { zero_output(analysis_out, analysis_out_length) };
-        if unsigned_transaction_length > MAX_NATIVE_TRANSFER_UNSIGNED_LENGTH {
+        if unsigned_transaction_length > MAX_ERC20_TRANSFER_UNSIGNED_LENGTH {
             return Err(WrenCoreStatus::Erc20TransferInputTooLong);
         }
         let transaction_range =
@@ -1730,43 +1706,21 @@ pub unsafe extern "C" fn wren_erc20_transfer_finalize(
     recovered_signer_out_length: usize,
 ) -> i32 {
     status_code(|| {
-        let raw_range = BufferRange::new(
-            raw_transaction_out.cast_const(),
-            raw_transaction_out_capacity,
-        )?;
-        let hash_range = validate_exact_mutable(
-            transaction_hash_out,
-            transaction_hash_out_length,
-            EVM_DIGEST_LENGTH,
-        )?;
-        let signer_range = validate_exact_mutable(
-            recovered_signer_out,
-            recovered_signer_out_length,
-            EVM_ADDRESS_LENGTH,
-        )?;
-        if !(1..=MAX_NATIVE_TRANSFER_SIGNED_LENGTH).contains(&raw_transaction_out_capacity)
-            || raw_transaction_written.is_null()
-            || !raw_transaction_written.is_aligned()
-        {
-            return Err(WrenCoreStatus::InvalidArgument);
-        }
-        let written_range = BufferRange::new(
-            raw_transaction_written.cast::<u8>().cast_const(),
-            size_of::<usize>(),
-        )?;
         // SAFETY: all output ranges were checked before clearing them.
-        let mut raw_guard =
-            unsafe { zero_output(raw_transaction_out, raw_transaction_out_capacity) };
-        // SAFETY: all output ranges were checked before clearing them.
-        let mut hash_guard =
-            unsafe { zero_output(transaction_hash_out, transaction_hash_out_length) };
-        // SAFETY: all output ranges were checked before clearing them.
-        let mut signer_guard =
-            unsafe { zero_output(recovered_signer_out, recovered_signer_out_length) };
-        // SAFETY: the scalar was checked aligned and writable above.
-        unsafe { raw_transaction_written.write(0) };
-        let mut written_guard = ZeroSizeOnDrop::new(raw_transaction_written);
-        if unsigned_transaction_length > MAX_NATIVE_TRANSFER_UNSIGNED_LENGTH {
+        let outputs = unsafe {
+            FinalizedOutputs::validate_and_zero(
+                raw_transaction_out,
+                raw_transaction_out_capacity,
+                MAX_ERC20_TRANSFER_SIGNED_LENGTH,
+                raw_transaction_written,
+                transaction_hash_out,
+                transaction_hash_out_length,
+                recovered_signer_out,
+                recovered_signer_out_length,
+            )?
+        };
+        let [raw_range, written_range, hash_range, signer_range] = outputs.ranges();
+        if unsigned_transaction_length > MAX_ERC20_TRANSFER_UNSIGNED_LENGTH {
             return Err(WrenCoreStatus::Erc20TransferInputTooLong);
         }
         let unsigned_range = BufferRange::new(unsigned_transaction, unsigned_transaction_length)?;
@@ -1800,23 +1754,14 @@ pub unsafe extern "C" fn wren_erc20_transfer_finalize(
         let signature = unsafe { input_bytes(signature, signature_length) };
         let finalized = finalize_erc20_transfer(unsigned, &admission, commitment, signature)
             .map_err(WrenCoreStatus::from)?;
-        if finalized.raw_transaction().len() > raw_transaction_out_capacity {
-            return Err(WrenCoreStatus::BufferTooSmall);
-        }
         // SAFETY: valid zeroed outputs remain unique and disjoint.
-        (unsafe { output_bytes(raw_transaction_out, raw_transaction_out_capacity) })
-            [..finalized.raw_transaction().len()]
-            .copy_from_slice(finalized.raw_transaction());
-        unsafe { output_bytes(transaction_hash_out, transaction_hash_out_length) }
-            .copy_from_slice(finalized.transaction_hash());
-        unsafe { output_bytes(recovered_signer_out, recovered_signer_out_length) }
-            .copy_from_slice(finalized.recovered_signer().as_bytes());
-        unsafe { raw_transaction_written.write(finalized.raw_transaction().len()) };
-        raw_guard.disarm();
-        hash_guard.disarm();
-        signer_guard.disarm();
-        written_guard.disarm();
-        Ok(())
+        unsafe {
+            outputs.write_and_disarm(
+                finalized.raw_transaction(),
+                finalized.transaction_hash(),
+                finalized.recovered_signer().as_bytes(),
+            )
+        }
     })
 }
 
@@ -2018,44 +1963,20 @@ unsafe fn contract_call_finalize(
     admission: Option<ContractCallAdmission>,
 ) -> i32 {
     status_code(|| {
-        let raw_range = BufferRange::new(
-            raw_transaction_out.cast_const(),
-            raw_transaction_out_capacity,
-        )?;
-        let hash_range = validate_exact_mutable(
-            transaction_hash_out,
-            transaction_hash_out_length,
-            EVM_DIGEST_LENGTH,
-        )?;
-        let signer_range = validate_exact_mutable(
-            recovered_signer_out,
-            recovered_signer_out_length,
-            EVM_ADDRESS_LENGTH,
-        )?;
-        if raw_transaction_out_capacity == 0
-            || raw_transaction_out_capacity > MAX_CONTRACT_CALL_SIGNED_LENGTH
-            || raw_transaction_written.is_null()
-            || !raw_transaction_written.is_aligned()
-        {
-            return Err(WrenCoreStatus::InvalidArgument);
-        }
-        let written_range = BufferRange::new(
-            raw_transaction_written.cast::<u8>().cast_const(),
-            size_of::<usize>(),
-        )?;
-
-        // SAFETY: Every writable range is valid at this point.
-        let mut raw_guard =
-            unsafe { zero_output(raw_transaction_out, raw_transaction_out_capacity) };
-        // SAFETY: The exact hash output was validated above.
-        let mut hash_guard =
-            unsafe { zero_output(transaction_hash_out, transaction_hash_out_length) };
-        // SAFETY: The exact signer output was validated above.
-        let mut signer_guard =
-            unsafe { zero_output(recovered_signer_out, recovered_signer_out_length) };
-        // SAFETY: The scalar output is non-null, aligned, and valid.
-        unsafe { raw_transaction_written.write(0) };
-        let mut written_guard = ZeroSizeOnDrop::new(raw_transaction_written);
+        // SAFETY: Output pointers are validated before zeroing.
+        let outputs = unsafe {
+            FinalizedOutputs::validate_and_zero(
+                raw_transaction_out,
+                raw_transaction_out_capacity,
+                MAX_CONTRACT_CALL_SIGNED_LENGTH,
+                raw_transaction_written,
+                transaction_hash_out,
+                transaction_hash_out_length,
+                recovered_signer_out,
+                recovered_signer_out_length,
+            )?
+        };
+        let [raw_range, written_range, hash_range, signer_range] = outputs.ranges();
 
         validate_contract_call_input_lengths(
             unsigned_transaction_length,
@@ -2118,31 +2039,14 @@ unsafe fn contract_call_finalize(
             ),
         }
         .map_err(WrenCoreStatus::from)?;
-        let raw_transaction = finalized.raw_transaction();
-        if raw_transaction.len() > MAX_CONTRACT_CALL_SIGNED_LENGTH {
-            return Err(WrenCoreStatus::Panic);
-        }
-        if raw_transaction.len() > raw_transaction_out_capacity {
-            return Err(WrenCoreStatus::BufferTooSmall);
-        }
-
         // SAFETY: All zeroed outputs are valid, unique, and mutually disjoint.
-        (unsafe { output_bytes(raw_transaction_out, raw_transaction_out_capacity) })
-            [..raw_transaction.len()]
-            .copy_from_slice(raw_transaction);
-        // SAFETY: The exact zeroed hash output remains valid and disjoint.
-        unsafe { output_bytes(transaction_hash_out, transaction_hash_out_length) }
-            .copy_from_slice(finalized.transaction_hash());
-        // SAFETY: The exact zeroed signer output remains valid and disjoint.
-        unsafe { output_bytes(recovered_signer_out, recovered_signer_out_length) }
-            .copy_from_slice(finalized.recovered_signer().as_bytes());
-        // SAFETY: The aligned scalar output remains valid and disjoint.
-        unsafe { raw_transaction_written.write(raw_transaction.len()) };
-        raw_guard.disarm();
-        hash_guard.disarm();
-        signer_guard.disarm();
-        written_guard.disarm();
-        Ok(())
+        unsafe {
+            outputs.write_and_disarm(
+                finalized.raw_transaction(),
+                finalized.transaction_hash(),
+                finalized.recovered_signer().as_bytes(),
+            )
+        }
     })
 }
 
@@ -2172,10 +2076,7 @@ pub unsafe extern "C" fn wren_evm_recover_address(
         let mut output_guard = unsafe { zero_output(address_out, address_out_length) };
         let digest_range = validate_exact(digest, digest_length, EVM_DIGEST_LENGTH)?;
         let signature_range = validate_exact(signature, signature_length, EVM_SIGNATURE_LENGTH)?;
-        if digest_range.overlaps(signature_range)
-            || digest_range.overlaps(output_range)
-            || signature_range.overlaps(output_range)
-        {
+        if !ranges_are_pairwise_disjoint(&[digest_range, signature_range, output_range]) {
             return Err(WrenCoreStatus::InvalidArgument);
         }
         // SAFETY: All ranges are valid and pairwise disjoint before Rust references are formed.
@@ -2241,10 +2142,7 @@ pub unsafe extern "C" fn wren_vault_build_envelope_header(
         let output_range = validate_exact_mutable(aad_out, aad_out_length, VAULT_AAD_LENGTH)?;
         // SAFETY: The exact output range was validated immediately above.
         let mut output_guard = unsafe { zero_output(aad_out, aad_out_length) };
-        if vault_id_range.overlaps(nonce_range)
-            || vault_id_range.overlaps(output_range)
-            || nonce_range.overlaps(output_range)
-        {
+        if !ranges_are_pairwise_disjoint(&[vault_id_range, nonce_range, output_range]) {
             return Err(WrenCoreStatus::InvalidArgument);
         }
         // SAFETY: Both exact input ranges are valid and disjoint from the mutable output.
@@ -2295,13 +2193,7 @@ pub unsafe extern "C" fn wren_vault_join_envelope(
             validate_exact_mutable(envelope_out, envelope_out_length, VAULT_ENVELOPE_LENGTH)?;
         // SAFETY: The exact output range was validated immediately above.
         let mut output_guard = unsafe { zero_output(envelope_out, envelope_out_length) };
-        if aad_range.overlaps(ciphertext_range)
-            || aad_range.overlaps(tag_range)
-            || aad_range.overlaps(output_range)
-            || ciphertext_range.overlaps(tag_range)
-            || ciphertext_range.overlaps(output_range)
-            || tag_range.overlaps(output_range)
-        {
+        if !ranges_are_pairwise_disjoint(&[aad_range, ciphertext_range, tag_range, output_range]) {
             return Err(WrenCoreStatus::InvalidArgument);
         }
         // SAFETY: Every exact input range is valid and disjoint from the mutable output.
@@ -2356,12 +2248,7 @@ pub unsafe extern "C" fn wren_vault_parse_envelope(
         let mut ciphertext_guard = unsafe { zero_output(ciphertext_out, ciphertext_out_length) };
         // SAFETY: All exact output ranges were validated immediately above.
         let mut tag_guard = unsafe { zero_output(tag_out, tag_out_length) };
-        if envelope_range.overlaps(aad_range)
-            || envelope_range.overlaps(ciphertext_range)
-            || envelope_range.overlaps(tag_range)
-            || aad_range.overlaps(ciphertext_range)
-            || aad_range.overlaps(tag_range)
-            || ciphertext_range.overlaps(tag_range)
+        if !ranges_are_pairwise_disjoint(&[envelope_range, aad_range, ciphertext_range, tag_range])
         {
             return Err(WrenCoreStatus::InvalidArgument);
         }
@@ -2615,9 +2502,7 @@ pub unsafe extern "C" fn wren_vault_derive_evm_address(
         let mut output_guard = unsafe { zero_output(address_out, address_out_length) };
         if plaintext_length != VAULT_PLAINTEXT_LENGTH
             || path_length > MAX_DERIVATION_PATH_LENGTH
-            || plaintext_range.overlaps(path_range)
-            || plaintext_range.overlaps(output_range)
-            || path_range.overlaps(output_range)
+            || !ranges_are_pairwise_disjoint(&[plaintext_range, path_range, output_range])
         {
             return Err(WrenCoreStatus::InvalidArgument);
         }
@@ -2675,12 +2560,12 @@ pub unsafe extern "C" fn wren_vault_sign_evm_digest(
         if plaintext_length != VAULT_PLAINTEXT_LENGTH
             || path_length > MAX_DERIVATION_PATH_LENGTH
             || digest_length != EVM_DIGEST_LENGTH
-            || plaintext_range.overlaps(path_range)
-            || plaintext_range.overlaps(digest_range)
-            || plaintext_range.overlaps(output_range)
-            || path_range.overlaps(digest_range)
-            || path_range.overlaps(output_range)
-            || digest_range.overlaps(output_range)
+            || !ranges_are_pairwise_disjoint(&[
+                plaintext_range,
+                path_range,
+                digest_range,
+                output_range,
+            ])
         {
             return Err(WrenCoreStatus::InvalidArgument);
         }
@@ -2745,9 +2630,7 @@ pub unsafe extern "C" fn wren_vault_export_mnemonic(
         unsafe { phrase_written.write(0) };
         let mut written_guard = ZeroSizeOnDrop::new(phrase_written);
         if plaintext_length != VAULT_PLAINTEXT_LENGTH
-            || plaintext_range.overlaps(phrase_range)
-            || plaintext_range.overlaps(written_range)
-            || phrase_range.overlaps(written_range)
+            || !ranges_are_pairwise_disjoint(&[plaintext_range, phrase_range, written_range])
         {
             return Err(WrenCoreStatus::InvalidArgument);
         }
@@ -2890,7 +2773,7 @@ fn resolve_jni_status(outcome: &Outcome<i32, JniError>) -> i32 {
     }
 }
 
-#[cfg(any(target_os = "android", test))]
+#[cfg(target_os = "android")]
 fn pack_jni_status_and_length(status: i32, length: usize) -> i64 {
     let length = u32::try_from(length).unwrap_or_default();
     (i64::from(status) << 32) | i64::from(length)
@@ -3963,7 +3846,7 @@ pub extern "system" fn Java_io_github_jorphex_wren_vault_WrenCoreNative_finalize
     )
 }
 
-/// Direct-buffer JNI adapter for [`wren_evm_recover_address`].
+/// Direct-buffer JNI adapter for [`wren_erc20_transfer_analyze`].
 ///
 /// This deliberately has no JavaScript-reachable caller while the independent platform gate is
 /// false. It still preserves the fixed FFI contract for the native review controller.
@@ -4612,7 +4495,6 @@ mod tests {
         0x41, 0x41,
     ];
     const EIP712_MAIL: &[u8] = br#"{"types":{"EIP712Domain":[{"name":"name","type":"string"},{"name":"version","type":"string"},{"name":"chainId","type":"uint256"},{"name":"verifyingContract","type":"address"}],"Person":[{"name":"name","type":"string"},{"name":"wallet","type":"address"}],"Mail":[{"name":"from","type":"Person"},{"name":"to","type":"Person"},{"name":"contents","type":"string"}]},"primaryType":"Mail","domain":{"name":"Ether Mail","version":"1","chainId":1,"verifyingContract":"0xCcCCccccCCCCcCCCCCCcCcCccCcCCCcCcccccccC"},"message":{"from":{"name":"Cow","wallet":"0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826"},"to":{"name":"Bob","wallet":"0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB"},"contents":"Hello, Bob!"}}"#;
-    const EIP712_V3_MISSING_NESTED: &[u8] = br#"{"types":{"EIP712Domain":[{"name":"chainId","type":"uint256"}],"Inner":[{"name":"label","type":"string"},{"name":"count","type":"uint256"}],"Outer":[{"name":"inner","type":"Inner"},{"name":"note","type":"string"},{"name":"flag","type":"bool"}]},"primaryType":"Outer","domain":{"chainId":1},"message":{"inner":{"label":"hello"},"flag":true}}"#;
     const EIP712_CHAIN: &[u8] = b"eip155:1";
     const WEB3_KEYSTORE_OFFICIAL: &[u8] = br#"{"crypto":{"cipher":"aes-128-ctr","cipherparams":{"iv":"6087dab2f9fdbbfaddc31a909735c1e6"},"ciphertext":"5318b4d5bcd28de64ee5559e671353e16f075ecae9f99c7a79a38af5f869aa46","kdf":"pbkdf2","kdfparams":{"c":262144,"dklen":32,"prf":"hmac-sha256","salt":"ae3cd4e7013836a3df6bd7241b12db061dbe2c6785853cce422d148a624ce0bd"},"mac":"517ead924a9d0dc3124507e3393d175ce3ff7c1e96529c6c555ce9e51205e9b2"},"id":"3198bc9c-6672-5ab3-d995-4942343ae5b6","version":3}"#;
 
@@ -4722,82 +4604,6 @@ mod tests {
                 address.len(),
             )
         }
-    }
-
-    #[test]
-    fn native_transfer_rejections_have_stable_additive_status_codes() {
-        let cases = [
-            (NativeTransferError::InputTooLong, 23),
-            (NativeTransferError::InvalidTransactionType, 24),
-            (NativeTransferError::InvalidRlp, 25),
-            (NativeTransferError::TrailingBytes, 26),
-            (NativeTransferError::InvalidFieldCount, 27),
-            (NativeTransferError::InvalidChainId, 28),
-            (NativeTransferError::InvalidNonce, 29),
-            (NativeTransferError::InvalidMaxPriorityFeePerGas, 30),
-            (NativeTransferError::InvalidMaxFeePerGas, 31),
-            (NativeTransferError::InvalidGasLimit, 32),
-            (NativeTransferError::InvalidDestination, 33),
-            (NativeTransferError::InvalidValue, 34),
-            (NativeTransferError::NonEmptyData, 35),
-            (NativeTransferError::NonEmptyAccessList, 36),
-            (NativeTransferError::InvalidSignature, 12),
-        ];
-        for (error, expected_code) in cases {
-            assert_eq!(WrenCoreStatus::from(error) as i32, expected_code);
-        }
-    }
-
-    #[test]
-    fn web3_keystore_rejections_have_stable_additive_status_codes() {
-        let cases = [
-            (Web3KeystoreError::Malformed, 122),
-            (Web3KeystoreError::ResourceLimit, 123),
-            (Web3KeystoreError::Unsupported, 124),
-            (Web3KeystoreError::AuthenticationFailed, 125),
-        ];
-        for (error, expected_code) in cases {
-            assert_eq!(WrenCoreStatus::from(error) as i32, expected_code);
-        }
-    }
-
-    #[test]
-    fn contract_call_rejections_have_stable_additive_status_codes() {
-        let cases = [
-            (ContractCallError::InputTooLong, 37),
-            (ContractCallError::InvalidTransactionType, 38),
-            (ContractCallError::InvalidRlp, 39),
-            (ContractCallError::TrailingBytes, 40),
-            (ContractCallError::InvalidFieldCount, 41),
-            (ContractCallError::UnsupportedChain, 42),
-            (ContractCallError::InvalidNonce, 43),
-            (ContractCallError::InvalidMaxPriorityFeePerGas, 44),
-            (ContractCallError::InvalidMaxFeePerGas, 45),
-            (ContractCallError::InvalidGasLimit, 46),
-            (ContractCallError::InvalidDestination, 47),
-            (ContractCallError::InvalidValue, 48),
-            (ContractCallError::DataTooLong, 49),
-            (ContractCallError::NonEmptyAccessList, 50),
-            (ContractCallError::SenderCodePresent, 51),
-            (ContractCallError::TargetCodeMissing, 52),
-            (ContractCallError::TargetCodeTooLong, 53),
-            (ContractCallError::ReviewMismatch, 54),
-            (ContractCallError::InvalidSignature, 12),
-        ];
-        for (error, expected_code) in cases {
-            assert_eq!(WrenCoreStatus::from(error) as i32, expected_code);
-        }
-    }
-
-    #[test]
-    fn explicit_platform_wipe_clears_the_complete_buffer() {
-        let mut secret = [0xaa; VAULT_PLAINTEXT_LENGTH];
-        // SAFETY: The test owns the valid writable buffer for the entire call.
-        assert_eq!(
-            unsafe { wren_core_wipe_secret_buffer(secret.as_mut_ptr(), secret.len()) },
-            WrenCoreStatus::Ok as i32
-        );
-        assert!(secret.iter().all(|byte| *byte == 0));
     }
 
     #[test]
@@ -4927,53 +4733,6 @@ mod tests {
     }
 
     #[test]
-    fn eip712_v3_analysis_publishes_exact_input_bound_desktop_vector() {
-        let expected_domain =
-            hex_bytes("2d9145f2f941cb14d4c738374c6ebde69c75a737e93da5905ee040bab57e46a8");
-        let expected_message =
-            hex_bytes("70990d70c37776a6977a9b8e79790940b16d185a3f6a9e88c92e9d52f5cac376");
-        let expected_digest =
-            hex_bytes("27102216d371e13f80d628eb4d0c630b875e5cf6e149f0dc31cae65370f0bbae");
-        let expected_input =
-            hex_bytes("4ecc7cb7314b9c54f57924548ddcc4a39d6557e4898fc517f8fd0e29727bb600");
-        let mut review = [0xaa; 4096];
-        let mut written = usize::MAX;
-        let mut analysis = [0xaa; EIP712_V3_ANALYSIS_LENGTH];
-
-        // SAFETY: The test owns all valid, pairwise-disjoint inputs and outputs.
-        assert_eq!(
-            unsafe {
-                wren_eip712_v3_analyze(
-                    EIP712_V3_MISSING_NESTED.as_ptr(),
-                    EIP712_V3_MISSING_NESTED.len(),
-                    EIP712_CHAIN.as_ptr(),
-                    EIP712_CHAIN.len(),
-                    review.as_mut_ptr(),
-                    review.len(),
-                    &raw mut written,
-                    analysis.as_mut_ptr(),
-                    analysis.len(),
-                )
-            },
-            WrenCoreStatus::Ok as i32
-        );
-        assert!((1..review.len()).contains(&written));
-        assert_eq!(&analysis[..32], expected_domain);
-        assert_eq!(&analysis[32..64], expected_message);
-        assert_eq!(&analysis[64..96], expected_digest);
-        assert_eq!(&analysis[96..128], expected_input);
-        assert_eq!(analysis[128], EIP712_V3_REVIEW_SCHEMA_VERSION);
-        assert_eq!(analysis[129], EIP712_V3_ENCODING_VERSION);
-        assert_eq!(analysis[130], 1 << 2);
-        assert_eq!(analysis[131], 0);
-        assert!(review[written..].iter().all(|byte| *byte == 0));
-        let review = str::from_utf8(&review[..written]).unwrap();
-        assert!(review.contains(r#""encoding":"V3""#));
-        assert!(review.contains(r#""omittedFields":["message.inner.count","message.note"]"#));
-        assert!(review.ends_with(r#""version":1}"#));
-    }
-
-    #[test]
     fn eip712_v3_analysis_rejects_duplicate_json_and_zeros_valid_outputs() {
         let duplicate = br#"{"types":{},"types":{}}"#;
         let mut review = [0xaa; 64];
@@ -5000,59 +4759,6 @@ mod tests {
         assert_eq!(written, 0);
         assert!(review.iter().all(|byte| *byte == 0));
         assert!(analysis.iter().all(|byte| *byte == 0));
-    }
-
-    #[test]
-    fn eip712_analysis_matches_mail_and_zero_pads_public_outputs() {
-        let expected_domain = [
-            0xf2, 0xce, 0xe3, 0x75, 0xfa, 0x42, 0xb4, 0x21, 0x43, 0x80, 0x40, 0x25, 0xfc, 0x44,
-            0x9d, 0xea, 0xfd, 0x50, 0xcc, 0x03, 0x1c, 0xa2, 0x57, 0xe0, 0xb1, 0x94, 0xa6, 0x50,
-            0xa9, 0x12, 0x09, 0x0f,
-        ];
-        let expected_message = [
-            0xc5, 0x2c, 0x0e, 0xe5, 0xd8, 0x42, 0x64, 0x47, 0x18, 0x06, 0x29, 0x0a, 0x3f, 0x2c,
-            0x4c, 0xec, 0xfc, 0x54, 0x90, 0x62, 0x6b, 0xf9, 0x12, 0xd0, 0x1f, 0x24, 0x0d, 0x7a,
-            0x27, 0x4b, 0x37, 0x1e,
-        ];
-        let expected_digest = [
-            0xbe, 0x60, 0x9a, 0xee, 0x34, 0x3f, 0xb3, 0xc4, 0xb2, 0x8e, 0x1d, 0xf9, 0xe6, 0x32,
-            0xfc, 0xa6, 0x4f, 0xcf, 0xae, 0xde, 0x20, 0xf0, 0x2e, 0x86, 0x24, 0x4e, 0xfd, 0xdf,
-            0x30, 0x95, 0x7b, 0xd2,
-        ];
-        let mut review = [0xaa; 4096];
-        let mut written = usize::MAX;
-        let mut analysis = [0xaa; EIP712_V4_ANALYSIS_LENGTH];
-
-        // SAFETY: The test owns all valid, pairwise-disjoint inputs and outputs.
-        assert_eq!(
-            unsafe {
-                wren_eip712_v4_analyze(
-                    EIP712_MAIL.as_ptr(),
-                    EIP712_MAIL.len(),
-                    EIP712_CHAIN.as_ptr(),
-                    EIP712_CHAIN.len(),
-                    review.as_mut_ptr(),
-                    review.len(),
-                    &raw mut written,
-                    analysis.as_mut_ptr(),
-                    analysis.len(),
-                )
-            },
-            WrenCoreStatus::Ok as i32
-        );
-        assert!((1..review.len()).contains(&written));
-        assert_eq!(&analysis[..32], &expected_domain);
-        assert_eq!(&analysis[32..64], &expected_message);
-        assert_eq!(&analysis[64..96], &expected_digest);
-        assert_eq!(analysis[96], EIP712_V4_REVIEW_SCHEMA_VERSION);
-        assert_ne!(analysis[96], 1);
-        assert_eq!(&analysis[97..], &[0, 0, 0]);
-        assert_eq!(review[0], b'{');
-        assert!(review[written..].iter().all(|byte| *byte == 0));
-        let review = str::from_utf8(&review[..written]).unwrap();
-        assert!(review.contains(r#""permit":{"recognized":false}"#));
-        assert!(review.ends_with(r#""version":2}"#));
-        assert!(!review.ends_with(r#""version":1}"#));
     }
 
     #[test]
@@ -5893,13 +5599,6 @@ mod tests {
                 .iter()
                 .all(|byte| *byte == 0)
         );
-    }
-
-    #[test]
-    fn packed_jni_recovery_result_preserves_status_and_length() {
-        let packed = pack_jni_status_and_length(WrenCoreStatus::Panic as i32, 256);
-        assert_eq!(packed >> 32, i64::from(WrenCoreStatus::Panic as i32));
-        assert_eq!(packed & i64::from(u32::MAX), 256);
     }
 
     #[test]

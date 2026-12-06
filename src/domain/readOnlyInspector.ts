@@ -489,7 +489,7 @@ function displayArgument(value: unknown): {
   return boundedDisplay(String(value));
 }
 
-export function decodeReadOnlyCalldata(
+function decodeReadOnlyCalldata(
   data: `0x${string}`,
 ): ReadOnlyInspectorCalldataDecode {
   if (data === "0x") {

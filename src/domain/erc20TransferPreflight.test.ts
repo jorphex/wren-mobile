@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import {
-  createErc20TransferPreflight,
+  createContractCallPreflight,
+  prepareContractCallPreflight,
+} from "./contractCallPreflight";
+import {
+  createErc20TransferPreflightFromCompletedRail,
   decodeErc20TransferCalldata,
   encodeErc20TransferCalldata,
-  prepareErc20TransferPreflight,
   validateErc20TransferPreflight,
 } from "./erc20TransferPreflight";
 import { createErc20TransferSigningRequest } from "./erc20TransferExecution";
@@ -117,9 +120,9 @@ describe("ERC-20 transfer calldata", () => {
   });
 
   test("binds persisted token authority and separates token amount from native fee coverage", () => {
-    const prepared = prepareErc20TransferPreflight(input());
-    const review = createErc20TransferPreflight({
-      prepared,
+    const raw = input();
+    const completedRail = createContractCallPreflight({
+      prepared: prepareContractCallPreflight(raw.rail),
       simulation: {
         blockNumber: "0x65",
         blockHash: HASH_B,
@@ -129,6 +132,12 @@ describe("ERC-20 transfer calldata", () => {
         succeeded: true,
       },
       evaluatedAtMs: 1_700_000_000_001,
+    });
+    const review = createErc20TransferPreflightFromCompletedRail({
+      token: raw.token,
+      transfer: raw.transfer,
+      tokenBalance: raw.tokenBalance,
+      rail: completedRail,
     });
     assert.equal(review.confirmable, false);
     assert.equal(review.tokenBalance.after, 48n);

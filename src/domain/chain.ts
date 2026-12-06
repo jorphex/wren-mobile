@@ -183,9 +183,7 @@ export function createEvmNativeCurrency(
   });
 }
 
-export function createEvmRpcEndpoint(
-  input: EvmRpcEndpointInput,
-): EvmRpcEndpoint {
+function createEvmRpcEndpoint(input: EvmRpcEndpointInput): EvmRpcEndpoint {
   if (!input || typeof input !== "object") fail("RPC endpoint");
   if (
     typeof input.id !== "string" ||

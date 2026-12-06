@@ -7,7 +7,7 @@ export function compactContactOutsideWrenStatus(
     : `Address checked · ${outsideWrenCheckDate(checkedOutsideWrenAt)}`;
 }
 
-export function outsideWrenCheckDate(timestamp: number): string {
+function outsideWrenCheckDate(timestamp: number): string {
   if (!Number.isSafeInteger(timestamp) || timestamp <= 0) {
     return "Date unavailable";
   }

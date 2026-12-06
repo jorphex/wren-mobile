@@ -1,5 +1,7 @@
 import { TypedDataEncoder } from "ethers";
 
+import { deepFreeze } from "./exactRecord";
+
 import {
   MAX_EIP712_ARRAY_DIMENSIONS,
   MAX_EIP712_ARRAY_LENGTH,
@@ -460,14 +462,6 @@ function validClock(nowSeconds: number): boolean {
 
 function recognized(authority: Eip712Authority): Eip712AuthorityRecognition {
   return Object.freeze({ recognized: true, authority: deepFreeze(authority) });
-}
-
-function deepFreeze<T>(value: T): T {
-  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
-    for (const entry of Object.values(value)) deepFreeze(entry);
-    Object.freeze(value);
-  }
-  return value;
 }
 
 function readReview(review: Eip712Review):

@@ -1,7 +1,5 @@
 import { createListenerSet } from "../domain/listenerSet";
 
-export type AccountProfileListener = () => void;
-
 const events = createListenerSet();
 
 /**
@@ -9,9 +7,7 @@ const events = createListenerSet();
  * account registry. The registry owns selected-account authority; labels do
  * not.
  */
-export function subscribeToAccountProfiles(
-  listener: AccountProfileListener,
-): () => void {
+export function subscribeToAccountProfiles(listener: () => void): () => void {
   return events.subscribe(listener);
 }
 

@@ -4,8 +4,9 @@ import {
   publishNativeSigningProfiles,
   type ChainSigningProfile,
 } from "../../domain/chainSigningProfiles";
+import { createListenerSet } from "../../domain/listenerSet";
 
-const listeners = new Set<() => void>();
+const listeners = createListenerSet();
 let available = false;
 let identity = "";
 let initialLoad: Promise<void> | undefined;
@@ -39,7 +40,7 @@ function publish(
   available = status.canImport;
   identity = next;
   publishNativeSigningProfiles(profiles);
-  if (notify) for (const listener of listeners) listener();
+  if (notify) listeners.notify();
 }
 
 export function loadSigningProfiles(): Promise<void> {
@@ -67,8 +68,7 @@ export function canImportSigningProfiles(): boolean {
 }
 
 export function subscribeToSigningProfiles(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+  return listeners.subscribe(listener);
 }
 
 export async function inspectSigningProfile(

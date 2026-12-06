@@ -509,7 +509,5 @@ const styles = StyleSheet.create({
     paddingTop: wrenSpace[3],
   },
   rowGroup: { gap: wrenSpace[2] },
-  emptyAction: { minWidth: 128 },
-  disabled: { opacity: 0.42 },
   pressed: { opacity: 0.62 },
 });

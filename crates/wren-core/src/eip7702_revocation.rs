@@ -11,7 +11,10 @@ use std::{error::Error, fmt};
 use alloy_rlp::{Encodable, Header};
 use sha3::{Digest, Keccak256};
 
-use crate::rlp_integer::{encode_uint256, padded_word, u64_word, uint256};
+use crate::rlp_integer::{
+    self, bounded_u64, encode_signed_envelope, encode_uint256, is_zero, padded_word, u64_word,
+    uint256,
+};
 use crate::{EvmAddress, recover_evm_address};
 
 pub const EIP7702_REVOKE_REVIEW_SCHEMA_VERSION: u8 = 1;
@@ -35,7 +38,6 @@ const PLACEHOLDER_S: [u8; 32] = PLACEHOLDER_R;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Eip7702RevokeAnalysis {
-    unsigned_payload: Vec<u8>,
     chain_id: [u8; 32],
     nonce: [u8; 32],
     authorization_nonce: [u8; 32],
@@ -49,10 +51,6 @@ pub struct Eip7702RevokeAnalysis {
 }
 
 impl Eip7702RevokeAnalysis {
-    #[must_use]
-    pub fn template_payload(&self) -> &[u8] {
-        &self.unsigned_payload
-    }
     #[must_use]
     pub const fn chain_id(&self) -> &[u8; 32] {
         &self.chain_id
@@ -201,7 +199,6 @@ pub fn analyze_eip7702_revoke(
     );
     let digest = Keccak256::digest(template).into();
     Ok(Eip7702RevokeAnalysis {
-        unsigned_payload: parsed.payload.to_vec(),
         chain_id: parsed.chain_id,
         nonce: parsed.nonce,
         authorization_nonce: parsed.authorization_nonce,
@@ -227,24 +224,62 @@ pub fn finalize_eip7702_revoke(
     authorization_signature: &[u8],
     outer_signature: &[u8],
 ) -> Result<FinalizedEip7702Revoke, Eip7702RevokeError> {
+    let (payload, digest, recovered_authorization) =
+        outer_unsigned_payload(template, authority, authorization_signature)?;
+    let outer_signature: &[u8; 65] = outer_signature
+        .try_into()
+        .map_err(|_| Eip7702RevokeError::InvalidSignature)?;
+    let recovered_signer = recover_evm_address(&digest, outer_signature)
+        .map_err(|_| Eip7702RevokeError::InvalidSignature)?;
+    if recovered_signer != *authority {
+        return Err(Eip7702RevokeError::InvalidSignature);
+    }
+
+    let raw_transaction = encode_signed_envelope(TYPE_4_TRANSACTION, &payload, outer_signature);
+    if raw_transaction.len() > MAX_EIP7702_REVOKE_SIGNED_LENGTH {
+        return Err(Eip7702RevokeError::SignedTransactionTooLong);
+    }
+    Ok(FinalizedEip7702Revoke {
+        transaction_hash: Keccak256::digest(&raw_transaction).into(),
+        raw_transaction,
+        recovered_signer,
+        recovered_authorization,
+    })
+}
+
+/// Compute the outer type-4 digest after replacing the template authorization signature.
+///
+/// # Errors
+///
+/// Returns an error when the template or authorization signature is invalid.
+pub fn eip7702_revoke_outer_digest(
+    template: &[u8],
+    authority: &EvmAddress,
+    authorization_signature: &[u8],
+) -> Result<[u8; 32], Eip7702RevokeError> {
+    let (_, digest, _) = outer_unsigned_payload(template, authority, authorization_signature)?;
+    Ok(digest)
+}
+
+fn outer_unsigned_payload(
+    template: &[u8],
+    authority: &EvmAddress,
+    authorization_signature: &[u8],
+) -> Result<(Vec<u8>, [u8; 32], EvmAddress), Eip7702RevokeError> {
     let parsed = parse_template(template, authority)?;
     let auth_signature: &[u8; 65] = authorization_signature
         .try_into()
         .map_err(|_| Eip7702RevokeError::InvalidAuthorizationSignature)?;
-    let outer_signature: &[u8; 65] = outer_signature
-        .try_into()
-        .map_err(|_| Eip7702RevokeError::InvalidSignature)?;
-    let authorization_digest = authorization_digest(
+    let auth_digest = authorization_digest(
         &parsed.chain_id,
         &parsed.authorization_address,
         &parsed.authorization_nonce,
     );
-    let recovered_authorization = recover_evm_address(&authorization_digest, auth_signature)
+    let recovered_authorization = recover_evm_address(&auth_digest, auth_signature)
         .map_err(|_| Eip7702RevokeError::InvalidAuthorizationSignature)?;
     if recovered_authorization != *authority {
         return Err(Eip7702RevokeError::InvalidAuthorizationSignature);
     }
-
     let auth_tuple = encoded_authorization(
         &parsed.chain_id,
         &parsed.authorization_address,
@@ -267,83 +302,11 @@ pub fn finalize_eip7702_revoke(
     }
     .encode(&mut unsigned);
     unsigned.extend_from_slice(&payload);
-    let digest: [u8; 32] = Keccak256::digest(&unsigned).into();
-    let recovered_signer = recover_evm_address(&digest, outer_signature)
-        .map_err(|_| Eip7702RevokeError::InvalidSignature)?;
-    if recovered_signer != *authority {
-        return Err(Eip7702RevokeError::InvalidSignature);
-    }
-
-    let outer_fields = encoded_outer_signature(outer_signature);
-    let mut signed_payload = payload;
-    signed_payload.extend_from_slice(&outer_fields);
-    let mut raw_transaction = Vec::new();
-    raw_transaction.push(TYPE_4_TRANSACTION);
-    Header {
-        list: true,
-        payload_length: signed_payload.len(),
-    }
-    .encode(&mut raw_transaction);
-    raw_transaction.extend_from_slice(&signed_payload);
-    if raw_transaction.len() > MAX_EIP7702_REVOKE_SIGNED_LENGTH {
-        return Err(Eip7702RevokeError::SignedTransactionTooLong);
-    }
-    Ok(FinalizedEip7702Revoke {
-        transaction_hash: Keccak256::digest(&raw_transaction).into(),
-        raw_transaction,
-        recovered_signer,
+    Ok((
+        payload,
+        Keccak256::digest(&unsigned).into(),
         recovered_authorization,
-    })
-}
-
-/// Compute the outer type-4 digest after replacing the template authorization signature.
-///
-/// # Errors
-///
-/// Returns an error when the template or authorization signature is invalid.
-pub fn eip7702_revoke_outer_digest(
-    template: &[u8],
-    authority: &EvmAddress,
-    authorization_signature: &[u8],
-) -> Result<[u8; 32], Eip7702RevokeError> {
-    let parsed = parse_template(template, authority)?;
-    let signature: &[u8; 65] = authorization_signature
-        .try_into()
-        .map_err(|_| Eip7702RevokeError::InvalidAuthorizationSignature)?;
-    let auth_digest = authorization_digest(
-        &parsed.chain_id,
-        &parsed.authorization_address,
-        &parsed.authorization_nonce,
-    );
-    if recover_evm_address(&auth_digest, signature)
-        .map_err(|_| Eip7702RevokeError::InvalidAuthorizationSignature)?
-        != *authority
-    {
-        return Err(Eip7702RevokeError::InvalidAuthorizationSignature);
-    }
-    let auth_tuple = encoded_authorization(
-        &parsed.chain_id,
-        &parsed.authorization_address,
-        &parsed.authorization_nonce,
-        signature,
-    );
-    let mut auth_list = Vec::new();
-    Header {
-        list: true,
-        payload_length: auth_tuple.len(),
-    }
-    .encode(&mut auth_list);
-    auth_list.extend_from_slice(&auth_tuple);
-    let payload = replace_authorization_list(parsed.payload, &auth_list)?;
-    let mut unsigned = Vec::new();
-    unsigned.push(TYPE_4_TRANSACTION);
-    Header {
-        list: true,
-        payload_length: payload.len(),
-    }
-    .encode(&mut unsigned);
-    unsigned.extend_from_slice(&payload);
-    Ok(Keccak256::digest(unsigned).into())
+    ))
 }
 
 struct ParsedTemplate<'a> {
@@ -376,22 +339,22 @@ fn parse_template<'a>(
         return Err(Eip7702RevokeError::TrailingBytes);
     }
     let mut fields = payload;
-    let chain_id = uint256(
+    let chain_value = bounded_u64(
         take_integer(&mut fields, Eip7702RevokeError::InvalidChainId)?,
         Eip7702RevokeError::InvalidChainId,
     )?;
-    let chain_value = bounded_u64(&chain_id, Eip7702RevokeError::InvalidChainId)?;
     if chain_value == 0 {
         return Err(Eip7702RevokeError::InvalidChainId);
     }
-    let nonce = uint256(
+    let chain_id = u64_word(chain_value);
+    let nonce_value = bounded_u64(
         take_integer(&mut fields, Eip7702RevokeError::InvalidNonce)?,
         Eip7702RevokeError::InvalidNonce,
     )?;
-    let nonce_value = bounded_u64(&nonce, Eip7702RevokeError::InvalidNonce)?;
     if nonce_value > MAX_EIP7702_REVOKE_NONCE {
         return Err(Eip7702RevokeError::InvalidNonce);
     }
+    let nonce = u64_word(nonce_value);
     let priority = uint256(
         take_integer(&mut fields, Eip7702RevokeError::InvalidPriorityFee)?,
         Eip7702RevokeError::InvalidPriorityFee,
@@ -403,20 +366,20 @@ fn parse_template<'a>(
     if priority > max_fee {
         return Err(Eip7702RevokeError::InvalidPriorityFee);
     }
-    if max_fee.iter().all(|b| *b == 0) {
+    if is_zero(&max_fee) {
         return Err(Eip7702RevokeError::InvalidMaxFee);
     }
     if max_fee > u64_word(MAX_EIP7702_REVOKE_FEE_PER_GAS) {
         return Err(Eip7702RevokeError::InvalidMaxFee);
     }
-    let gas_limit = uint256(
+    let gas_value = bounded_u64(
         take_integer(&mut fields, Eip7702RevokeError::InvalidGasLimit)?,
         Eip7702RevokeError::InvalidGasLimit,
     )?;
-    let gas_value = bounded_u64(&gas_limit, Eip7702RevokeError::InvalidGasLimit)?;
     if !(EIP7702_REVOKE_INTRINSIC_GAS..=MAX_EIP7702_REVOKE_GAS_LIMIT).contains(&gas_value) {
         return Err(Eip7702RevokeError::InvalidGasLimit);
     }
+    let gas_limit = u64_word(gas_value);
     let destination = take_string(&mut fields, Eip7702RevokeError::InvalidDestination)?;
     let destination: [u8; 20] = destination
         .try_into()
@@ -535,14 +498,6 @@ fn encoded_authorization(
     tuple
 }
 
-fn encoded_outer_signature(signature: &[u8; 65]) -> Vec<u8> {
-    let mut out = Vec::new();
-    signature[64].encode(&mut out);
-    encode_uint256(&signature[..32], &mut out);
-    encode_uint256(&signature[32..64], &mut out);
-    out
-}
-
 fn authorization_digest(chain: &[u8; 32], address: &[u8; 20], nonce: &[u8; 32]) -> [u8; 32] {
     let mut body = Vec::new();
     encode_uint256(chain, &mut body);
@@ -580,40 +535,21 @@ fn take_string<'a>(
     fields: &mut &'a [u8],
     error: Eip7702RevokeError,
 ) -> Result<&'a [u8], Eip7702RevokeError> {
-    if fields.is_empty() {
-        return Err(Eip7702RevokeError::InvalidFieldCount);
-    }
-    Header::decode_bytes(fields, false).map_err(|_| error)
+    rlp_integer::take_string(fields, Eip7702RevokeError::InvalidFieldCount, error)
 }
 
 fn take_integer<'a>(
     fields: &mut &'a [u8],
     error: Eip7702RevokeError,
 ) -> Result<&'a [u8], Eip7702RevokeError> {
-    let value = take_string(fields, error)?;
-    if value.first() == Some(&0) {
-        return Err(error);
-    }
-    Ok(value)
+    rlp_integer::take_integer(fields, Eip7702RevokeError::InvalidFieldCount, error, error)
 }
 
 fn take_list<'a>(
     fields: &mut &'a [u8],
     error: Eip7702RevokeError,
 ) -> Result<&'a [u8], Eip7702RevokeError> {
-    if fields.is_empty() {
-        return Err(Eip7702RevokeError::InvalidFieldCount);
-    }
-    Header::decode_bytes(fields, true).map_err(|_| error)
-}
-
-fn bounded_u64(value: &[u8; 32], error: Eip7702RevokeError) -> Result<u64, Eip7702RevokeError> {
-    if value[..24].iter().any(|b| *b != 0) {
-        return Err(error);
-    }
-    Ok(u64::from_be_bytes(
-        value[24..].try_into().expect("fixed width"),
-    ))
+    rlp_integer::take_list(fields, Eip7702RevokeError::InvalidFieldCount, error)
 }
 
 #[cfg(test)]
@@ -703,28 +639,8 @@ mod tests {
         let auth_signature = key
             .sign_evm_digest(analysis.authorization_digest())
             .unwrap();
-        let auth_tuple = encoded_authorization(
-            &u64_word(1),
-            &ZERO_ADDRESS,
-            &u64_word(8),
-            auth_signature.as_bytes(),
-        );
-        let mut auth_list = Vec::new();
-        Header {
-            list: true,
-            payload_length: auth_tuple.len(),
-        }
-        .encode(&mut auth_list);
-        auth_list.extend_from_slice(&auth_tuple);
-        let payload = replace_authorization_list(analysis.template_payload(), &auth_list).unwrap();
-        let mut unsigned = vec![TYPE_4_TRANSACTION];
-        Header {
-            list: true,
-            payload_length: payload.len(),
-        }
-        .encode(&mut unsigned);
-        unsigned.extend_from_slice(&payload);
-        let outer_digest: [u8; 32] = Keccak256::digest(&unsigned).into();
+        let outer_digest =
+            eip7702_revoke_outer_digest(&template, &authority, auth_signature.as_bytes()).unwrap();
         let outer_signature = key.sign_evm_digest(&outer_digest).unwrap();
         let finalized = finalize_eip7702_revoke(
             &template,

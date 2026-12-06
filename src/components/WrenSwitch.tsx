@@ -17,7 +17,7 @@ import {
   wrenTextStyles,
 } from "../design/wren";
 
-export const WREN_SWITCH_GEOMETRY = Object.freeze({
+const WREN_SWITCH_GEOMETRY = Object.freeze({
   borderWidth: 1,
   height: 24,
   padding: 2,
@@ -25,7 +25,7 @@ export const WREN_SWITCH_GEOMETRY = Object.freeze({
   width: 44,
 });
 
-export function wrenSwitchThumbTravel(): number {
+function wrenSwitchThumbTravel(): number {
   const { borderWidth, padding, thumb, width } = WREN_SWITCH_GEOMETRY;
   return width - thumb - 2 * (padding + borderWidth);
 }

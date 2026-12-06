@@ -56,20 +56,13 @@ function actionsFor(
   return ["deposit", "withdraw"];
 }
 
-function actionLabel(action: AvailableAction): string {
-  switch (action) {
-    case "start-cooldown":
-      return "Start cooldown";
-    case "cancel-cooldown":
-      return "Cancel cooldown";
-    case "stake":
-      return "Stake";
-    case "withdraw":
-      return "Withdraw";
-    default:
-      return "Deposit";
-  }
-}
+const ACTION_LABELS: Readonly<Record<AvailableAction, string>> = {
+  "start-cooldown": "Start cooldown",
+  "cancel-cooldown": "Cancel cooldown",
+  stake: "Stake",
+  withdraw: "Withdraw",
+  deposit: "Deposit",
+};
 
 function nextProfile(
   progress: EarnWorkflowProgress,
@@ -487,7 +480,7 @@ export function EarnWorkflowActions({
       ? childExit
         ? "Complete exit"
         : "Start exit"
-      : actionLabel(currentAction);
+      : ACTION_LABELS[currentAction];
   const amountAsset = amountAssetFor(vault, variantId, currentAction);
   const amountSymbol = amountAsset.symbol;
   const cooldown = cooldownStatus(snapshot, variantId);
@@ -505,7 +498,7 @@ export function EarnWorkflowActions({
                 ? childExit
                   ? "Complete exit"
                   : "Start exit"
-                : actionLabel(action)
+                : ACTION_LABELS[action]
             }
             onPress={() => setSelectedAction(action)}
             selected={currentAction === action}

@@ -13,6 +13,7 @@ import {
 import {
   ERC20_TRANSFER_TRANSACTION_PROFILE,
   NATIVE_TRANSFER_TRANSACTION_PROFILE,
+  TransactionOperationCapacityError,
   beginTransactionReviewInTransaction,
   readTransactionOperationInTransaction,
   type BeginTransactionReviewInput,
@@ -576,13 +577,6 @@ function recoveryOf(
   );
 }
 
-function isTransactionOperationCapacityError(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    error.message === "Transaction operation capacity reached"
-  );
-}
-
 /**
  * Releases terminal Sweep associations under capacity pressure. Each call
  * must have an exact receipt or be interrupted before submission. The
@@ -863,7 +857,7 @@ export async function admitSweepReviewAndCall(
         input.review,
       );
     } catch (error) {
-      if (!isTransactionOperationCapacityError(error)) throw error;
+      if (!(error instanceof TransactionOperationCapacityError)) throw error;
       // The shared outbox has already pruned every unprotected row it safely
       // can. Release exactly one oldest terminal Sweep grouping, then
       // retry once in this same exclusive transaction. Every other error and

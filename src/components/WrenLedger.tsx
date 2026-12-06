@@ -65,6 +65,30 @@ function GroupedRows({ children }: PropsWithChildren) {
 }
 
 /** Perch's single-card navigation/data collection with quiet row hairlines. */
+function SectionHeader({
+  accessory,
+  largeText,
+  title,
+}: Readonly<{
+  accessory?: ReactNode;
+  largeText: boolean;
+  title?: string | undefined;
+}>) {
+  if (!title && !accessory) return null;
+  return (
+    <View style={[styles.sectionHeader, largeText && styles.headerLargeText]}>
+      {title ? (
+        <Text accessibilityRole="header" style={styles.sectionTitle}>
+          {title}
+        </Text>
+      ) : (
+        <View />
+      )}
+      {accessory ? <View style={styles.accessory}>{accessory}</View> : null}
+    </View>
+  );
+}
+
 export function WrenListSection({
   accessory,
   children,
@@ -76,22 +100,11 @@ export function WrenListSection({
   return (
     <View style={[styles.section, style]}>
       <WrenFilmFrame contentStyle={styles.collection}>
-        {title || accessory ? (
-          <View
-            style={[styles.sectionHeader, largeText && styles.headerLargeText]}
-          >
-            {title ? (
-              <Text accessibilityRole="header" style={styles.sectionTitle}>
-                {title}
-              </Text>
-            ) : (
-              <View />
-            )}
-            {accessory ? (
-              <View style={styles.accessory}>{accessory}</View>
-            ) : null}
-          </View>
-        ) : null}
+        <SectionHeader
+          accessory={accessory}
+          largeText={largeText}
+          title={title}
+        />
         <GroupedRows>{children}</GroupedRows>
       </WrenFilmFrame>
       {footer ? <View style={styles.footer}>{footer}</View> : null}
@@ -111,12 +124,11 @@ export function WrenFormSection({
   const largeText = useWrenLargeTextLayout();
   const fields = (
     <>
-      <View style={[styles.sectionHeader, largeText && styles.headerLargeText]}>
-        <Text accessibilityRole="header" style={styles.sectionTitle}>
-          {title}
-        </Text>
-        {accessory ? <View style={styles.accessory}>{accessory}</View> : null}
-      </View>
+      <SectionHeader
+        accessory={accessory}
+        largeText={largeText}
+        title={title}
+      />
       <View style={styles.formFlow}>{children}</View>
     </>
   );
@@ -146,22 +158,11 @@ export function WrenLedgerSection({
   return (
     <View style={[styles.section, style]}>
       <WrenFilmFrame style={emphasized && styles.emphasizedFrame}>
-        {title || accessory ? (
-          <View
-            style={[styles.sectionHeader, largeText && styles.headerLargeText]}
-          >
-            {title ? (
-              <Text accessibilityRole="header" style={styles.sectionTitle}>
-                {title}
-              </Text>
-            ) : (
-              <View />
-            )}
-            {accessory ? (
-              <View style={styles.accessory}>{accessory}</View>
-            ) : null}
-          </View>
-        ) : null}
+        <SectionHeader
+          accessory={accessory}
+          largeText={largeText}
+          title={title}
+        />
         {flow ? (
           <View style={styles.formFlow}>{children}</View>
         ) : (

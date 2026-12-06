@@ -1,4 +1,5 @@
 import type { Eip155ChainId } from "./chain";
+import { captureExactRecord, deepFreeze } from "./exactRecord";
 import {
   chainSigningProfile,
   matchesSigningFeeModel,
@@ -332,27 +333,7 @@ function exactRecord(
   keys: readonly string[],
   code: ContractCallPreflightErrorCode,
 ): ExactRecord {
-  try {
-    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate))
-      fail(code);
-    const prototype = Object.getPrototypeOf(candidate);
-    const ownKeys = Reflect.ownKeys(candidate);
-    if (
-      (prototype !== Object.prototype && prototype !== null) ||
-      ownKeys.length !== keys.length ||
-      ownKeys.some((key) => typeof key !== "string" || !keys.includes(key))
-    )
-      fail(code);
-    const snapshot = Object.create(null) as ExactRecord;
-    for (const key of keys) {
-      const descriptor = Object.getOwnPropertyDescriptor(candidate, key);
-      if (!descriptor?.enumerable || !("value" in descriptor)) fail(code);
-      snapshot[key] = descriptor.value;
-    }
-    return snapshot;
-  } catch {
-    fail(code);
-  }
+  return captureExactRecord(candidate, keys, () => fail(code));
 }
 
 function emptyArray(candidate: unknown, code: ContractCallPreflightErrorCode) {
@@ -376,15 +357,6 @@ function emptyArray(candidate: unknown, code: ContractCallPreflightErrorCode) {
   } catch {
     fail(code);
   }
-}
-
-function deepFreeze<T>(value: T): T {
-  if (value && typeof value === "object" && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    for (const child of Object.values(value as Record<string, unknown>))
-      deepFreeze(child);
-  }
-  return value;
 }
 
 function hash(

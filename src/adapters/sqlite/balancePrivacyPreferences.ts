@@ -1,5 +1,7 @@
 import type { SQLiteDatabase } from "expo-sqlite";
 
+import { createListenerSet } from "../../domain/listenerSet";
+
 import {
   BALANCE_PRIVACY_PREFERENCES_MAX,
   revalidateBalancePrivacyAccountId,
@@ -22,7 +24,7 @@ interface HiddenRow {
 
 export type BalancePrivacyPreferencesListener = () => void;
 
-const listeners = new Set<BalancePrivacyPreferencesListener>();
+const listeners = createListenerSet();
 
 function fail(message: string): never {
   throw new Error(`Balance privacy preferences are corrupt: ${message}`);
@@ -87,18 +89,11 @@ function sameScope(
 export function subscribeToBalancePrivacyPreferences(
   listener: BalancePrivacyPreferencesListener,
 ): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+  return listeners.subscribe(listener);
 }
 
 export function notifyBalancePrivacyPreferencesChanged(): void {
-  for (const listener of listeners) {
-    try {
-      listener();
-    } catch {
-      // One presentation consumer cannot block another from withdrawing data.
-    }
-  }
+  listeners.notify();
 }
 
 export async function readGlobalBalancePrivacyPreference(

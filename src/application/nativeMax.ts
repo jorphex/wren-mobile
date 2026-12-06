@@ -130,34 +130,3 @@ export async function convergeNativeMaxPreflight(
   }
   throw new NativeMaxAuthorityError("not-converged");
 }
-
-/** Exact quote binding seam; tests can exercise expiry and authority drift. */
-export async function revalidateNativeMaxQuote(
-  quote: NativeMaxQuote,
-  recipient: ResolvedSendRecipient,
-  nowMs: () => number,
-  rebuild: () => Promise<
-    Readonly<{ quote: NativeMaxQuote; preflight: NativeTransferPreflight }>
-  >,
-): Promise<NativeTransferPreflight> {
-  if (
-    nowMs() >= quote.evidence.expiresAtMs ||
-    quote.recipientAddress !== recipient.address
-  ) {
-    throw new NativeMaxAuthorityError("stale");
-  }
-  try {
-    const rebuilt = await rebuild();
-    if (
-      rebuilt.quote.amountBaseUnits !== quote.amountBaseUnits ||
-      rebuilt.quote.chainId !== quote.chainId ||
-      rebuilt.quote.recipientAddress !== quote.recipientAddress ||
-      rebuilt.quote.evidence.configFingerprint !==
-        quote.evidence.configFingerprint
-    )
-      throw new Error("max changed");
-    return rebuilt.preflight;
-  } catch {
-    throw new NativeMaxAuthorityError("stale");
-  }
-}

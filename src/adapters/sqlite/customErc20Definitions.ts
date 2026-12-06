@@ -3,6 +3,7 @@ import { getAddress, ZeroAddress } from "ethers";
 
 import { computeRpcConfigFingerprint } from "../rpc/router";
 import { createUnverifiedErc20AssetDefinition } from "../../domain/asset";
+import { captureExactRecord as captureRecord } from "../../domain/exactRecord";
 import {
   createCustomErc20MetadataObservation,
   revalidateCustomErc20MetadataObservation,
@@ -105,19 +106,14 @@ function canonicalTime(value: unknown, message: string): number {
 
 function canonicalAddress(value: unknown): string {
   if (typeof value !== "string" || value.length !== 42) invalid("address");
+  let canonical: string;
   try {
-    const canonical = getAddress(value);
-    if (canonical !== value || canonical === ZeroAddress) invalid("address");
-    return canonical;
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message.startsWith("Invalid stored custom ERC-20 definition")
-    ) {
-      throw error;
-    }
+    canonical = getAddress(value);
+  } catch {
     invalid("address");
   }
+  if (canonical !== value || canonical === ZeroAddress) invalid("address");
+  return canonical;
 }
 
 function canonicalFingerprint(value: unknown): `0x${string}` {
@@ -158,37 +154,7 @@ function captureExactRecord(
   expectedKeys: readonly string[],
   message = "request",
 ): ExactRecord {
-  if (!input || typeof input !== "object" || Array.isArray(input)) {
-    invalid(message);
-  }
-  try {
-    const prototype = Object.getPrototypeOf(input);
-    const keys = Reflect.ownKeys(input);
-    if (
-      (prototype !== Object.prototype && prototype !== null) ||
-      keys.length !== expectedKeys.length ||
-      keys.some((key) => typeof key !== "string" || !expectedKeys.includes(key))
-    ) {
-      invalid(message);
-    }
-    const captured = Object.create(null) as ExactRecord;
-    for (const key of expectedKeys) {
-      const descriptor = Object.getOwnPropertyDescriptor(input, key);
-      if (!descriptor?.enumerable || !("value" in descriptor)) {
-        invalid(message);
-      }
-      captured[key] = descriptor.value;
-    }
-    return captured;
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message.startsWith("Invalid stored custom ERC-20 definition")
-    ) {
-      throw error;
-    }
-    invalid(message);
-  }
+  return captureRecord(input, expectedKeys, () => invalid(message));
 }
 
 /** Reconstructs every stored semantic field through the pure evidence domain. */
