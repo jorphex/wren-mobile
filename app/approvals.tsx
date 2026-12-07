@@ -40,6 +40,7 @@ import { findReviewedTokenCatalogEntry } from "../src/domain/reviewedTokenCatalo
 import { formatBaseUnits } from "../src/domain/balance";
 import { wrenCopyFeedback } from "../src/components/WrenHaptics";
 import { WrenButton } from "../src/components/WrenButton";
+import { WrenEmptyState } from "../src/components/WrenEmptyState";
 import { WrenIcon } from "../src/components/WrenIcon";
 import { useWrenAccessibilityFocus } from "../src/components/WrenFocus";
 import { WrenLedgerSection } from "../src/components/WrenLedger";
@@ -61,6 +62,7 @@ type PageReads = {
 const NO_SCOPES = Object.freeze([]);
 const MAXIMUM = (1n << 256n) - 1n;
 const PERMIT2_MAXIMUM = (1n << 160n) - 1n;
+const wrenMascot = require("../assets/ui/wren-control-center-v1.png") as number;
 
 function permissionLabel(entry: ObservedTokenApproval): string {
   if (entry.kind === "nft-token") return `NFT #${BigInt(entry.tokenId)}`;
@@ -423,7 +425,9 @@ export default function TokenApprovalsScreen() {
           onAction={() => navigateOnce("/")}
         />
       ) : snapshot.entries.length === 0 ? (
-        <WrenStateView
+        <WrenEmptyState
+          image={wrenMascot}
+          imageStyle={styles.emptyMascot}
           title="No approvals found"
           message={
             snapshot.contract
@@ -744,4 +748,5 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.65 },
   identity: { flex: 1, gap: wrenSpace[1] },
   pages: { flexDirection: "row", flexWrap: "wrap", gap: wrenSpace[3] },
+  emptyMascot: { height: 64, width: 64 },
 });

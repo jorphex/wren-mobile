@@ -1,7 +1,11 @@
 empty-accounts-v2.png
+empty-connections-v15.png
 empty-contacts-v5.png
 empty-custom-tokens-v1.png
+onboarding-welcome.png
+wren-control-center-v1.png
 wren-empty-balances-v2.png
+wren-empty-requests-v2.png
   Copied byte-for-byte from the matching file in ../wren/asset/ui/.
   These are approved Wren desktop raster masters reused without cropping or
   resampling. They are decorative presentation only and establish no account,

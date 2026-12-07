@@ -40,6 +40,7 @@ import {
   wrenTextStyles,
 } from "../../design/wren";
 import { WrenButton } from "../WrenButton";
+import { WrenEmptyState } from "../WrenEmptyState";
 import { WrenHeaderAction } from "../WrenHeaderAction";
 import { WrenIcon } from "../WrenIcon";
 import { WrenInput } from "../WrenInput";
@@ -55,6 +56,9 @@ import { activityNetworkLabel } from "./activityNetworkPresentation";
 import { compactAddress } from "../../design/addressPresentation";
 
 const NO_ARCHIVED_ACTIVITY: ReadonlySet<string> = new Set();
+
+const emptyActivityImage =
+  require("../../../assets/ui/wren-empty-requests-v2.png") as number;
 
 export function ActivityScreen({
   accountScope,
@@ -372,13 +376,11 @@ function EmptyState({
     );
   }
   return (
-    <View style={styles.empty}>
-      <Text style={styles.emptyTitle}>No activity yet</Text>
-      <Text style={styles.emptyMessage}>
-        Sent transactions, connection requests, and recent token transfers
-        appear here.
-      </Text>
-    </View>
+    <WrenEmptyState
+      image={emptyActivityImage}
+      message="Sent transactions, connection requests, and recent token transfers appear here."
+      title="No activity yet"
+    />
   );
 }
 

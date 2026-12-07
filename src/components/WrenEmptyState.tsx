@@ -5,7 +5,13 @@ import type {
   StyleProp,
   ViewStyle,
 } from "react-native";
-import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import {
+  Image,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
 
 import {
   wrenColors,
@@ -24,12 +30,12 @@ export type WrenEmptyStateProps = Readonly<{
   style?: StyleProp<ViewStyle>;
 }>;
 
-/** Compact copy-first empty state within its owning collection. */
+/** Compact illustrated empty state within its owning collection or screen. */
 export function WrenEmptyState({
   action,
   expanded = false,
-  image: _image,
-  imageStyle: _imageStyle,
+  image,
+  imageStyle,
   message,
   style,
   title,
@@ -45,6 +51,13 @@ export function WrenEmptyState({
         style,
       ]}
     >
+      <Image
+        accessibilityElementsHidden
+        importantForAccessibility="no"
+        resizeMode="contain"
+        source={image}
+        style={[styles.image, imageStyle]}
+      />
       <View style={[styles.copy, largeText && styles.largeTextCopy]}>
         <Text style={styles.title}>{title}</Text>
         <Text style={styles.message}>{message}</Text>
@@ -56,26 +69,33 @@ export function WrenEmptyState({
 
 const styles = StyleSheet.create({
   root: {
+    alignItems: "center",
     justifyContent: "center",
-    minHeight: 96,
+    minHeight: 132,
     overflow: "hidden",
     paddingHorizontal: wrenSpace[4],
     paddingVertical: wrenSpace[4],
-    position: "relative",
   },
-  expanded: { minHeight: 112, paddingVertical: wrenSpace[6] },
-  copy: { maxWidth: "100%", zIndex: 1 },
-  largeTextRoot: { minHeight: 112 },
+  expanded: { minHeight: 168, paddingVertical: wrenSpace[6] },
+  image: {
+    height: 76,
+    marginBottom: wrenSpace[3],
+    width: 156,
+  },
+  copy: { alignItems: "center", maxWidth: 280 },
+  largeTextRoot: { minHeight: 148 },
   largeTextCopy: { maxWidth: "100%" },
   title: {
     ...wrenTextStyles.small,
     color: wrenColors.textPrimary,
     fontFamily: wrenTextStyles.heading.fontFamily,
+    textAlign: "center",
   },
   message: {
     ...wrenTextStyles.caption,
     color: wrenColors.textTertiary,
     marginTop: wrenSpace[1],
+    textAlign: "center",
   },
-  action: { alignItems: "flex-start", marginTop: wrenSpace[4] },
+  action: { alignItems: "center", marginTop: wrenSpace[4] },
 });

@@ -1,6 +1,6 @@
 import Constants from "expo-constants";
 import { useRouter } from "expo-router";
-import { Linking, StyleSheet, View } from "react-native";
+import { Image, Linking, StyleSheet, Text, View } from "react-native";
 
 import WrenVaultModule from "../../modules/wren-vault";
 import {
@@ -12,14 +12,17 @@ import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenListRow } from "../../src/components/WrenListRow";
 import { WrenScreen } from "../../src/components/WrenScreen";
 import { useSingleAction } from "../../src/components/useSingleAction";
-import { wrenColors, wrenSpace } from "../../src/design/wren";
+import { wrenColors, wrenSpace, wrenTextStyles } from "../../src/design/wren";
 
 // Matches the repository URL declared by the Rust workspace and native module.
 const SOURCE_URL = "https://github.com/jorphex/wren-mobile";
+const wrenMascot =
+  require("../../assets/ui/wren-control-center-v1.png") as number;
 
 export default function AboutWrenScreen() {
   const router = useRouter();
   const openSource = useSingleAction();
+  const version = Constants.expoConfig?.version ?? "Unavailable";
   return (
     <WrenScreen
       backLabel="Settings"
@@ -29,12 +32,22 @@ export default function AboutWrenScreen() {
       title="About Wren"
     >
       <View style={styles.content}>
+        <View style={styles.hero}>
+          <Image
+            accessibilityElementsHidden
+            importantForAccessibility="no"
+            resizeMode="contain"
+            source={wrenMascot}
+            style={styles.mascot}
+          />
+          <Text style={styles.heroTitle}>Wren</Text>
+          <Text style={styles.heroSubtitle}>
+            Version {version} · Local self-custody
+          </Text>
+        </View>
         <WrenLedgerSection title="Build">
           <WrenFactRow label="Product" value="Wren" />
-          <WrenFactRow
-            label="Version"
-            value={Constants.expoConfig?.version ?? "Unavailable"}
-          />
+          <WrenFactRow label="Version" value={version} />
           <WrenFactRow label="License" value="GPL-3.0" />
           {WrenVaultModule.qualificationBuild === true ? (
             <WrenFactRow
@@ -72,5 +85,13 @@ export default function AboutWrenScreen() {
 }
 
 const styles = StyleSheet.create({
-  content: { gap: wrenSpace[5] },
+  content: { gap: wrenSpace[4] },
+  hero: {
+    alignItems: "center",
+    gap: wrenSpace[1],
+    paddingVertical: wrenSpace[2],
+  },
+  mascot: { height: 64, width: 64 },
+  heroTitle: { ...wrenTextStyles.heading, color: wrenColors.textPrimary },
+  heroSubtitle: { ...wrenTextStyles.caption, color: wrenColors.textMuted },
 });

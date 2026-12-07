@@ -23,6 +23,7 @@ import { wrenColors, wrenSpace, wrenTextStyles } from "../../design/wren";
 import { useSingleAction } from "../useSingleAction";
 import { WrenActionShelf } from "../WrenActionShelf";
 import { WrenButton } from "../WrenButton";
+import { WrenEmptyState } from "../WrenEmptyState";
 import { WrenFactRow, WrenLedgerSection } from "../WrenLedger";
 import { WrenNotice } from "../WrenNotice";
 import { WrenReviewOverlay } from "../WrenReviewOverlay";
@@ -142,6 +143,9 @@ export function WalletConnectDisconnectReview(
   );
 }
 
+const emptyConnectionsImage =
+  require("../../../assets/ui/empty-connections-v15.png") as number;
+
 export function ConnectedSessions({
   configuredChains,
   controller,
@@ -205,18 +209,17 @@ export function ConnectedSessions({
       ) : null}
       {controller.state.sessions === 0 ? (
         signingAccountPresent ? (
-          <WrenStateView
-            compact
-            actionLabel="Connect an app"
-            kind="empty"
+          <WrenEmptyState
+            action={<WrenButton label="Connect an app" onPress={onConnect} />}
+            image={emptyConnectionsImage}
+            imageStyle={styles.emptyArtwork}
             message="Scan a WalletConnect QR code or paste a connection link."
-            onAction={onConnect}
             title="No connected apps"
           />
         ) : (
-          <WrenStateView
-            compact
-            kind="empty"
+          <WrenEmptyState
+            image={emptyConnectionsImage}
+            imageStyle={styles.emptyArtwork}
             message="Select a signing account to connect an app."
             title="Signing account required"
           />
@@ -327,6 +330,7 @@ function SessionPermissionRow({
 
 const styles = StyleSheet.create({
   disconnect: { alignSelf: "flex-start" },
+  emptyArtwork: { height: 72, width: 176 },
   sessionFlow: { gap: wrenSpace[3] },
   error: { ...wrenTextStyles.small, color: wrenColors.danger },
 });

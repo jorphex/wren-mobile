@@ -13,6 +13,7 @@ import {
 import {
   AccessibilityInfo,
   AppState,
+  Image,
   Platform,
   StyleSheet,
   Text,
@@ -29,8 +30,10 @@ import {
   withProtectedNativePresentation,
 } from "../../adapters/nativeVault/nativePresentation";
 import { WrenButton } from "../WrenButton";
-import { WrenMark } from "../WrenMark";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../design/wren";
+
+const wrenMascot =
+  require("../../../assets/ui/wren-control-center-v1.png") as number;
 
 const AppPrivacyCoveredContext = createContext(false);
 
@@ -205,7 +208,11 @@ export function AppPrivacyCover({
             style={styles.cover}
           >
             <View accessibilityElementsHidden style={styles.mark}>
-              <WrenMark size={52} />
+              <Image
+                resizeMode="contain"
+                source={wrenMascot}
+                style={styles.mascot}
+              />
             </View>
             <Text
               accessible
@@ -257,7 +264,12 @@ const styles = StyleSheet.create({
     right: 0,
     top: 0,
   },
-  mark: { marginBottom: wrenSpace[5] },
+  mark: {
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: wrenSpace[4],
+  },
+  mascot: { height: 72, width: 72 },
   title: { ...wrenTextStyles.title, textAlign: "center" },
   body: {
     ...wrenTextStyles.body,
