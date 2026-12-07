@@ -137,7 +137,12 @@ const styles = StyleSheet.create({
   inputGroup: { position: "relative" },
   leadingIcon: { position: "absolute", left: 12, top: 18, zIndex: 1 },
   inputWithIcon: { paddingLeft: 38 },
-  inputFocused: { borderColor: wrenColors.focus },
+  inputFocused: {
+    borderBottomColor: wrenColors.focus,
+    borderLeftColor: wrenColors.focus,
+    borderRightColor: wrenColors.focus,
+    borderTopColor: wrenColors.focus,
+  },
   inputDisabled: { opacity: 0.55 },
   group: { gap: wrenSpace[2] },
   label: {
@@ -157,7 +162,13 @@ const styles = StyleSheet.create({
     paddingVertical: wrenSpace[3],
   },
   technicalInput: { fontFamily: wrenFonts.monoRegular },
-  inputError: { borderColor: wrenColors.danger },
+  inputError: {
+    backgroundColor: wrenColors.dangerSoft,
+    borderBottomColor: wrenColors.danger,
+    borderLeftColor: wrenColors.danger,
+    borderRightColor: wrenColors.danger,
+    borderTopColor: wrenColors.danger,
+  },
   supporting: wrenTextStyles.caption,
   error: { ...wrenTextStyles.caption, color: wrenColors.danger },
 });

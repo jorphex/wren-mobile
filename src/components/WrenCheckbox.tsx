@@ -98,7 +98,7 @@ const styles = StyleSheet.create({
   box: {
     ...wrenBevels.sunken,
     alignItems: "center",
-    borderRadius: wrenRadii.control,
+    borderRadius: wrenRadii.checkbox,
     height: 24,
     justifyContent: "center",
     width: 24,

@@ -1,3 +1,4 @@
+import { LinearGradient } from "expo-linear-gradient";
 import type { RefObject } from "react";
 import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
 
@@ -110,6 +111,20 @@ function HomeQuickAction({
         pressFeedback.pressed && !disabled && primary && styles.pressedPrimary,
       ]}
     >
+      {!disabled && !pressFeedback.pressed ? (
+        <View pointerEvents="none" style={styles.sheenClip}>
+          <LinearGradient
+            colors={
+              primary
+                ? ["rgba(250, 245, 233, 0.14)", "rgba(250, 245, 233, 0)"]
+                : ["rgba(255, 255, 255, 0.04)", "rgba(255, 255, 255, 0)"]
+            }
+            end={{ x: 0.5, y: primary ? 0.52 : 0.55 }}
+            start={{ x: 0.5, y: 0 }}
+            style={StyleSheet.absoluteFill}
+          />
+        </View>
+      ) : null}
       <WrenIcon
         color={
           primary && !disabled
@@ -159,6 +174,15 @@ const styles = StyleSheet.create({
     lineHeight: 16,
   },
   actionLabelPrimary: { color: wrenColors.textInverse },
+  sheenClip: {
+    borderRadius: wrenRadii.control - 1,
+    bottom: 0,
+    left: 0,
+    overflow: "hidden",
+    position: "absolute",
+    right: 0,
+    top: 0,
+  },
   pressed: {
     ...wrenPressedBevels.neutral,
     backgroundColor: wrenColors.active,

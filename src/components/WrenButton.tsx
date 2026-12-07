@@ -1,3 +1,4 @@
+import { LinearGradient } from "expo-linear-gradient";
 import {
   forwardRef,
   useEffect,
@@ -129,13 +130,31 @@ export const WrenButton = forwardRef<
                 {
                   translateY: pressProgress.interpolate({
                     inputRange: [0, 1],
-                    outputRange: [2, 0],
+                    outputRange: [1, 0],
                   }),
                 },
               ],
             },
           ]}
         >
+          {!unavailable &&
+          !pressed &&
+          (variant === "primary" ||
+            variant === "secondary" ||
+            variant === "danger") ? (
+            <View pointerEvents="none" style={styles.sheenClip}>
+              <LinearGradient
+                colors={
+                  variant === "primary"
+                    ? ["rgba(250, 245, 233, 0.14)", "rgba(250, 245, 233, 0)"]
+                    : ["rgba(255, 255, 255, 0.04)", "rgba(255, 255, 255, 0)"]
+                }
+                end={{ x: 0.5, y: variant === "primary" ? 0.52 : 0.55 }}
+                start={{ x: 0.5, y: 0 }}
+                style={StyleSheet.absoluteFill}
+              />
+            </View>
+          ) : null}
           <View
             pointerEvents="none"
             style={[styles.focusRing, !focused && styles.hidden]}
@@ -242,6 +261,15 @@ const styles = StyleSheet.create({
   },
   disabledPrimaryLabel: { color: wrenColors.textMuted },
   hidden: { opacity: 0 },
+  sheenClip: {
+    borderRadius: wrenRadii.control - 1,
+    bottom: 0,
+    left: 0,
+    overflow: "hidden",
+    position: "absolute",
+    right: 0,
+    top: 0,
+  },
   pressedDepth: { elevation: 0, shadowOpacity: 0.12 },
   focusRing: {
     borderColor: wrenColors.focus,

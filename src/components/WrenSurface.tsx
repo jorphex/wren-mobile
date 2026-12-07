@@ -22,11 +22,12 @@ export function WrenFilmFrame({
     <View style={[styles.frame, style]} testID={testID}>
       <LinearGradient
         colors={["rgba(242, 244, 239, 0.018)", "rgba(242, 244, 239, 0)"]}
-        end={{ x: 0.55, y: 1 }}
+        end={{ x: 0.35, y: 0.46 }}
         pointerEvents="none"
         start={{ x: 0, y: 0 }}
         style={StyleSheet.absoluteFill}
       />
+      <View pointerEvents="none" style={styles.specularTop} />
       <View style={[styles.frameContent, contentStyle]}>{children}</View>
     </View>
   );
@@ -74,8 +75,16 @@ const styles = StyleSheet.create({
     backgroundColor: wrenColors.filmFrame,
     borderColor: wrenColors.filmFrameBorder,
     borderRadius: wrenRadii.emphasized,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     overflow: "hidden",
+  },
+  specularTop: {
+    backgroundColor: wrenColors.filmFrameSpecular,
+    height: 1,
+    left: 0,
+    position: "absolute",
+    right: 0,
+    top: 0,
   },
   frameContent: { zIndex: 1 },
   group: { overflow: "hidden" },

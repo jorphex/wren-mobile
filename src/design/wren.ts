@@ -17,7 +17,7 @@ export const wrenColors = {
   active: "#202A23",
   inset: "#070A08",
   overlay: "#0C100E",
-  borderSubtle: "rgba(137, 149, 139, 0.10)",
+  borderSubtle: "rgba(150, 182, 150, 0.10)",
   border: "#3D493F",
   borderStrong: "#5A695C",
   textPrimary: "#F2F4EF",
@@ -62,13 +62,14 @@ export const wrenColors = {
   bevelDeep: "#050806",
   sunkenEdge: "#020403",
   sunkenLift: "#2B352D",
-  separator: "rgba(137, 149, 139, 0.10)",
+  separator: "rgba(150, 182, 150, 0.10)",
   selectionInset: "#29231B",
   selectionInsetBorder: "#947953",
-  /* Matte charcoal collections retain a little canvas atmosphere and a quiet
-     warm edge. Depth belongs to controls rather than every content group. */
-  filmFrame: "rgba(14, 18, 15, 0.64)",
-  filmFrameBorder: "rgba(137, 149, 139, 0.40)",
+  /* Transparent collections let the canvas atmosphere show through untouched
+     with a quiet sage edge and subtle top sheen. */
+  filmFrame: "transparent",
+  filmFrameBorder: "rgba(150, 182, 150, 0.16)",
+  filmFrameSpecular: "rgba(255, 255, 255, 0.05)",
   primaryBevelDeep: "#513E28",
   primaryBevelLight: "#B79A70",
   primaryBevelDark: "#816A47",
@@ -108,11 +109,12 @@ export function wrenTabBarContentHeight(fontScale: number): number {
 }
 
 export const wrenRadii = {
-  input: 9,
-  chip: 9,
-  icon: 9,
+  checkbox: 4,
+  input: 7,
+  chip: 7,
+  icon: 7,
   sm: 10,
-  control: 9,
+  control: 7,
   /** Perch's bounded review, position, form, and sheet edge. */
   emphasized: 10,
   pill: 999,
@@ -339,7 +341,9 @@ export const wrenSelectionInset = {
   ...wrenBevels.sunken,
   backgroundColor: wrenColors.selectionInset,
   borderBottomColor: wrenColors.selectionInsetBorder,
+  borderLeftColor: wrenColors.selectionInsetBorder,
   borderRightColor: wrenColors.selectionInsetBorder,
+  borderTopColor: wrenColors.selectionInsetBorder,
   elevation: 0,
   shadowOpacity: 0,
 } as const satisfies ViewStyle;

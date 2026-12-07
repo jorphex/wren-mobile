@@ -61,7 +61,7 @@ export function HomeAccountHeader({
           importantForAccessibility="no-hide-descendants"
           style={styles.brand}
         >
-          <WrenMark size={36} />
+          <WrenMark size={30} />
           <Text style={styles.wordmark}>Wren</Text>
         </View>
         <View style={[styles.actions, largeText && styles.actionsLargeText]}>
@@ -116,7 +116,7 @@ export function HomeAccountHeader({
             <WrenIcon
               color={wrenColors.gold}
               name={accountType === "watch" ? "account" : "wallet"}
-              size={20}
+              size={17}
             />
           </View>
           <View style={styles.identity}>
@@ -128,12 +128,16 @@ export function HomeAccountHeader({
               {accountName}
             </Text>
             <Text numberOfLines={1} style={styles.address}>
-              {compactAddress(accountAddress)}
+              {accountType === "watch"
+                ? `${compactAddress(accountAddress)} · Watch-only`
+                : compactAddress(accountAddress)}
             </Text>
-            {accountType === "watch" ? (
-              <Text style={styles.address}>Watch-only</Text>
-            ) : null}
           </View>
+          <WrenIcon
+            color={wrenColors.textMuted}
+            name="chevron-down"
+            size={14}
+          />
         </Pressable>
         <Pressable
           accessibilityHint="Copies the complete account address"
@@ -169,8 +173,7 @@ const styles = StyleSheet.create({
   root: {
     alignItems: "stretch",
     flexDirection: "column",
-    gap: wrenSpace[2],
-    minHeight: 104,
+    gap: wrenSpace[1],
   },
   rootLargeText: { alignItems: "stretch" },
   brandRow: {
@@ -178,15 +181,15 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: wrenSpace[3],
     justifyContent: "space-between",
-    minHeight: 48,
+    minHeight: 40,
   },
   brand: { alignItems: "center", flexDirection: "row", gap: wrenSpace[1] },
   wordmark: {
     color: wrenColors.textPrimary,
     fontFamily: wrenFonts.uiHeadingBold,
-    fontSize: 27,
-    lineHeight: 34,
-    letterSpacing: -0.8,
+    fontSize: 24,
+    lineHeight: 30,
+    letterSpacing: -0.7,
   },
   accountGroup: {
     alignSelf: "stretch",
@@ -201,18 +204,18 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: "row",
     gap: wrenSpace[2],
-    minHeight: 48,
+    minHeight: 44,
     minWidth: 0,
-    paddingHorizontal: wrenSpace[2],
-    paddingVertical: wrenSpace[2],
+    paddingHorizontal: wrenSpace[1],
+    paddingVertical: wrenSpace[1],
   },
   accountMark: {
     alignItems: "center",
     backgroundColor: wrenColors.goldSoft,
-    borderRadius: wrenRadii.sm,
-    height: 30,
+    borderRadius: wrenRadii.icon,
+    height: 28,
     justifyContent: "center",
-    width: 30,
+    width: 28,
   },
   identity: { flex: 1, minWidth: 0 },
   name: {
@@ -223,6 +226,8 @@ const styles = StyleSheet.create({
   address: {
     ...wrenTextStyles.mono,
     color: wrenColors.textMuted,
+    fontSize: 12,
+    lineHeight: 16,
   },
   actions: { alignItems: "center", flexDirection: "row", flexShrink: 0 },
   actionsLargeText: { alignSelf: "center", flex: 1, minWidth: 0 },
@@ -230,8 +235,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     borderRadius: wrenRadii.control,
     justifyContent: "center",
-    height: 48,
-    width: 48,
+    height: 44,
+    width: 44,
   },
   network: {
     ...wrenShadows.control,
@@ -243,7 +248,7 @@ const styles = StyleSheet.create({
     gap: wrenSpace[1],
     justifyContent: "center",
     maxWidth: 148,
-    minHeight: 48,
+    minHeight: 40,
     paddingHorizontal: wrenSpace[2],
   },
   networkLargeText: { flex: 1, maxWidth: undefined },

@@ -58,7 +58,7 @@ export function useWrenPressFeedback(disabled = false) {
               {
                 translateY: progress.interpolate({
                   inputRange: [0, 1],
-                  outputRange: [2, 0],
+                  outputRange: [1, 0],
                 }),
               },
             ],

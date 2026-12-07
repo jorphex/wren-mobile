@@ -597,10 +597,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexDirection: "row",
     gap: wrenSpace[2],
-    paddingHorizontal: wrenSpace[3],
+    paddingHorizontal: 14,
   },
   coverageStatus: {
-    paddingHorizontal: wrenSpace[3],
+    paddingHorizontal: 14,
     paddingBottom: wrenSpace[2],
   },
   timelineLabel: {
@@ -614,7 +614,7 @@ const styles = StyleSheet.create({
   content: {
     flexGrow: 1,
     paddingBottom: wrenSpace[3],
-    paddingTop: wrenSpace[4],
+    paddingTop: wrenSpace[1],
   },
   emptyTimelineContent: {
     flexGrow: 0,
