@@ -14,7 +14,7 @@ import {
   Text,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import {
   wrenColors,
@@ -69,6 +69,13 @@ export function WrenScreen({
   titleRef,
 }: WrenScreenProps) {
   const tabRoot = presentation === "tab";
+  const insets = useSafeAreaInsets();
+  const safeAreaPadding = {
+    paddingBottom: tabRoot ? 0 : insets.bottom,
+    paddingLeft: insets.left,
+    paddingRight: insets.right,
+    paddingTop: insets.top,
+  };
   const fixedShelf = actionShelf ?? footer;
   const hasRouteHeader = !tabRoot && (onBack !== undefined || headerAction);
   // All screens share the single static root WrenBackground.
@@ -118,10 +125,7 @@ export function WrenScreen({
       style={styles.safeArea}
       {...(testID === undefined ? {} : { testID })}
     >
-      <SafeAreaView
-        {...(tabRoot ? { edges: ["top", "left", "right"] as const } : {})}
-        style={styles.safeArea}
-      >
+      <View style={[styles.safeArea, safeAreaPadding]}>
         {hasRouteHeader ? (
           <View style={styles.header}>
             <View style={styles.headerLead}>
@@ -182,7 +186,7 @@ export function WrenScreen({
             </View>
           ) : null}
         </KeyboardAvoidingView>
-      </SafeAreaView>
+      </View>
     </Background>
   );
 }

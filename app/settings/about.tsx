@@ -42,11 +42,10 @@ export default function AboutWrenScreen() {
           />
           <Text style={styles.heroTitle}>Wren</Text>
           <Text style={styles.heroSubtitle}>
-            Version {version} · Local self-custody
+            Self-custodial Ethereum wallet
           </Text>
         </View>
         <WrenLedgerSection title="Build">
-          <WrenFactRow label="Product" value="Wren" />
           <WrenFactRow label="Version" value={version} />
           <WrenFactRow label="License" value="GPL-3.0" />
           {WrenVaultModule.qualificationBuild === true ? (
@@ -55,14 +54,6 @@ export default function AboutWrenScreen() {
               value="Qualification · test funds only"
             />
           ) : null}
-        </WrenLedgerSection>
-        <WrenLedgerSection title="Custody">
-          <WrenFactRow label="Wallet data" value="Stored on this device" />
-          <WrenFactRow
-            label="Recovery"
-            value="Your recovery phrase or private key"
-          />
-          <WrenFactRow label="Cloud account" value="None" />
         </WrenLedgerSection>
         <WrenListSection title="Project">
           <WrenListRow
