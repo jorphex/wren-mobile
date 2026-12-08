@@ -91,7 +91,7 @@ internal object AndroidTransactionReviewUi {
       details = AndroidWrenSigningUi.vertical(context).apply {
         (layoutParams as LinearLayout.LayoutParams).topMargin = inset
         background = AndroidWrenSigningUi.panelBackground(context, insetPanel = true)
-        setPadding(inset, inset, inset, 0)
+        setPadding(inset, inset, inset, inset)
       }
       lateinit var disclosure: Button
       disclosure = AndroidWrenSigningUi.disclosure(context, "Show transaction details") {

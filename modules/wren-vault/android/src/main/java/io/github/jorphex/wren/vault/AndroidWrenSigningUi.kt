@@ -609,9 +609,10 @@ internal object AndroidWrenSigningUi {
     context: Context,
     content: String,
     action: () -> Unit,
-  ): Button = Button(context).apply {
+  ): Button = ActionButton(context).apply {
     text = "$content  ›"
     isAllCaps = false
+    includeFontPadding = false
     minHeight = context.dp(48)
     minimumHeight = context.dp(48)
     minimumWidth = 0
@@ -633,7 +634,7 @@ internal object AndroidWrenSigningUi {
     layoutParams = LinearLayout.LayoutParams(
       LinearLayout.LayoutParams.MATCH_PARENT,
       LinearLayout.LayoutParams.WRAP_CONTENT,
-    ).apply { bottomMargin = context.dp(4) }
+    )
   }
 
   fun setActionEnabled(action: Button?, enabled: Boolean) {

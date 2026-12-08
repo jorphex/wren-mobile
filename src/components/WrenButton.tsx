@@ -181,8 +181,8 @@ export const WrenButton = forwardRef<
           <Text
             style={[
               styles.label,
+              !(busy || icon) && styles.labelGrow,
               styles[`${variant}Label`],
-              busy || icon ? styles.labelWithIcon : undefined,
               disabled &&
                 !busy &&
                 variant === "primary" &&
@@ -232,7 +232,6 @@ const styles = StyleSheet.create({
     ...wrenTactileBevels.danger,
   },
   label: {
-    flexGrow: 1,
     flexShrink: 1,
     fontFamily: wrenFonts.uiSemibold,
     fontSize: wrenType.control,
@@ -241,10 +240,11 @@ const styles = StyleSheet.create({
     textAlign: "center",
     textAlignVertical: "center",
   },
-  labelWithIcon: { paddingHorizontal: wrenSpace[5] },
+  labelGrow: { flexGrow: 1 },
   iconSlot: {
-    left: wrenSpace[4],
-    position: "absolute",
+    alignItems: "center",
+    flexShrink: 0,
+    justifyContent: "center",
   },
   primaryLabel: { color: wrenColors.textInverse },
   secondaryLabel: { color: wrenColors.textPrimary },
