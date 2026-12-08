@@ -7,7 +7,7 @@ function read(path) {
 }
 
 describe("native Web3 V3 keystore import boundary", () => {
-  it("Android keystore import remains qualification-only before parsing", () => {
+  it("Android keystore import checks its distribution gate before parsing", () => {
     const capabilities = read(
       "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/AndroidBuildCapabilities.kt",
     );
@@ -16,7 +16,7 @@ describe("native Web3 V3 keystore import boundary", () => {
     );
     assert.match(
       capabilities,
-      /const val DISTRIBUTION_WEB3_KEYSTORE_IMPORT_ENABLED = false/,
+      /const val DISTRIBUTION_WEB3_KEYSTORE_IMPORT_ENABLED = true/,
     );
     assert.match(
       capabilities,

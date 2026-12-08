@@ -6,14 +6,14 @@ function read(path) {
   return readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 }
 
-test("Android V3 signing remains qualification-only before parsing", () => {
+test("Android V3 signing checks its distribution gate before parsing", () => {
   const capabilities = read(
     "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/AndroidBuildCapabilities.kt",
   );
   const module = read(
     "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/WrenVaultModule.kt",
   );
-  assert.match(capabilities, /DISTRIBUTION_EIP712_V3_SIGNING_ENABLED = false/);
+  assert.match(capabilities, /DISTRIBUTION_EIP712_V3_SIGNING_ENABLED = true/);
   assert.match(
     capabilities,
     /DISTRIBUTION_EIP712_V3_SIGNING_ENABLED \|\| qualificationBuild/,

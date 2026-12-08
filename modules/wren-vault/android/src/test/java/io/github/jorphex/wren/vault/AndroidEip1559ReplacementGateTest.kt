@@ -9,9 +9,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidEip1559ReplacementGateTest {
-  @Test fun `ordinary distribution remains closed before replacement request parsing`() {
-    assertFalse(AndroidBuildCapabilities.DISTRIBUTION_EIP1559_REPLACEMENT_SIGNING_ENABLED)
-    assertEquals(!AndroidBuildCapabilities.qualificationBuild, AndroidEip1559ReplacementLaunchGate.rejectsBeforeParse())
+  @Test fun `replacement capability is enabled and parser rejects malformed requests`() {
+    assertTrue(AndroidBuildCapabilities.DISTRIBUTION_EIP1559_REPLACEMENT_SIGNING_ENABLED)
+    assertFalse(AndroidEip1559ReplacementLaunchGate.rejectsBeforeParse())
     assertNull(AndroidEip1559ReplacementRequestParser.parse(mapOf("kind" to "eip1559Replacement"), 1))
   }
 

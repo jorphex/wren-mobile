@@ -9,9 +9,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidSweepCallPolicyTest {
-  @Test fun `ordinary build gate is independent and precedes parsing`() {
-    assertFalse(AndroidBuildCapabilities.DISTRIBUTION_SWEEP_CALL_SIGNING_ENABLED)
-    assertEquals(!AndroidBuildCapabilities.qualificationBuild, AndroidSweepCallLaunchGate.rejectsBeforeParse())
+  @Test fun `Sweep distribution gate is enabled and parser rejects malformed requests`() {
+    assertTrue(AndroidBuildCapabilities.DISTRIBUTION_SWEEP_CALL_SIGNING_ENABLED)
+    assertFalse(AndroidSweepCallLaunchGate.rejectsBeforeParse())
     assertNull(AndroidSweepCallRequestParser.parse(mapOf("kind" to "sweepCall"), signer(), NOW))
   }
 

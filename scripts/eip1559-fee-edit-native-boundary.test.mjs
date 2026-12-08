@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 const read = (path) => readFileSync(path, "utf8");
 
-test("Android fee editing remains qualification-only", () => {
+test("Android fee editing is enabled in distribution", () => {
   const capabilities = read(
     "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/AndroidBuildCapabilities.kt",
   );
@@ -13,7 +13,7 @@ test("Android fee editing remains qualification-only", () => {
   );
   assert.match(
     capabilities,
-    /DISTRIBUTION_EIP1559_FEE_EDIT_ENABLED\s*=\s*false/u,
+    /DISTRIBUTION_EIP1559_FEE_EDIT_ENABLED\s*=\s*true/u,
   );
   assert.match(
     capabilities,

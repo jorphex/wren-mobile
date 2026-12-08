@@ -21,9 +21,9 @@ class AndroidErc20TransferGateTest {
     assertFalse(authority.matches(selectedSigner, request.selectedChainAuthority()))
   }
 
-  @Test fun `erc20 capability rejects before any parsing boundary`() {
-    assertEquals(!AndroidBuildCapabilities.qualificationBuild, AndroidErc20TransferLaunchGate.rejectsBeforeParse())
-    assertEquals(false, AndroidBuildCapabilities.DISTRIBUTION_ERC20_TRANSFER_SIGNING_ENABLED)
+  @Test fun `erc20 capability is enabled in distribution`() {
+    assertFalse(AndroidErc20TransferLaunchGate.rejectsBeforeParse())
+    assertEquals(true, AndroidBuildCapabilities.DISTRIBUTION_ERC20_TRANSFER_SIGNING_ENABLED)
   }
 
   @Test fun `fixed analysis exposes token facts and rejects mutation`() {

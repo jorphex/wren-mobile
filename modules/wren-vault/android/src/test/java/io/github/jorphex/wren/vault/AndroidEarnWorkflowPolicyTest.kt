@@ -9,12 +9,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidEarnWorkflowPolicyTest {
-  @Test fun `Earn distribution capability is a separate literal false gate`() {
-    assertFalse(AndroidEarnWorkflowLaunchGate.DISTRIBUTION_EARN_WORKFLOW_ENABLED)
-    assertEquals(
-      !AndroidBuildCapabilities.qualificationBuild,
-      AndroidEarnWorkflowLaunchGate.rejectsBeforeParse(),
-    )
+  @Test fun `Earn distribution capability is independently enabled`() {
+    assertTrue(AndroidEarnWorkflowLaunchGate.DISTRIBUTION_EARN_WORKFLOW_ENABLED)
+    assertFalse(AndroidEarnWorkflowLaunchGate.rejectsBeforeParse())
     assertEquals(
       AndroidBuildCapabilities.earnWorkflowEnabled,
       AndroidEarnWorkflowLaunchGate.enabled,

@@ -6,7 +6,7 @@ function read(path) {
   return readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 }
 
-test("ordinary Android and every iOS build reject Sweep before parsing", () => {
+test("Android checks Sweep gate before parsing and every iOS build rejects Sweep before parsing", () => {
   const capabilities = read(
     "modules/wren-vault/android/src/main/java/io/github/jorphex/wren/vault/AndroidBuildCapabilities.kt",
   );
@@ -15,7 +15,7 @@ test("ordinary Android and every iOS build reject Sweep before parsing", () => {
   );
   const iosPolicy = read("modules/wren-vault/ios/IOSSweepCall.swift");
   const iosModule = read("modules/wren-vault/ios/WrenVaultModule.swift");
-  assert.match(capabilities, /DISTRIBUTION_SWEEP_CALL_SIGNING_ENABLED = false/);
+  assert.match(capabilities, /DISTRIBUTION_SWEEP_CALL_SIGNING_ENABLED = true/);
   assert.match(
     capabilities,
     /DISTRIBUTION_SWEEP_CALL_SIGNING_ENABLED \|\| qualificationBuild/,

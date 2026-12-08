@@ -8,12 +8,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidEip712V3PolicyTest {
-  @Test fun `ordinary gate is independent while qualification may exercise complete path`() {
-    assertFalse(AndroidBuildCapabilities.DISTRIBUTION_EIP712_V3_SIGNING_ENABLED)
-    assertEquals(
-      AndroidBuildCapabilities.qualificationBuild,
-      AndroidBuildCapabilities.eip712V3SigningEnabled,
-    )
+  @Test fun `distribution enables EIP-712 V3 signing capability`() {
+    assertTrue(AndroidBuildCapabilities.DISTRIBUTION_EIP712_V3_SIGNING_ENABLED)
+    assertTrue(AndroidBuildCapabilities.eip712V3SigningEnabled)
   }
 
   @Test fun `parser admits only exact public source bytes and commitment`() {

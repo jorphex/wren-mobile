@@ -4,17 +4,12 @@ import java.math.BigInteger
 import kotlin.math.abs
 
 /**
- * A separately named, literal-false production boundary.  Do not fold this into the generic
+ * Independent Android Earn capability boundary. Do not fold this into the generic
  * contract-call capability: Earn has its own qualification and product enablement decision.
  */
 internal object AndroidEarnWorkflowLaunchGate {
-  const val DISTRIBUTION_EARN_WORKFLOW_ENABLED = false
+  const val DISTRIBUTION_EARN_WORKFLOW_ENABLED = true
 
-  /**
-   * This remains an independent literal-false distribution boundary. The
-   * package-suffixed qualification build is the only non-distribution path;
-   * its public status is derived from the same capability.
-   */
   val enabled: Boolean =
     DISTRIBUTION_EARN_WORKFLOW_ENABLED || AndroidBuildCapabilities.earnWorkflowEnabled
 

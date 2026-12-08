@@ -11,7 +11,7 @@ const iosModule = readFileSync(
   "utf8",
 );
 
-test("distribution capabilities remain independent literal false values", () => {
+test("Android distribution capabilities are enabled while iOS remains dormant", () => {
   for (const name of [
     "SECRET_FLOWS",
     "SEED_DERIVATION",
@@ -23,7 +23,7 @@ test("distribution capabilities remain independent literal false values", () => 
   ]) {
     assert.match(
       capabilities,
-      new RegExp(`DISTRIBUTION_${name}_ENABLED = false`),
+      new RegExp(`DISTRIBUTION_${name}_ENABLED = true`),
     );
   }
   assert.match(iosModule, /Constant\("qualificationBuild"\) \{ false \}/u);
