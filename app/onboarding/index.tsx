@@ -73,7 +73,7 @@ export default function OnboardingWelcomeScreen() {
           <WrenMark accessibilityLabel="Wren" size={34} />
           <View style={styles.intro}>
             <Text accessibilityRole="header" style={styles.heading}>
-              Your wallet, on your device.
+              Wren
             </Text>
             <Text style={styles.body}>
               Create, import, or watch an account. You control its recovery.
