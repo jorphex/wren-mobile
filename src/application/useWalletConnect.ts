@@ -194,13 +194,9 @@ function configuredProjectId() {
 function createNativeSigningHandler(
   qualification: Pick<
     WalletConnectQualificationOptions,
-    | "qualificationBuild"
-    | "canSignPersonalMessage"
-    | "canSignEip712V3"
-    | "canSignEip712V4"
+    "canSignPersonalMessage" | "canSignEip712V3" | "canSignEip712V4"
   >,
 ): WalletConnectSigningHandler | undefined {
-  if (qualification?.qualificationBuild !== true) return;
   const personalSign = qualification.canSignPersonalMessage === true;
   const eip712V3 = qualification.canSignEip712V3 === true;
   const eip712V4 = qualification.canSignEip712V4 === true;
@@ -249,17 +245,11 @@ export function useWalletConnect(
   const signingHandler = useMemo(
     () =>
       createNativeSigningHandler({
-        qualificationBuild,
         canSignPersonalMessage,
         canSignEip712V3,
         canSignEip712V4,
       }),
-    [
-      qualificationBuild,
-      canSignPersonalMessage,
-      canSignEip712V3,
-      canSignEip712V4,
-    ],
+    [canSignPersonalMessage, canSignEip712V3, canSignEip712V4],
   );
   const transport = useRef<WalletConnectTransport | undefined>(undefined);
   const configuredOnce = useRef(false);
@@ -586,7 +576,15 @@ export function useWalletConnect(
 
   useEffect(() => {
     if (state.status !== "ready") return;
-    const qualified = qualificationBuild && qualificationDatabase !== undefined;
+    const qualified =
+      qualificationDatabase !== undefined &&
+      (qualificationBuild ||
+        canSignPersonalMessage ||
+        canSignEip712V3 ||
+        canSignEip712V4 ||
+        canSignNativeTransfer ||
+        canSignContractCall ||
+        canExecuteWalletCalls);
     signingChains.current = qualifiedSigningChains ?? [];
     const supportsChain = (id: string) => signingChains.current.includes(id);
     if (

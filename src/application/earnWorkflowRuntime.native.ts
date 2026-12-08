@@ -83,10 +83,7 @@ export async function executeQualificationEarnWorkflowStep(
     if (lifecycle.signal.aborted)
       throw new EarnWorkflowExecutionError("unavailable");
     const status = await nativeVault.getStatus();
-    if (
-      status.qualificationBuild !== true ||
-      status.canExecuteEarnWorkflow !== true
-    ) {
+    if (status.canExecuteEarnWorkflow !== true) {
       throw new EarnWorkflowExecutionError("unavailable");
     }
     const chain = (await readEvmChainRegistry(database)).selected;

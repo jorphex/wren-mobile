@@ -48,11 +48,7 @@ export function validateFoundationStatus(value: unknown): VaultStatus {
     status.locked !== true ||
     status.walletCount !== 0 ||
     typeof status.qualificationBuild !== "boolean" ||
-    !EXACT_CAPABILITY_NAMES.every(
-      (name) => typeof status[name] === "boolean",
-    ) ||
-    (status.qualificationBuild === false &&
-      EXACT_CAPABILITY_NAMES.some((name) => status[name] !== false))
+    !EXACT_CAPABILITY_NAMES.every((name) => typeof status[name] === "boolean")
   ) {
     unsupported();
   }

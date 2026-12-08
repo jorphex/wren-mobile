@@ -84,7 +84,7 @@ export default function NetworkEndpointEditorScreen() {
   const chainId =
     typeof params.chainId === "string" ? params.chainId : undefined;
   const database = usePublicDatabase();
-  const qualificationBuild = WrenVaultModule.qualificationBuild;
+  const qualificationBuild = WrenVaultModule.nativeSigningEnabled === true;
   const navigation = useNavigation();
   const router = useRouter();
   const [original, setOriginal] = useState<EvmChainConfig>();

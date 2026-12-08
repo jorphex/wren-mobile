@@ -135,10 +135,7 @@ export default function TokenApprovalsScreen() {
       const status = await nativeVault.getStatus();
       if (!current()) return;
       setSnapshot(next);
-      setCapable(
-        status.qualificationBuild === true &&
-          status.canSignContractCall === true,
-      );
+      setCapable(status.canSignContractCall === true);
       const lastPage = Math.max(
         0,
         Math.ceil(next.entries.length / TOKEN_APPROVAL_PAGE_SIZE) - 1,

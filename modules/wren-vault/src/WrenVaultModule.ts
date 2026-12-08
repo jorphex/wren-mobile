@@ -35,6 +35,7 @@ import type {
 
 declare class WrenVaultModule extends NativeModule {
   readonly qualificationBuild: boolean;
+  readonly nativeSigningEnabled: boolean;
   getStatusAsync(): Promise<WrenVaultStatus>;
   getSigningProfilesAsync?(): Promise<unknown>;
   inspectSigningProfileAsync?(envelope: string): Promise<unknown>;

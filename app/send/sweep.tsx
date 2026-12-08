@@ -36,7 +36,7 @@ export default function SweepScreen() {
         void (async () => {
           const status = await nativeVault.getStatus();
           if (current !== generation) return;
-          if (!status.qualificationBuild || !status.canSignSweepCall) {
+          if (!status.canSignSweepCall) {
             setEntry("unavailable");
             return;
           }

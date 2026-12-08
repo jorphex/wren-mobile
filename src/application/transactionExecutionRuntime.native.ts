@@ -23,14 +23,12 @@ import {
   executeNativeTransfer,
 } from "./nativeTransferExecution";
 import {
-  ERC20_TRANSFER_EXECUTION_ENABLED,
   Erc20TransferExecutionError,
   executeAdmittedErc20TransferFeeEdit,
   executeProductionErc20Transfer,
   type Erc20TransferExecutionInput,
 } from "./erc20TransferExecution";
 import {
-  EIP7702_REVOCATION_EXECUTION_ENABLED,
   Eip7702RevocationExecutionError,
   executeProductionEip7702Revocation,
 } from "./eip7702Revocation";
@@ -213,7 +211,6 @@ export async function executeAndSubmitNativeTransferFeeEdit(
 > {
   const status = await nativeVault.getStatus();
   if (
-    status.qualificationBuild !== true ||
     status.canEditEip1559Fees !== true ||
     status.canSignNativeTransfer !== true
   ) {
@@ -305,7 +302,6 @@ export async function executeAndSubmitContractCallFeeEdit(
 > {
   const status = await nativeVault.getStatus();
   if (
-    status.qualificationBuild !== true ||
     status.canEditEip1559Fees !== true ||
     status.canSignContractCall !== true
   ) {
@@ -359,10 +355,7 @@ export async function executeAndSubmitErc20Transfer(
   } catch {
     throw new Erc20TransferExecutionError("unavailable");
   }
-  if (
-    ERC20_TRANSFER_EXECUTION_ENABLED !== true &&
-    (status.qualificationBuild !== true || status.canTransferErc20 !== true)
-  ) {
+  if (status.canTransferErc20 !== true) {
     throw new Erc20TransferExecutionError("unavailable");
   }
   let rpc: RpcRouter;
@@ -375,7 +368,7 @@ export async function executeAndSubmitErc20Transfer(
     const result = await runWithCancellation(rpc, options.signal, () =>
       executeProductionErc20Transfer(database, rpc, nativeVault, input, {
         randomBytes: getRandomBytesAsync,
-        qualificationBuild: status.qualificationBuild,
+        qualificationBuild: status.canTransferErc20,
         ...(options.nowMs ? { nowMs: options.nowMs } : {}),
         ...(options.signal ? { signal: options.signal } : {}),
         ...(options.beforeNativeSigning && {
@@ -407,11 +400,7 @@ export async function executeAndSubmitErc20TransferFeeEdit(
   } catch {
     throw new Erc20TransferExecutionError("unavailable");
   }
-  if (
-    status.qualificationBuild !== true ||
-    status.canEditEip1559Fees !== true ||
-    status.canTransferErc20 !== true
-  ) {
+  if (status.canEditEip1559Fees !== true || status.canTransferErc20 !== true) {
     throw new Erc20TransferExecutionError("unavailable");
   }
   let rpc: RpcRouter;
@@ -460,10 +449,7 @@ export async function executeAndSubmitEip7702Revocation(
   >
 > {
   const status = await nativeVault.getStatus();
-  if (
-    EIP7702_REVOCATION_EXECUTION_ENABLED !== true &&
-    (status.qualificationBuild !== true || status.canRevokeEip7702 !== true)
-  ) {
+  if (status.canRevokeEip7702 !== true) {
     throw new Eip7702RevocationExecutionError("unavailable");
   }
   const rpc = await currentRpc(database);
@@ -471,7 +457,7 @@ export async function executeAndSubmitEip7702Revocation(
     const result = await runWithCancellation(rpc, options.signal, () =>
       executeProductionEip7702Revocation(database, rpc, nativeVault, {
         randomBytes: getRandomBytesAsync,
-        qualificationBuild: status.qualificationBuild,
+        qualificationBuild: status.canRevokeEip7702,
         target,
         ...(options.signal ? { signal: options.signal } : {}),
         ...(options.nowMs ? { nowMs: options.nowMs } : {}),

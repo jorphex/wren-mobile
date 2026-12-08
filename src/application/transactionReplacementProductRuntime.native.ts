@@ -65,13 +65,10 @@ function isEligibleOperation(
 }
 
 async function capabilityAvailable(): Promise<boolean> {
-  if (WrenVaultModule.qualificationBuild !== true) return false;
+  if (WrenVaultModule.nativeSigningEnabled !== true) return false;
   try {
     const status = await nativeVault.getStatus();
-    return (
-      status.qualificationBuild === true &&
-      status.canSignEip1559Replacement === true
-    );
+    return status.canSignEip1559Replacement === true;
   } catch {
     return false;
   }
@@ -108,7 +105,7 @@ export async function readTransactionReplacementProductView(
   database: SQLiteDatabase,
   operationId: string,
 ): Promise<TransactionReplacementProductView> {
-  if (WrenVaultModule.qualificationBuild !== true) {
+  if (WrenVaultModule.nativeSigningEnabled !== true) {
     return Object.freeze({
       eligible: false,
       authorityAvailable: false,
@@ -265,7 +262,7 @@ export async function discardRecoveredTransactionReplacementProduct(
   database: SQLiteDatabase,
   attemptId: string,
 ): Promise<TransactionReplacementAttempt> {
-  if (WrenVaultModule.qualificationBuild !== true)
+  if (WrenVaultModule.nativeSigningEnabled !== true)
     throw new Error("replacement-unavailable");
   return discardRecoveredSignedTransactionReplacement(
     createTransactionReplacementRepository(database),

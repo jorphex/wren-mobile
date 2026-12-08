@@ -444,6 +444,7 @@ public class WrenVaultModule: Module {
   public func definition() -> ModuleDefinition {
     Name("WrenVault")
     Constant("qualificationBuild") { false }
+    Constant("nativeSigningEnabled") { false }
 
     OnCreate {
       IOSSweepContinuationRegistry.clear()

@@ -1077,10 +1077,7 @@ async function assertQualified(
   dependencies: TransactionReplacementRuntimeDependencies,
 ): Promise<void> {
   const status = await dependencies.native.getStatus();
-  if (
-    status.qualificationBuild !== true ||
-    status.canSignEip1559Replacement !== true
-  ) {
+  if (status.canSignEip1559Replacement !== true) {
     fail("unavailable");
   }
 }

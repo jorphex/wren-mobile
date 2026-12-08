@@ -133,7 +133,9 @@ export const nativeVault: VaultPort &
     const status = validateFoundationStatus(
       await WrenVaultModule.getStatusAsync(),
     );
-    if (status.qualificationBuild) await loadSigningProfiles();
+    if (status.canStoreSecrets || status.qualificationBuild) {
+      await loadSigningProfiles();
+    }
     return status;
   },
   async reconcile(snapshot: VaultReconciliationSnapshot) {
@@ -462,14 +464,11 @@ export const nativeVault: VaultPort &
     const status = validateFoundationStatus(
       await WrenVaultModule.getStatusAsync(),
     );
-    if (
-      status.qualificationBuild !== true ||
-      status.canSignSweepCall !== true
-    ) {
+    if (status.canSignSweepCall !== true) {
       throw new Error("Native Sweep review is unavailable");
     }
     return Object.freeze({
-      qualificationBuild: true as const,
+      qualificationBuild: status.qualificationBuild,
       canReviewSweep: true as const,
     });
   },

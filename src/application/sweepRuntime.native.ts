@@ -101,7 +101,7 @@ export class SweepRuntimeError extends Error {
 export interface SweepRuntimeNativeReviewPort extends SweepNativeCallReviewPort {
   getSweepCapability(): Promise<
     Readonly<{
-      readonly qualificationBuild: true;
+      readonly qualificationBuild?: boolean;
       readonly canReviewSweep: true;
     }>
   >;
@@ -1277,11 +1277,7 @@ async function requireNativeCapability(
     fail("unavailable");
   }
   active(signal);
-  if (
-    !status ||
-    status.qualificationBuild !== true ||
-    status.canReviewSweep !== true
-  ) {
+  if (!status || status.canReviewSweep !== true) {
     fail("unavailable");
   }
 }

@@ -93,10 +93,7 @@ export function createProductionWalletCallHandler(
       options.supportsChain(chainId),
     async executeSendCalls(request, readRuntime) {
       const status = await nativeVault.getStatus();
-      if (
-        status.qualificationBuild !== true ||
-        status.canExecuteWalletCalls !== true
-      ) {
+      if (status.canExecuteWalletCalls !== true) {
         return Object.freeze({ outcome: "unavailable" });
       }
       const admittedGeneration = generation;
@@ -346,8 +343,12 @@ export function createProductionWalletConnectTransactionHandler(
       >[0],
     ) {
       const status = await nativeVault.getStatus();
-      if (status.qualificationBuild !== true)
+      if (
+        status.canSignNativeTransfer !== true &&
+        status.canSignContractCall !== true
+      ) {
         return Object.freeze({ outcome: "unavailable" as const });
+      }
       const parsed = request.transaction;
       if (parsed.fees && status.canEditEip1559Fees !== true) {
         return Object.freeze({ outcome: "unavailable" as const });

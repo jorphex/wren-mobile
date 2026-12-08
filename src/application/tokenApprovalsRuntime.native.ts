@@ -38,7 +38,6 @@ export async function revokeObservedTokenApproval(
         !current.chain.enabled ||
         current.selectedChainId !== candidate.chainId ||
         allowanceConfigFingerprint(current.chain) !== fingerprint ||
-        status.qualificationBuild !== true ||
         status.canSignContractCall !== true ||
         !canReviewTokenApproval(current.entry)
       )

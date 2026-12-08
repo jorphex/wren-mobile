@@ -617,7 +617,7 @@ export default function SendScreen() {
   const stageHeading = useRef<Text>(null);
   const vault = useVaultLifecycle(database);
   const openSweep =
-    vault.status?.qualificationBuild && vault.status.canSignSweepCall
+    vault.status?.canSignSweepCall === true
       ? () => navigateOnce("/send/sweep")
       : undefined;
   const enabledAssets = useEnabledAssetPortfolios(
@@ -1537,12 +1537,10 @@ export default function SendScreen() {
 
   if (routeAsset.kind === "erc20") {
     const canTransfer =
-      vault.phase === "ready" &&
-      vault.status.qualificationBuild === true &&
-      vault.status.canTransferErc20 === true;
+      vault.phase === "ready" && vault.status.canTransferErc20 === true;
     if (
       !canTransfer &&
-      (!WrenVaultModule.qualificationBuild || vault.phase !== "starting")
+      (!WrenVaultModule.nativeSigningEnabled || vault.phase !== "starting")
     ) {
       return (
         <WrenScreen onBack={leaveSend} title="Send token">
@@ -1643,7 +1641,6 @@ export default function SendScreen() {
             contactPickerOpen={contactPickerOpen}
             feeControl={
               vault.phase === "ready" &&
-              vault.status.qualificationBuild === true &&
               vault.status.canEditEip1559Fees === true ? (
                 <SendFeeControl
                   busy={feeControl.busy}

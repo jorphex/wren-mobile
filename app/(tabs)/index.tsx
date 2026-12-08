@@ -1587,7 +1587,7 @@ export default function HomeScreen() {
             action={
               <WrenButton
                 label="Add account"
-                onPress={() => navigateOnce("/accounts")}
+                onPress={() => navigateOnce("/accounts/add")}
                 style={styles.emptyAction}
               />
             }

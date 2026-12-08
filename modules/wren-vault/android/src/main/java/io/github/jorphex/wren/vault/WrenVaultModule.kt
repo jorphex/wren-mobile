@@ -44,13 +44,14 @@ class WrenVaultModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("WrenVault")
     Constant("qualificationBuild") { AndroidBuildCapabilities.qualificationBuild }
+    Constant("nativeSigningEnabled") { AndroidBuildCapabilities.secretFlowsEnabled }
 
     OnCreate {
       AndroidSweepContinuationRegistry.clear()
       clearAdmissionSnapshots()
       coordinator = appContext.reactContext?.let(::AndroidVaultCoordinator)
       backupMarkers = appContext.reactContext?.let(::AndroidVaultBackupMarkerStore)
-      if (AndroidBuildCapabilities.qualificationBuild) {
+      if (AndroidBuildCapabilities.secretFlowsEnabled) {
         signedChainProfiles = appContext.reactContext?.let { context ->
           val issuer = AndroidSignedChainProfileVerifier.issuer(BuildConfig.WREN_NETWORK_PROFILE_ISSUER_SPKI)
           AndroidSignedChainProfileStore(context, issuer)

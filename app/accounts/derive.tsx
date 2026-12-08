@@ -71,7 +71,7 @@ type RouteState =
   | { readonly phase: "unavailable"; readonly message: string };
 
 export default function DeriveAccountScreen() {
-  if (WrenVaultModule.qualificationBuild !== true) {
+  if (WrenVaultModule.nativeSigningEnabled !== true) {
     return <DerivationUnavailableScreen />;
   }
   return <EnabledDeriveAccountScreen />;

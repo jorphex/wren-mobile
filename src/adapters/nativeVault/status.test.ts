@@ -138,11 +138,21 @@ describe("native vault status admission", () => {
       () => validateFoundationStatus({ ...VALID_STATUS, walletCount: 1 }),
       /unsupported status/,
     );
+    assert.deepEqual(
+      validateFoundationStatus({
+        ...VALID_STATUS,
+        canSignNativeTransfer: true,
+      }),
+      {
+        ...VALID_STATUS,
+        canSignNativeTransfer: true,
+      },
+    );
     assert.throws(
       () =>
         validateFoundationStatus({
           ...VALID_STATUS,
-          canSignNativeTransfer: true,
+          canSignNativeTransfer: "true",
         }),
       /unsupported status/,
     );

@@ -54,7 +54,7 @@ void SplashScreen.preventAutoHideAsync();
 const BOOTSTRAP_WATCHDOG_MS = 5_000;
 
 export default function RootLayout() {
-  const qualificationBuild = WrenVaultModule.qualificationBuild === true;
+  const qualificationBuild = WrenVaultModule.nativeSigningEnabled === true;
   const [fontsLoaded, fontError] = useFonts({
     FiraCodeDesktop_400Regular: require("../assets/fonts/FiraCode-Regular.ttf"),
     FiraCodeDesktop_500Medium: require("../assets/fonts/FiraCode-Medium.ttf"),

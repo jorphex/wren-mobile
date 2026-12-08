@@ -83,12 +83,9 @@ function now(clock: () => number): number {
 }
 
 async function requireQualificationCapability(): Promise<void> {
-  if (WrenVaultModule.qualificationBuild !== true) fail("unavailable");
+  if (WrenVaultModule.nativeSigningEnabled !== true) fail("unavailable");
   const status = await nativeVault.getStatus();
-  if (
-    status.qualificationBuild !== true ||
-    status.canEditEip1559Fees !== true
-  ) {
+  if (status.canEditEip1559Fees !== true) {
     fail("unavailable");
   }
 }
