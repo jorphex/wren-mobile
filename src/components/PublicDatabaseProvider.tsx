@@ -23,7 +23,7 @@ function openPublicDatabase(): Promise<SQLiteDatabase> {
     .then(async (database) => {
       await bootstrapProductDatabase(database, async (connection) => {
         await initializePublicDatabase(connection);
-        if (!WrenVaultModule.qualificationBuild) return;
+        if (!WrenVaultModule.nativeSigningEnabled) return;
         const chains = await listEvmChainConfigs(connection);
         await reconcileSigningProfiles(
           chains

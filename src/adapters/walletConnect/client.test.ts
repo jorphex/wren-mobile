@@ -3609,7 +3609,7 @@ describe("WalletConnect transport settlement", () => {
     assert.deepEqual(client.disconnects, [topic]);
   });
 
-  test("advertises and settles V3 only in a qualification build with complete native handlers", async () => {
+  test("advertises and settles V3 only when complete native handlers are present", async () => {
     const ordinaryClient = new FakeWalletKitClient();
     ordinaryClient.session.namespaces.eip155.methods.push(
       "eth_signTypedData_v3",
@@ -3625,8 +3625,9 @@ describe("WalletConnect transport settlement", () => {
       undefined,
       safetyRuntime([]),
     );
-    await waitFor(() => ordinaryClient.disconnects.length === 1);
-    assert.equal(ordinary.sessionCount(), 0);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(ordinaryClient.disconnects.length, 0);
+    assert.equal(ordinary.sessionCount(), 1);
 
     const incompleteClient = new FakeWalletKitClient();
     incompleteClient.session.namespaces.eip155.methods.push(

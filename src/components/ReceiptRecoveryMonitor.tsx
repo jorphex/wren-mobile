@@ -21,12 +21,7 @@ function createRpc(chain: EvmChainConfig): RpcRouter {
 
 async function recoverEarn(database: SQLiteDatabase, signal: AbortSignal) {
   const status = await nativeVault.getStatus();
-  if (
-    !status.qualificationBuild ||
-    !status.canExecuteEarnWorkflow ||
-    signal.aborted
-  )
-    return false;
+  if (!status.canExecuteEarnWorkflow || signal.aborted) return false;
   await recoverEarnWorkflowForegroundReceipts({
     database,
     signal,
@@ -38,8 +33,7 @@ async function recoverEarn(database: SQLiteDatabase, signal: AbortSignal) {
 
 async function recoverSweep(database: SQLiteDatabase, signal: AbortSignal) {
   const status = await nativeVault.getStatus();
-  if (!status.qualificationBuild || !status.canSignSweepCall || signal.aborted)
-    return false;
+  if (!status.canSignSweepCall || signal.aborted) return false;
   await recoverAdmittedSweepOperations({
     database,
     signal,

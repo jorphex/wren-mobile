@@ -2999,7 +2999,6 @@ export class WalletConnectTransport {
 
   private canEip712V3() {
     return (
-      this.qualificationBuild &&
       this.account?.type !== "watch" &&
       this.signingHandler?.eip712V3 !== undefined &&
       this.signingHandler.cancelEip712V3 !== undefined &&

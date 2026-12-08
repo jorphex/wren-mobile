@@ -153,7 +153,7 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
           snapshot = Object.freeze({
             account: accounts.selected,
             configuredChains: chains.chains,
-            qualifications: WrenVaultModule.qualificationBuild
+            qualifications: WrenVaultModule.nativeSigningEnabled
               ? await readSigningRpcQualifications(transaction)
               : [],
             supportedChains: Object.freeze(
@@ -168,7 +168,7 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
         const { account, configuredChains, supportedChains, qualifications } =
           snapshot;
         const signingChains =
-          WrenVaultModule.qualificationBuild &&
+          WrenVaultModule.nativeSigningEnabled &&
           account &&
           account.type !== "watch"
             ? walletConnectSigningChains(configuredChains, qualifications)
@@ -236,10 +236,8 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
   }, [database]);
 
   const qualificationBuild = WrenVaultModule.qualificationBuild === true;
-  const qualifiedVault =
-    qualificationBuild &&
-    vaultStatus !== undefined &&
-    vaultStatus.qualificationBuild === true;
+  const nativeSigningEnabled = WrenVaultModule.nativeSigningEnabled === true;
+  const qualifiedVault = nativeSigningEnabled && vaultStatus !== undefined;
   const canSignPersonalMessage =
     qualifiedVault && vaultStatus.canSignPersonalMessage === true;
   const canSignEip712V3 =
@@ -253,7 +251,7 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
   const canExecuteWalletCalls =
     qualifiedVault && vaultStatus.canExecuteWalletCalls === true;
   const canManageWalletChains =
-    qualificationBuild && (canSignNativeTransfer || canSignContractCall);
+    nativeSigningEnabled && (canSignNativeTransfer || canSignContractCall);
   const signingChains =
     authority.phase === "ready" ? authority.signingChains : undefined;
   const qualification = useMemo(
@@ -291,11 +289,11 @@ export function WalletConnectProvider({ children }: PropsWithChildren) {
       ? authority.supportedChains
       : DEFAULT_SUPPORTED_CHAINS;
   const authorityTransientlyUnavailable =
-    authority.phase === "error" || (qualificationBuild && vaultStatusFailed);
+    authority.phase === "error" || (nativeSigningEnabled && vaultStatusFailed);
   const walletConnectAuthorityReady =
     authority.phase === "ready" &&
     !authorityTransientlyUnavailable &&
-    (!qualificationBuild || qualifiedVault) &&
+    (!nativeSigningEnabled || qualifiedVault) &&
     admissibleChains.length > 0;
   // The transport requires a non-empty configuration even while authority is
   // withdrawn. accountStateReady remains false, so this fallback advertises

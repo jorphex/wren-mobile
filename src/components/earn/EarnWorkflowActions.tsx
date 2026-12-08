@@ -275,9 +275,7 @@ export function EarnWorkflowActions({
         setAvailability("checking");
         const status = await nativeVault.getStatus();
         if (!current()) return;
-        const capable =
-          status.qualificationBuild === true &&
-          status.canExecuteEarnWorkflow === true;
+        const capable = status.canExecuteEarnWorkflow === true;
         setAvailability(capable ? "available" : "unavailable");
         if (!capable) {
           setProgress([]);
