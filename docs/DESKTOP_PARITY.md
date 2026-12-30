@@ -1,41 +1,24 @@
 # Desktop parity map
 
-The baseline is Wren Desktop **0.1.14**. The table maps each desktop feature to its mobile
-behavior. See [product flows](FLOWS.md) and [device qualification](QUALIFICATION.md).
+Maps Wren Desktop features to Wren Mobile (`v0.1.0`, Android `arm64-v8a` live; iOS dormant). See [product flows](FLOWS.md) and [device qualification](QUALIFICATION.md).
 
-| Desktop 0.1.14 feature                            | Status   | Mobile behavior                                                                                                         |
-| ------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------- |
-| Seed and private-key signers                      | Replaced | The [native vault](ARCHITECTURE.md#vault-boundary) reports capabilities per flow                                        |
-| Web3 Secret Storage import                        | Replaced | [Native V3 import](ARCHITECTURE.md#secret-input-reveal-and-import)                                                      |
-| Watch-only accounts                               | Ported   | [Watch accounts](FLOWS.md#scan-and-resolve-a-recipient) resolve ENS on configured Ethereum mainnet                      |
-| Accounts, chains, RPC, balances, and tokens       | Ported   | Shared rules with mobile storage and [RPC routing](ARCHITECTURE.md#networks-and-rpc)                                    |
-| Held token discovery and prices                   | Ported   | [Bounded discovery](FLOWS.md#catalog-discovery-and-search) and [unverified fallback quotes](FLOWS.md#prices-and-totals) |
-| Transaction and signature review                  | Ported   | Review of exact payloads and [typed-data disclosure](FLOWS.md#message-and-typed-data-signing)                           |
-| Token authorizations                              | Ported   | [Observed permissions, approval limits, and native revocation](FLOWS.md#allowances-and-revocation)                      |
-| Simulation, effects, and traces                   | Ported   | [Configured-RPC simulation and anchored call fallback](FLOWS.md#single-call-preflight-and-execution)                    |
-| Address book and safety checks                    | Ported   | Local attestations and [strict archives](FLOWS.md#contacts-and-archives)                                                |
-| Send                                              | Replaced | [Mobile composer](FLOWS.md#send), native review, and Activity recovery                                                  |
-| Yearn Earn                                        | Ported   | Read-only positions and [Android native actions](FLOWS.md#earn)                                                         |
-| EIP-5792 wallet calls                             | Ported   | [Android non-atomic calls](FLOWS.md#wallet-call-intent-and-composition) over WalletConnect                              |
-| Fee editing and replacement                       | Ported   | [Android fee controls and recovery](FLOWS.md#fees-and-transaction-replacement)                                          |
-| Sweep                                             | Ported   | [Android Sweep on Ethereum and Sepolia](FLOWS.md#sweep)                                                                 |
-| EIP-7702 awareness and revocation                 | Ported   | [Delegation awareness and Android self-revocation](FLOWS.md#eip-7702-awareness-and-self-revocation)                     |
-| Local EIP-1193 provider over HTTP and WebSocket   | Replaced | [WalletConnect WalletKit](FLOWS.md#walletconnect-request-path)                                                          |
-| Origin permissions                                | Replaced | [Scoped session grants and guardrails](FLOWS.md#safe-methods-and-guardrails)                                            |
-| Browser Companion and authenticated local clients | Excluded | Mobile excludes browser and local client integration                                                                    |
-| Tray, windows, keyboard shortcuts, and updater    | Excluded | Desktop shell behavior                                                                                                  |
-| Ledger and GridPlus                               | Excluded | Outside the mobile runtime                                                                                              |
-| Trezor                                            | Deferred | [External signer design](TREZOR_SIGNER_DESIGN.md)                                                                       |
-| Desktop profile import and sharing                | Excluded | Mobile recovery and import are independent                                                                              |
-| Desktop first-run shell                           | Replaced | [Mobile onboarding and protected return](ARCHITECTURE.md#onboarding)                                                    |
-| Window and navigation behavior                    | Replaced | [One-at-a-time navigation and platform actions](ARCHITECTURE.md#routes-and-presentation)                                |
-| Receive address display                           | Ported   | Full-address copy and [chain-bound QR](FLOWS.md#receive)                                                                |
-| Account Activity and targeted history             | Replaced | [Foreground catch-up and bounded history lookup](FLOWS.md#timeline-and-clear)                                           |
-| Standalone Inspector                              | Ported   | [Read-only configured-RPC simulation and gas estimation](FLOWS.md#transaction-detail-and-inspector)                     |
-| External service privacy controls                 | Ported   | [USD price and Yearn controls](FLOWS.md#external-services)                                                              |
-| Recent recipients                                 | Replaced | [Local recipients from confirmed transactions, with opt-in](FLOWS.md#recipient-history)                                 |
-| App lock                                          | Replaced | [Device-authenticated app cover](SAFETY.md#app-lock)                                                                    |
-| Settings export                                   | Replaced | [Plaintext export of preferences only](ARCHITECTURE.md#settings-export-and-diagnostics)                                 |
-
-Code shared with Desktop must have regression tests and be independent of platform APIs. Shared code
-requires independence from Electron, desktop store singletons, Node built-ins, and desktop UI types.
+| Desktop feature                                 | Status   | Mobile behavior                                                                                                                                             |
+| ----------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Seed, private-key, and V3 keystore signers      | Replaced | Hardware-backed [native vault](ARCHITECTURE.md#vault-boundary) with per-flow capability gates                                                               |
+| Watch-only accounts                             | Ported   | Watch accounts with ENS resolution on configured Ethereum mainnet ([QR & address input](FLOWS.md#qr-and-address-input))                                     |
+| Accounts, chains, RPC, balances, and tokens     | Ported   | Shared domain rules with local SQLite storage and [RPC routing](ARCHITECTURE.md#networks-and-rpc)                                                           |
+| Token discovery and USD prices                  | Ported   | Bundled catalog search and optional unverified quotes ([Assets & tokens](FLOWS.md#assets-and-tokens))                                                       |
+| Transaction, message, and EIP-712 review        | Ported   | Native review of exact payloads, decoded calldata, and simulation ([WalletConnect](FLOWS.md#walletconnect-request-path))                                    |
+| Token approvals and revocation                  | Ported   | Observed allowances, broad-access consent, and native revocation ([Allowances](FLOWS.md#allowances-and-revocation))                                         |
+| Contacts and address safety                     | Ported   | Local contacts, safety warnings, and archive export/import ([QR & address input](FLOWS.md#qr-and-address-input))                                            |
+| Send, Sweep, and fee replacement                | Replaced | Mobile composer, native review, EIP-1559 replacement, and Activity recovery ([Send](FLOWS.md#send), [Fees](FLOWS.md#fees-and-transaction-replacement))      |
+| Yearn Earn                                      | Ported   | Curated catalog, read-only positions, and Android native actions ([Earn](FLOWS.md#earn))                                                                    |
+| EIP-5792 wallet calls & EIP-7702 revocation     | Ported   | Non-atomic WalletConnect bundles and native self-revocation ([Contract calls](FLOWS.md#contract-calls-and-wallet-call-bundles))                             |
+| Local EIP-1193 provider & origin permissions    | Replaced | WalletConnect v2 (`@reown/walletkit`) with session-scoped grants ([WalletConnect](FLOWS.md#walletconnect-request-path))                                     |
+| Receive, Activity, Inspector, and notifications | Replaced | Chain-bound EIP-681 QR, foreground Activity catch-up, read-only Inspector, and opt-in local notifications ([Activity](FLOWS.md#activity-and-notifications)) |
+| App lock & external service privacy controls    | Ported   | Device-authenticated [App lock](SAFETY.md#app-lock) and Settings privacy toggles                                                                            |
+| Settings export                                 | Replaced | Plaintext export of preferences only ([Settings export](ARCHITECTURE.md#settings-export-and-diagnostics))                                                   |
+| Browser Companion, tray/windows, profile import | Excluded | Desktop-only shell behavior; Mobile and Desktop stay independent                                                                                            |
+| Ledger and GridPlus                             | Excluded | Outside mobile runtime                                                                                                                                      |
+| Trezor                                          | Deferred | [External signer design](TREZOR_SIGNER_DESIGN.md)                                                                                                           |
+| Privacy Pools                                   | Deferred | Requires native Groth16 proving in `wren-core` (Desktop's `snarkjs`/WASM is incompatible with Hermes)                                                       |
