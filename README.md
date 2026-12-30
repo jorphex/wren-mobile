@@ -37,15 +37,15 @@ desktop hardware-wallet integration are outside the mobile product.
 
 ## Development status
 
-The table describes Wren Mobile **0.1.0** as of **2026-11-26**.
+Wren Mobile **0.1.0** is published for Android (`arm64-v8a` APK).
 
-| Area                     | Available in this milestone                                                                                                                                                                       |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Wallet                   | Watch accounts, balances, Assets, and Receive                                                                                                                                                     |
-| Activity and Control     | Local Activity, read-only Inspector, Contacts, Networks, Settings, and observed token approvals                                                                                                   |
-| Earn                     | Fixed catalog and read-only positions                                                                                                                                                             |
-| WalletConnect            | Pairing and session details. Method grants depend on what the running app [supports](docs/SAFETY.md#glossary).                                                                                    |
-| Native vault and signing | Ordinary Android and iOS builds [disable secret storage and signing](docs/QUALIFICATION.md#physical-device-qualification). The separate Android qualification build can exercise supported flows. |
+| Area                     | Available in 0.1.0                                                                                                                                                |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Wallet                   | Local recovery-phrase, private-key, encrypted-keystore, and watch-only accounts; balances, Assets, Send, Sweep, and Receive                                       |
+| Activity and Control     | Local Activity, read-only Inspector, Contacts, Networks, Settings, notifications, and token approvals                                                             |
+| Earn                     | Curated Yearn catalog, read-only positions, and Android native actions                                                                                            |
+| WalletConnect            | Pairing, session permissions, `personal_sign`, EIP-712, transactions, and EIP-5792 wallet calls                                                                   |
+| Native vault and signing | Android distribution builds enable all 15 native capability gates; iOS remains dormant (`false`) pending macOS and device [qualification](docs/QUALIFICATION.md). |
 
 See [product flows](docs/FLOWS.md) for requirements and recovery. See
 [device qualification](docs/QUALIFICATION.md) for build gates and evidence per flow.

@@ -32,6 +32,38 @@ const RESTRICTED_SAFE_AREA_PATHS = [
     message:
       "Use WrenScreen or synchronous useSafeAreaInsets() instead of SafeAreaView to avoid Android screen-push top-jump flicker.",
   },
+  {
+    name: "react-native-svg",
+    importNames: ["SvgCss", "SvgCssUri", "SvgWithCss", "SvgWithCssUri"],
+    message:
+      "Do not use react-native-svg CSS parsers (pulls css-select/domutils/css-what into runtime); use SVG primitives or static local SvgXml.",
+  },
+];
+
+const PURE_LAYER_FORBIDDEN_PATTERNS = [
+  {
+    group: [
+      "react",
+      "react-native",
+      "react-native-*",
+      "expo",
+      "expo-*",
+      "@reown/*",
+      "@walletconnect/*",
+      "../adapters/*",
+      "../adapters/**",
+      "../application/*",
+      "../application/**",
+      "../components/*",
+      "../components/**",
+      "../design/*",
+      "../design/**",
+      "../../app/*",
+      "../../app/**",
+    ],
+    message:
+      "Domain and port layers must stay platform- and SDK-free (no React Native, Expo, WalletConnect, adapter, application, or UI imports).",
+  },
 ];
 
 export default defineConfig([
@@ -89,6 +121,41 @@ export default defineConfig([
         "error",
         {
           patterns: RESTRICTED_DOMAIN_PATTERNS,
+        },
+      ],
+    },
+  },
+  {
+    files: ["src/domain/**/*.{ts,tsx}"],
+    ignores: ["src/domain/**/*.test.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: RESTRICTED_SAFE_AREA_PATHS,
+          patterns: [
+            ...RESTRICTED_DOMAIN_PATTERNS,
+            ...PURE_LAYER_FORBIDDEN_PATTERNS,
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ["src/ports/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: RESTRICTED_SAFE_AREA_PATHS,
+          patterns: [
+            ...RESTRICTED_DOMAIN_PATTERNS,
+            ...PURE_LAYER_FORBIDDEN_PATTERNS,
+            {
+              group: ["../../modules/*", "../../modules/**"],
+              message: "Port interfaces must not import native modules.",
+            },
+          ],
         },
       ],
     },
