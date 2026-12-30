@@ -67,10 +67,7 @@ import type { BalancePrivacyScope } from "../../src/domain/balancePrivacy";
 import { isSendSupportedChain } from "../../src/domain/sendRouteAsset";
 import { WrenButton } from "../../src/components/WrenButton";
 import { useWrenAccessibilityFocus } from "../../src/components/WrenFocus";
-import {
-  assetBalanceQuoteFromPresentation,
-  type AssetBalanceQuote,
-} from "../../src/components/assets/AssetBalanceRow";
+import { assetBalanceQuoteFromPresentation } from "../../src/components/assets/AssetBalanceRow";
 import { WrenEmptyState } from "../../src/components/WrenEmptyState";
 import { WrenIcon } from "../../src/components/WrenIcon";
 import { WrenListRow } from "../../src/components/WrenListRow";

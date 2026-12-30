@@ -39,7 +39,9 @@ yarn-error.*
 /modules/wren-vault/android/src/main/jniLibs/
 /modules/wren-vault/android/build/
 
-# local agent working memory
+# local agent files
+/AGENTS.md
+/.claude/
 /PLAN.md
 /NOTES.md
 

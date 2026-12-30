@@ -62,6 +62,19 @@ certificate fingerprint out of source control.
 The builder packages only the two supported Rust core ABIs. It checks the APK certificate,
 permissions, ABIs, and hashes.
 
+## Build a signed Android release APK
+
+Use [`scripts/build-release-apk.sh`](../scripts/build-release-apk.sh) to build the public
+`arm64-v8a` release APK (`io.github.jorphex.wren.mobile`). Keep the release signing directory
+outside the repository and separate from the qualification signing key.
+
+1. Set `ANDROID_HOME` or `ANDROID_SDK_ROOT` and export `EXPO_PUBLIC_WALLETCONNECT_PROJECT_ID`.
+2. Set `WREN_RELEASE_SIGNING_DIR` and `WREN_RELEASE_CERTIFICATE_SHA256`, then run
+   `scripts/build-release-apk.sh`.
+3. Verify the generated `artifacts/Wren-<version>-android-arm64.apk` and `artifacts/SHA256SUMS`.
+4. After building, remove disposable `android/`, `modules/wren-clock/android/build/`, and
+   `modules/wren-vault/android/build/` directories to conserve disk space.
+
 ## Review a release
 
 Run `npm run verify` before release review. It covers React Native, Rust formatting and

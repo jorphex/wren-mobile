@@ -11,15 +11,15 @@ behavior. See [product flows](FLOWS.md) and [device qualification](QUALIFICATION
 | Accounts, chains, RPC, balances, and tokens       | Ported   | Shared rules with mobile storage and [RPC routing](ARCHITECTURE.md#networks-and-rpc)                                    |
 | Held token discovery and prices                   | Ported   | [Bounded discovery](FLOWS.md#catalog-discovery-and-search) and [unverified fallback quotes](FLOWS.md#prices-and-totals) |
 | Transaction and signature review                  | Ported   | Review of exact payloads and [typed-data disclosure](FLOWS.md#message-and-typed-data-signing)                           |
-| Token authorizations                              | Ported   | [Observed permissions, approval limits, and qualification-only revocation](FLOWS.md#allowances-and-revocation)          |
+| Token authorizations                              | Ported   | [Observed permissions, approval limits, and native revocation](FLOWS.md#allowances-and-revocation)                      |
 | Simulation, effects, and traces                   | Ported   | [Configured-RPC simulation and anchored call fallback](FLOWS.md#single-call-preflight-and-execution)                    |
 | Address book and safety checks                    | Ported   | Local attestations and [strict archives](FLOWS.md#contacts-and-archives)                                                |
 | Send                                              | Replaced | [Mobile composer](FLOWS.md#send), native review, and Activity recovery                                                  |
-| Yearn Earn                                        | Ported   | Read-only positions and [qualification-only actions](FLOWS.md#earn)                                                     |
-| EIP-5792 wallet calls                             | Ported   | [Qualification-only non-atomic calls](FLOWS.md#wallet-call-intent-and-composition) over WalletConnect                   |
-| Fee editing and replacement                       | Ported   | [Qualification-only fee controls and recovery](FLOWS.md#fees-and-transaction-replacement)                               |
-| Sweep                                             | Ported   | [Android qualification flow on Ethereum and Sepolia](FLOWS.md#sweep)                                                    |
-| EIP-7702 awareness and revocation                 | Ported   | [Delegation awareness and qualification-only self-revocation](FLOWS.md#eip-7702-awareness-and-self-revocation)          |
+| Yearn Earn                                        | Ported   | Read-only positions and [Android native actions](FLOWS.md#earn)                                                         |
+| EIP-5792 wallet calls                             | Ported   | [Android non-atomic calls](FLOWS.md#wallet-call-intent-and-composition) over WalletConnect                              |
+| Fee editing and replacement                       | Ported   | [Android fee controls and recovery](FLOWS.md#fees-and-transaction-replacement)                                          |
+| Sweep                                             | Ported   | [Android Sweep on Ethereum and Sepolia](FLOWS.md#sweep)                                                                 |
+| EIP-7702 awareness and revocation                 | Ported   | [Delegation awareness and Android self-revocation](FLOWS.md#eip-7702-awareness-and-self-revocation)                     |
 | Local EIP-1193 provider over HTTP and WebSocket   | Replaced | [WalletConnect WalletKit](FLOWS.md#walletconnect-request-path)                                                          |
 | Origin permissions                                | Replaced | [Scoped session grants and guardrails](FLOWS.md#safe-methods-and-guardrails)                                            |
 | Browser Companion and authenticated local clients | Excluded | Mobile excludes browser and local client integration                                                                    |

@@ -6,10 +6,7 @@ import {
   formatAssetAmount,
   type AssetPortfolioSnapshot,
 } from "../../application/assetPortfolio";
-import {
-  createAssetPricePresentation,
-  type NativeAssetPricePresentation,
-} from "../../application/assetPricePresentation";
+import type { NativeAssetPricePresentation } from "../../application/assetPricePresentation";
 import { wrenColors, wrenSpace, wrenTextStyles } from "../../design/wren";
 import {
   AssetBalanceRow,
