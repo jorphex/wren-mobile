@@ -91,13 +91,16 @@
   "license": "GPL-3.0",
   "private": true,
   "overrides": {
+    "@walletconnect/core": {
+      "es-toolkit": "1.54.0"
+    },
     "ethers": {
       "ws": "8.23.1"
     },
     "expo-router": {
       "query-string": "9.5.1"
     },
-    "minimatch@10": "11.0.11",
+    "minimatch@10": "11.0.31",
     "react-native-reanimated": "~4.5.1"
   },
   "expo": {
