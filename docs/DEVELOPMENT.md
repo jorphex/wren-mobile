@@ -29,6 +29,14 @@ following patches, and verification checks them.
   expression flag that SDK 57's Hermes compiler rejects. Review the patch and override
   when updating Router.
 
+Wren uses a local archive of `react-native-svg` 15.15.4 without the unused
+`react-native-svg/css` entry point and its vulnerable parser dependencies.
+The SVG renderer and native sources are unchanged. To verify the archive on
+Linux, run [the repack script](../scripts/pack-react-native-svg.sh) and
+`git diff --exit-code -- vendor/`. The script checks the upstream SHA-512 before
+unpacking. Return to the registry package when an Expo-compatible release
+resolves the parser advisories.
+
 ## Run a development build
 
 To exercise WalletConnect, set `EXPO_PUBLIC_WALLETCONNECT_PROJECT_ID` to your
