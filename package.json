@@ -14,7 +14,7 @@
     "@walletconnect/react-native-compat": "2.23.10",
     "@walletconnect/utils": "2.23.10",
     "ethers": "6.17.0",
-    "expo": "~57.0.34",
+    "expo": "~58.1.5",
     "expo-camera": "~57.0.6",
     "expo-clipboard": "~57.0.2",
     "expo-constants": "~57.0.25",
@@ -30,8 +30,8 @@
     "expo-notifications": "~57.0.26",
     "expo-router": "~57.0.32",
     "expo-screen-capture": "~57.0.4",
-    "expo-sharing": "~57.0.27",
-    "expo-splash-screen": "~57.0.12",
+    "expo-sharing": "~58.0.25",
+    "expo-splash-screen": "~58.0.16",
     "expo-sqlite": "~57.0.7",
     "expo-status-bar": "57.0.1",
     "expo-system-ui": "~57.0.4",
@@ -49,7 +49,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@expo/config-plugins": "57.0.13",
+    "@expo/config-plugins": "58.0.15",
     "@types/node": "26.2.0",
     "@types/react": "19.2.18",
     "eslint": "9.39.5",
