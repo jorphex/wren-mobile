@@ -101,7 +101,8 @@
       "query-string": "9.5.1"
     },
     "minimatch@10": "11.0.31",
-    "react-native-reanimated": "~4.5.1"
+    "react-native-reanimated": "~4.5.1",
+    "glob@14": "15.0.21"
   },
   "expo": {
     "autolinking": {
